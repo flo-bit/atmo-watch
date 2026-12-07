@@ -11,6 +11,26 @@ export function isFavoritesList(list: { name?: unknown; listType?: unknown }) {
 	return list.listType === FAVORITES_LIST_TYPE;
 }
 
+/**
+ * The person's favourites list when they have several `listType: "favorites"`
+ * lists: the newest one (highest rkey, as rkeys are TIDs). Other favorites lists
+ * are shown as normal lists.
+ */
+export function pickFavoritesList<T extends { uri: string; value: unknown }>(
+	lists: T[]
+): T | undefined {
+	let newest: T | undefined;
+	for (const list of lists) {
+		if (!isFavoritesList((list.value ?? {}) as { listType?: unknown })) continue;
+		if (!newest || rkeyOf(list.uri) > rkeyOf(newest.uri)) newest = list;
+	}
+	return newest;
+}
+
+function rkeyOf(uri: string) {
+	return uri.slice(uri.lastIndexOf('/') + 1);
+}
+
 export type FavoriteItem = MediaIdentity & { uri: string };
 
 export type FavoritesPlan = {
@@ -60,4 +80,20 @@ export function planFavorites(current: FavoriteItem[], desired: MediaIdentity[])
 	}
 
 	return { create, remove, order };
+}
+
+/**
+ * The saved `itemOrder`: `order` for the films and shows saveFavorites manages,
+ * then every other URI of the previous order (books, games, ...) in its old order.
+ */
+export function mergeItemOrder(
+	order: string[],
+	managed: Iterable<string>,
+	previous: unknown
+): string[] {
+	const skip = new Set([...managed, ...order]);
+	const kept = (Array.isArray(previous) ? previous : []).filter(
+		(uri): uri is string => typeof uri === 'string' && !skip.has(uri)
+	);
+	return [...order, ...new Set(kept)];
 }

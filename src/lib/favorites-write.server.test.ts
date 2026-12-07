@@ -164,6 +164,49 @@ describe('saveFavorites', () => {
 		expect(mocks.metadata).toHaveBeenCalledTimes(1);
 	});
 
+	it('edits the newest of several favorites lists', async () => {
+		const favList = (rkey: string) => ({
+			uri: `at://${DID}/${LIST}/${rkey}`,
+			cid: `cid-${rkey}`,
+			value: { $type: LIST, name: 'Favorites', listType: 'favorites', ordered: true, itemOrder: [] }
+		});
+		// The PDS lists oldest first.
+		const { created, put } = setup([favList('3kaaa'), favList('3kbbb')], []);
+		await save({ items: [movie(1)] });
+
+		expect(created.map((call) => call.collection)).toEqual([ITEM]);
+		expect(created[0].record?.listUri).toBe(`at://${DID}/${LIST}/3kbbb`);
+		expect(put[0]).toMatchObject({ rkey: '3kbbb', swapRecord: 'cid-3kbbb' });
+	});
+
+	it('keeps non-film items and their order', async () => {
+		const book = {
+			...listItem('book', 0),
+			value: {
+				...listItem('book', 0).value,
+				creativeWorkType: 'book',
+				identifiers: { isbn13: '9780000000000' },
+				title: 'A book'
+			}
+		};
+		const films = [1, 2].map((id) => listItem(`i${id}`, id));
+		const order = [films[0].uri, book.uri, films[1].uri];
+		const { put, deleted } = setup(
+			[
+				{
+					uri: `at://${DID}/${LIST}/fav`,
+					cid: 'list-cid',
+					value: { $type: LIST, name: 'Favorites', listType: 'favorites', itemOrder: order }
+				}
+			],
+			[...films, book]
+		);
+		await save({ items: [movie(2)] });
+
+		expect(put[0].record?.itemOrder).toEqual([films[1].uri, book.uri]);
+		expect(deleted.map((call) => call.rkey)).toEqual(['i1']);
+	});
+
 	it('requires a session', async () => {
 		mocks.locals = {};
 		await expect(save({ items: [] })).rejects.toMatchObject({ status: 401 });
