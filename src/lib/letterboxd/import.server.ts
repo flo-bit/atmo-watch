@@ -1,17 +1,22 @@
 import type { Client } from '@atcute/client';
 import { isCanonicalResourceUri, parseCanonicalResourceUri } from '@atcute/lexicons';
-import type { Did, Nsid, ResourceUri } from '@atcute/lexicons';
+import type { CanonicalResourceUri, Did, Nsid, ResourceUri } from '@atcute/lexicons';
 import { createTID } from '@svelte-atproto/oauth/helper';
 import { contrail } from '$lib/contrail-client.server';
 import { posterUrl } from '$lib/images';
+import { FAVORITES_LIST_TYPE } from '$lib/favorites';
+import { isLikedList, LIKED_LIST_NAME, LIKED_LIST_TYPE } from '$lib/liked';
 import { defaultWatchedListName, isWatchedList, isWatchlist } from '$lib/lists.server';
 import { findMovieByTitle, getReviewRecordMetadata } from '$lib/tmdb.server';
 import type { LetterboxdFilm } from './export';
 import { filmKey } from './export';
-import type { ExistingState, FilmMatch, ImportItem } from './plan';
+import type { ExistingList, ExistingState, FilmMatch, ImportItem } from './plan';
 import { reviewKey } from './plan';
 import { LIST_COLLECTION, LIST_ITEM_COLLECTION, REVIEW_COLLECTION } from '$lib/server/log-records';
 import {
+	buildImportList,
+	buildImportListEntry,
+	buildImportListFields,
 	buildImportListItem,
 	buildImportReview,
 	importRkey,
@@ -32,7 +37,7 @@ export class ImportError extends Error {
 }
 
 type RepoRecord = { uri: string; cid: string; value: unknown };
-type StoredList = ImportList & { name: string };
+type StoredList = ImportList & { name: string; itemOrder?: string[] };
 
 async function mapLimit<T, R>(items: T[], limit: number, run: (item: T) => Promise<R>) {
 	const results: R[] = new Array(items.length);
@@ -90,12 +95,16 @@ function ownLists(records: RepoRecord[], did: Did) {
 		if (!isCanonicalResourceUri(record.uri)) return [];
 		const parsed = parseCanonicalResourceUri(record.uri);
 		if (parsed.repo !== did || parsed.collection !== LIST_COLLECTION) return [];
+		const itemOrder = (value as { itemOrder?: unknown }).itemOrder;
 		return [
 			{
 				uri: record.uri,
 				name: value.name.trim(),
 				...(typeof value.listType === 'string' && value.listType
 					? { listType: value.listType }
+					: {}),
+				...(Array.isArray(itemOrder)
+					? { itemOrder: itemOrder.filter((uri) => typeof uri === 'string') }
 					: {})
 			}
 		];
@@ -116,6 +125,7 @@ export function pickImportLists(lists: StoredList[]) {
 			watchlists.find((list) => list.listType === 'movie_watchlist') ??
 			watchlists.find((list) => list.listType === 'watchlist') ??
 			watchlists[0],
+		liked: lists.find(isLikedList),
 		allWatched: watched,
 		allWatchlists: watchlists
 	};
@@ -131,11 +141,28 @@ export async function loadExistingState(client: Client, did: Did): Promise<Exist
 		listRepoRecords(client, did, LIST_COLLECTION),
 		listRepoRecords(client, did, LIST_ITEM_COLLECTION)
 	]);
-	const picked = pickImportLists(ownLists(lists, did));
+	const own = ownLists(lists, did);
+	const picked = pickImportLists(own);
 	const watchedUris = new Set(picked.allWatched.map((list) => list.uri as string));
 	const watchlistUris = new Set(picked.allWatchlists.map((list) => list.uri as string));
+	const likedUris = new Set(own.filter(isLikedList).map((list) => list.uri as string));
+	// Imported lists match the favourites list, or a list without a type by name.
+	const named = new Map<string, ExistingList>(
+		own
+			.filter((list) => !list.listType || list.listType === FAVORITES_LIST_TYPE)
+			.map((list) => [
+				list.uri,
+				{
+					uri: list.uri,
+					name: list.name,
+					...(list.listType ? { listType: list.listType } : {}),
+					...(list.itemOrder ? { itemOrder: list.itemOrder } : {}),
+					items: {}
+				}
+			])
+	);
 
-	const state: ExistingState = { reviews: [], watched: [], watchlist: [] };
+	const state: ExistingState = { reviews: [], watched: [], watchlist: [], liked: [] };
 	for (const record of reviews) {
 		const value = record.value as {
 			creativeWorkType?: unknown;
@@ -158,7 +185,11 @@ export async function loadExistingState(client: Client, did: Did): Promise<Exist
 		if (typeof value.listUri !== 'string') continue;
 		if (watchedUris.has(value.listUri)) state.watched.push(tmdbId);
 		if (watchlistUris.has(value.listUri)) state.watchlist.push(tmdbId);
+		if (likedUris.has(value.listUri)) state.liked!.push(tmdbId);
+		const list = named.get(value.listUri);
+		if (list && !list.items[tmdbId]) list.items[tmdbId] = record.uri;
 	}
+	state.lists = [...named.values()];
 	return state;
 }
 
@@ -186,9 +217,11 @@ async function createList(client: Client, did: Did, name: string, listType: stri
 }
 
 async function ensureLists(client: Client, did: Did, items: ImportItem[]) {
-	const needsWatched = items.some((item) => item.kind === 'watched');
-	const needsWatchlist = items.some((item) => item.kind === 'watchlist');
-	if (!needsWatched && !needsWatchlist) return {};
+	const needs = (kind: ImportItem['kind']) => items.some((item) => item.kind === kind);
+	const needsWatched = needs('watched');
+	const needsWatchlist = needs('watchlist');
+	const needsLiked = needs('liked');
+	if (!needsWatched && !needsWatchlist && !needsLiked) return {};
 
 	const picked = pickImportLists(
 		ownLists(await listRepoRecords(client, did, LIST_COLLECTION), did)
@@ -200,6 +233,9 @@ async function ensureLists(client: Client, did: Did, items: ImportItem[]) {
 			: undefined,
 		watchlist: needsWatchlist
 			? (picked.watchlist ?? (await createList(client, did, 'Watchlist', 'movie_watchlist')))
+			: undefined,
+		liked: needsLiked
+			? (picked.liked ?? (await createList(client, did, LIKED_LIST_NAME, LIKED_LIST_TYPE)))
 			: undefined
 	};
 }
@@ -229,6 +265,15 @@ export function retryAfterSeconds(headers: Headers | undefined, now = Date.now()
 		return Math.max(1, Math.ceil(seconds));
 	}
 	return 60;
+}
+
+async function loadRecordValue(client: Client, did: Did, uri: string) {
+	const { rkey } = parseCanonicalResourceUri(uri as CanonicalResourceUri);
+	const response = await client.get('com.atproto.repo.getRecord', {
+		params: { repo: did, collection: LIST_COLLECTION, rkey }
+	});
+	if (!response.ok) throw new ImportError('Could not load a list', response.status);
+	return { rkey, value: response.data.value as Record<string, unknown> };
 }
 
 function loadMetadata(tmdbId: number): Promise<RecordMetadata> {
@@ -270,11 +315,23 @@ async function notifyIndex(uris: string[]) {
  * index about the new records. Record keys are derived from each item, so a
  * batch retried after an unclear failure skips what already landed.
  */
+function ownListUri(uri: string, did: Did) {
+	if (!isCanonicalResourceUri(uri)) return false;
+	const parsed = parseCanonicalResourceUri(uri);
+	return parsed.repo === did && parsed.collection === LIST_COLLECTION;
+}
+
 export async function writeImportBatch(client: Client, did: Did, items: ImportItem[]) {
+	for (const item of items) {
+		if ('list' in item && item.list.uri && !ownListUri(item.list.uri, did)) {
+			throw new ImportError('You can only add to your own lists', 403);
+		}
+	}
 	const lists = await ensureLists(client, did, items);
 	const metadata = new Map<number, RecordMetadata>();
 	const failed: number[] = [];
-	await mapLimit([...new Set(items.map((item) => item.tmdbId))], MATCH_CONCURRENCY, async (id) => {
+	const films = items.flatMap((item) => (item.kind === 'list' ? [] : [item.tmdbId]));
+	await mapLimit([...new Set(films)], MATCH_CONCURRENCY, async (id) => {
 		try {
 			metadata.set(id, await loadMetadata(id));
 		} catch (cause) {
@@ -283,41 +340,75 @@ export async function writeImportBatch(client: Client, did: Did, items: ImportIt
 		}
 	});
 
-	type CreateWrite = {
-		$type: 'com.atproto.repo.applyWrites#create';
-		collection: Nsid;
-		rkey: string;
-		value: Record<string, unknown>;
-	};
-	let writes = items.flatMap((item): CreateWrite[] => {
-		const meta = metadata.get(item.tmdbId);
-		if (!meta) return [];
-		if (item.kind === 'review') {
-			return [
-				{
-					$type: 'com.atproto.repo.applyWrites#create',
-					collection: REVIEW_COLLECTION,
-					rkey: importRkey(item),
-					value: buildImportReview(item, meta)
-				}
-			];
-		}
-		const list = item.kind === 'watched' ? lists.watched : lists.watchlist;
-		if (!list) return [];
-		return [
-			{
-				$type: 'com.atproto.repo.applyWrites#create',
-				collection: LIST_ITEM_COLLECTION,
-				rkey: importRkey(item),
-				value: buildImportListItem(item, list, meta)
-			}
-		];
+	type Write =
+		| {
+				$type: 'com.atproto.repo.applyWrites#create';
+				collection: Nsid;
+				rkey: string;
+				value: Record<string, unknown>;
+		  }
+		| {
+				$type: 'com.atproto.repo.applyWrites#update';
+				collection: Nsid;
+				rkey: string;
+				value: Record<string, unknown>;
+		  };
+	const create = (collection: Nsid, rkey: string, value: Record<string, unknown>): Write => ({
+		$type: 'com.atproto.repo.applyWrites#create',
+		collection,
+		rkey,
+		value
 	});
 
+	const writes: Write[] = [];
+	for (const item of items) {
+		if (item.kind === 'list') {
+			if (!item.list.uri) {
+				writes.push(
+					create(
+						LIST_COLLECTION,
+						importRkey({ kind: 'list', list: item.list }),
+						buildImportList(item, did)
+					)
+				);
+				continue;
+			}
+			// An existing list: keep everything, set the new order.
+			const { rkey, value } = await loadRecordValue(client, did, item.list.uri);
+			writes.push({
+				$type: 'com.atproto.repo.applyWrites#update',
+				collection: LIST_COLLECTION,
+				rkey,
+				value: { ...value, ...buildImportListFields(item, did) }
+			});
+			continue;
+		}
+		const meta = metadata.get(item.tmdbId);
+		if (!meta) continue;
+		if (item.kind === 'review') {
+			writes.push(create(REVIEW_COLLECTION, importRkey(item), buildImportReview(item, meta)));
+		} else if (item.kind === 'listItem') {
+			writes.push(
+				create(
+					LIST_ITEM_COLLECTION,
+					importRkey({ kind: 'listItem', list: item.list, tmdbId: item.tmdbId }),
+					buildImportListEntry(item, did, meta)
+				)
+			);
+		} else {
+			const list = lists[item.kind];
+			if (!list) continue;
+			writes.push(
+				create(LIST_ITEM_COLLECTION, importRkey(item), buildImportListItem(item, list, meta))
+			);
+		}
+	}
+
+	let pending = writes;
 	let skipped = 0;
-	for (let attempt = 0; writes.length > 0; attempt++) {
+	for (let attempt = 0; pending.length > 0; attempt++) {
 		const response = await client.post('com.atproto.repo.applyWrites', {
-			input: { repo: did, writes }
+			input: { repo: did, writes: pending }
 		});
 		if (response.ok) {
 			const uris = (response.data.results ?? []).flatMap((result) =>
@@ -330,13 +421,18 @@ export async function writeImportBatch(client: Client, did: Did, items: ImportIt
 			throw new RateLimitedOr(response.status, response.headers, 'Could not save this batch');
 		}
 		// A previous attempt may have landed: drop records that already exist and retry once.
-		const existing = await existingRkeys(client, did, writes);
+		const creates = pending.filter(
+			(write) => write.$type === 'com.atproto.repo.applyWrites#create'
+		);
+		const existing = await existingRkeys(client, did, creates);
 		if (existing.size === 0) {
 			throw new RateLimitedOr(response.status, response.headers, 'Could not save this batch');
 		}
 		skipped += existing.size;
-		writes = writes.filter((write) => !existing.has(write.rkey));
+		pending = pending.filter(
+			(write) => write.$type !== 'com.atproto.repo.applyWrites#create' || !existing.has(write.rkey)
+		);
 	}
 
-	return { written: writes.length, skipped, failed: failed.length };
+	return { written: pending.length, skipped, failed: failed.length };
 }

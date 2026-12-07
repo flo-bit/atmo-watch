@@ -148,6 +148,101 @@ describe('writeImportBatch', () => {
 		});
 	});
 
+	it('creates the Liked list for liked films', async () => {
+		mocks.authenticatedPost.mockResolvedValue({
+			ok: true,
+			data: { uri: `at://${did}/social.popfeed.feed.list/3kliked` }
+		});
+		const { client, calls } = fakeClient({
+			applyWrites: () => ({ ok: true, status: 200, data: { results: [] } })
+		});
+		await writeImportBatch(client, did, [{ ...watched, kind: 'liked' }]);
+		expect(mocks.authenticatedPost.mock.calls[0][1].input.record).toMatchObject({
+			name: 'Liked',
+			listType: 'liked',
+			ordered: false
+		});
+		const write = calls.find((call) => call.method === 'com.atproto.repo.applyWrites')!;
+		expect((write.input!.writes as unknown as { value: object }[])[0].value).toMatchObject({
+			listUri: `at://${did}/social.popfeed.feed.list/3kliked`,
+			listType: 'liked'
+		});
+	});
+
+	it('creates a new list and its items in the same batch', async () => {
+		const list = { name: 'Comfort films', date: '2024-07-01' };
+		const { client, calls } = fakeClient({
+			applyWrites: () => ({ ok: true, status: 200, data: { results: [] } })
+		});
+		await writeImportBatch(client, did, [
+			{ kind: 'list', list, description: '', tags: [], itemOrder: [129] },
+			{ kind: 'listItem', list, tmdbId: 129, title: 'Spirited Away', date: list.date, note: 'x' }
+		]);
+		const writes = calls.find((call) => call.method === 'com.atproto.repo.applyWrites')!.input!
+			.writes as unknown as { $type: string; rkey: string; value: Record<string, unknown> }[];
+		expect(writes.map((write) => write.$type)).toEqual([
+			'com.atproto.repo.applyWrites#create',
+			'com.atproto.repo.applyWrites#create'
+		]);
+		const listUri = `at://${did}/social.popfeed.feed.list/${writes[0].rkey}`;
+		expect(writes[1].value).toMatchObject({ listUri, description: 'x' });
+		expect(writes[0].value.itemOrder).toEqual([
+			`at://${did}/social.popfeed.feed.listItem/${writes[1].rkey}`
+		]);
+		expect(mocks.authenticatedPost).not.toHaveBeenCalled();
+	});
+
+	it('updates an existing list order and keeps its other fields', async () => {
+		const uri = `at://${did}/social.popfeed.feed.list/3kcomfort`;
+		const list = { name: 'Comfort films', date: '2024-07-01', uri };
+		const { client, calls } = fakeClient({
+			applyWrites: () => ({ ok: true, status: 200, data: { results: [] } })
+		});
+		(client.get as ReturnType<typeof vi.fn>).mockImplementation(async (method: string) =>
+			method === 'com.atproto.repo.getRecord'
+				? {
+						ok: true,
+						data: {
+							value: {
+								$type: 'social.popfeed.feed.list',
+								name: 'Comfort films',
+								description: 'mine',
+								itemOrder: ['at://kept']
+							}
+						}
+					}
+				: { ok: true, data: { records: [] } }
+		);
+		await writeImportBatch(client, did, [
+			{ kind: 'list', list, description: 'theirs', tags: [], itemOrder: ['at://kept', 129] }
+		]);
+		const [write] = calls.find((call) => call.method === 'com.atproto.repo.applyWrites')!.input!
+			.writes as unknown as { $type: string; rkey: string; value: Record<string, unknown> }[];
+		expect(write).toMatchObject({
+			$type: 'com.atproto.repo.applyWrites#update',
+			rkey: '3kcomfort',
+			value: { description: 'mine', ordered: true }
+		});
+		expect(write.value.itemOrder).toEqual([
+			'at://kept',
+			expect.stringMatching(/^at:\/\/did:plc:viewer\/social\.popfeed\.feed\.listItem\//)
+		]);
+	});
+
+	it("refuses to add to someone else's list", async () => {
+		const { client } = fakeClient({ applyWrites: () => ({ ok: true, status: 200 }) });
+		const list = {
+			name: 'x',
+			date: '2024-07-01',
+			uri: 'at://did:plc:other/social.popfeed.feed.list/3k'
+		};
+		await expect(
+			writeImportBatch(client, did, [
+				{ kind: 'listItem', list, tmdbId: 1, title: 'x', date: list.date, note: '' }
+			])
+		).rejects.toMatchObject({ status: 403 });
+	});
+
 	it('reports a rate limit with the server wait time', async () => {
 		const { client } = fakeClient({
 			applyWrites: () => ({
@@ -263,8 +358,51 @@ describe('loadExistingState', () => {
 		expect(await loadExistingState(client, did)).toEqual({
 			reviews: ['603|2024-02-10'],
 			watched: ['129'],
-			watchlist: ['346']
+			watchlist: ['346'],
+			liked: [],
+			lists: []
 		});
+	});
+
+	it('collects liked films, the favourites and untyped lists with their items', async () => {
+		const liked = `at://${did}/social.popfeed.feed.list/3kliked`;
+		const named = `at://${did}/social.popfeed.feed.list/3knamed`;
+		const favorites = `at://${did}/social.popfeed.feed.list/3kfav`;
+		const list = (uri: string, value: Record<string, unknown>) => ({
+			uri,
+			cid: 'c',
+			value: { $type: 'social.popfeed.feed.list', ...value }
+		});
+		const entry = (uri: string, listUri: string, tmdbId: string) => ({
+			uri,
+			cid: 'c',
+			value: { listUri, creativeWorkType: 'movie', identifiers: { tmdbId } }
+		});
+		const { client } = fakeClient({
+			records: {
+				'social.popfeed.feed.list': [
+					list(liked, { name: 'Liked', listType: 'liked' }),
+					list(named, { name: 'Comfort films', itemOrder: ['at://i/2'] }),
+					list(favorites, { name: 'Favorites', listType: 'favorites' })
+				],
+				'social.popfeed.feed.listItem': [
+					entry('at://i/1', liked, '603'),
+					entry('at://i/2', named, '129'),
+					entry('at://i/3', favorites, '346')
+				]
+			}
+		});
+		const state = await loadExistingState(client, did);
+		expect(state.liked).toEqual(['603']);
+		expect(state.lists).toEqual([
+			{
+				uri: named,
+				name: 'Comfort films',
+				itemOrder: ['at://i/2'],
+				items: { '129': 'at://i/2' }
+			},
+			{ uri: favorites, name: 'Favorites', listType: 'favorites', items: { '346': 'at://i/3' } }
+		]);
 	});
 });
 

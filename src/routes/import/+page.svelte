@@ -28,7 +28,7 @@
 		| { name: 'matching'; done: number; total: number }
 		| { name: 'review'; plan: ImportPlan }
 		| { name: 'importing'; done: number; total: number; waitUntil?: number }
-		| { name: 'finished'; written: number; failed: number; likes: number };
+		| { name: 'finished'; written: number; failed: number };
 
 	const JOB_KEY = 'atmo-watch:letterboxd-import';
 	const MATCH_KEY = 'atmo-watch:letterboxd-matches';
@@ -37,7 +37,6 @@
 	let problem = $state('');
 	let pending = $state<Job | null>(null);
 	let now = $state(Date.now());
-	let likes = $state(0);
 	let fileInput = $state<HTMLInputElement | null>(null);
 
 	function readJson<T>(key: string): T | null {
@@ -72,7 +71,6 @@
 
 		try {
 			const parsed = await readLetterboxdExport(await file.arrayBuffer());
-			likes = parsed.likes;
 			const films = exportFilms(parsed);
 			const cached = readJson<Record<string, FilmMatch | null>>(MATCH_KEY) ?? {};
 			const matches: Record<string, FilmMatch | null> = {};
@@ -135,7 +133,7 @@
 		}
 
 		localStorage.removeItem(JOB_KEY);
-		step = { name: 'finished', written: job.written, failed: job.failed, likes };
+		step = { name: 'finished', written: job.written, failed: job.failed };
 	}
 
 	function start(plan: ImportPlan) {
@@ -205,7 +203,7 @@
 			<progress class="progress mt-3" value={step.done} max={step.total}></progress>
 		{:else if step.name === 'review'}
 			{@const plan = step.plan}
-			{@const { counts, unmatched, items } = plan}
+			{@const { counts, unmatched, items, favorites, lists, unresolvedFavorites } = plan}
 			{#if items.length === 0}
 				<p class="mt-6 text-base-300">Everything in this export is already on atmo.watch.</p>
 			{:else}
@@ -215,15 +213,37 @@
 					{#if counts.ratings}<li>{plural(counts.ratings, 'rating')} without a diary entry</li>{/if}
 					{#if counts.watched}<li>{plural(counts.watched, 'film')} marked as watched</li>{/if}
 					{#if counts.watchlist}<li>{plural(counts.watchlist, 'watchlist film')}</li>{/if}
+					{#if counts.liked}<li>{plural(counts.liked, 'liked film')}</li>{/if}
+					{#if favorites.added}<li>{plural(favorites.added, 'favourite film')}</li>{/if}
+					{#each lists as list (list.name)}
+						<li>
+							{list.name}: {list.existing
+								? `${plural(list.added, 'film')} to add`
+								: plural(list.added, 'film')}
+						</li>
+					{/each}
 				</ul>
+			{/if}
+			{#if favorites.skipped}
+				<p class="mt-3 text-sm text-base-400">
+					You already have favourites here, so your Letterboxd favourites are skipped.
+				</p>
+			{/if}
+			{#if unresolvedFavorites.length > 0}
+				<p class="mt-3 text-sm text-base-400">
+					{plural(unresolvedFavorites.length, 'favourite film')} not in the export, skipped:
+					{#each unresolvedFavorites as uri, index (uri)}{index > 0 ? ', ' : ''}<a
+							href={uri}
+							class="underline hover:text-white"
+							target="_blank"
+							rel="noreferrer">{uri.replace('https://', '')}</a
+						>{/each}
+				</p>
 			{/if}
 			{#if counts.existing}
 				<p class="mt-3 text-sm text-base-400">
 					{plural(counts.existing, 'entry', 'entries')} already here will be skipped.
 				</p>
-			{/if}
-			{#if likes}
-				<p class="mt-3 text-sm text-base-400">Liked films are not imported yet.</p>
 			{/if}
 
 			{#if unmatched.length > 0}
@@ -265,9 +285,6 @@
 					{plural(step.failed, 'film')} could not be loaded and was skipped. Importing again will pick
 					them up.
 				</p>
-			{/if}
-			{#if step.likes}
-				<p class="mt-2 text-sm text-base-400">Liked films are not imported yet.</p>
 			{/if}
 			<Button class="mt-6" href={`/profile/${data.did}`}>Go to your profile</Button>
 		{/if}
