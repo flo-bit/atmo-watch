@@ -16,12 +16,12 @@ export function isFavoritesList(list: { name?: unknown; listType?: unknown }) {
  * lists: the newest one (highest rkey, as rkeys are TIDs). Other favorites lists
  * are shown as normal lists.
  */
-export function pickFavoritesList<T extends { uri: string; value: { listType?: unknown } }>(
+export function pickFavoritesList<T extends { uri: string; value: unknown }>(
 	lists: T[]
 ): T | undefined {
 	let newest: T | undefined;
 	for (const list of lists) {
-		if (!isFavoritesList(list.value)) continue;
+		if (!isFavoritesList((list.value ?? {}) as { listType?: unknown })) continue;
 		if (!newest || rkeyOf(list.uri) > rkeyOf(newest.uri)) newest = list;
 	}
 	return newest;

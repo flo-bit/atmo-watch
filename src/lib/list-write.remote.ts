@@ -539,7 +539,9 @@ export const saveFavorites = command(saveFavoritesSchema, async ({ items }) => {
 	const { client, did } = requireSession();
 	const listRecords = await loadRepoRecords(client, did, LIST_COLLECTION);
 	const existing = pickFavoritesList(
-		listRecords.filter((record) => isOwnedRecordUri(record.uri, did, LIST_COLLECTION))
+		listRecords.filter((record): record is RepoRecord & { uri: CanonicalResourceUri } =>
+			isOwnedRecordUri(record.uri, did, LIST_COLLECTION)
+		)
 	);
 	let list: StoredList;
 	let listValue: StoredListValue;
