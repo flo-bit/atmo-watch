@@ -13,7 +13,7 @@
 	let isRevisit = $state(false);
 	let rating = $state(0);
 	let review = $state('');
-	// A longer existing review (e.g. imported) keeps its length as the limit.
+	// A longer existing review (e.g. imported) can be edited up to the record limit.
 	let reviewLimit = $state(reviewTextLimit());
 	let containsSpoilers = $state(false);
 	let editingKind = $state<'review' | 'watched' | null>(null);

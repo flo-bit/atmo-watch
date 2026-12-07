@@ -142,7 +142,7 @@ it('keeps a long imported review editable and saves it', async () => {
 
 	const textbox = page.getByRole('textbox', { name: 'Review' });
 	await expect.element(textbox).toHaveValue(text);
-	await expect.element(textbox).toHaveAttribute('maxlength', '12000');
+	await expect.element(textbox).toHaveAttribute('maxlength', '100000');
 	await page.getByRole('button', { name: 'save', exact: true }).click();
 	await expect.poll(() => remote.saveLog.mock.calls.length).toBe(1);
 	expect(remote.saveLog.mock.calls[0][0].text).toBe(text);

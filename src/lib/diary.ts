@@ -106,11 +106,13 @@ export function dayOfMonth(watchedDate: string) {
 
 /** Longest review the log dialog accepts. */
 export const REVIEW_MAX_LENGTH = 10_000;
+/** The review lexicon's limit (bytes); imported Letterboxd reviews can be this long. */
+export const REVIEW_MAX_BYTES = 100_000;
 
 /**
- * Review length limit for a log; an existing review that is already longer
- * (e.g. imported) keeps its own length as the limit, so it stays editable.
+ * Review length limit for a log. An existing review that is already longer
+ * (e.g. imported) stays editable up to the record's own limit.
  */
 export function reviewTextLimit(existingText?: string | null) {
-	return Math.max(REVIEW_MAX_LENGTH, existingText?.length ?? 0);
+	return (existingText?.length ?? 0) > REVIEW_MAX_LENGTH ? REVIEW_MAX_BYTES : REVIEW_MAX_LENGTH;
 }
