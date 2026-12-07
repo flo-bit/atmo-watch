@@ -28,6 +28,8 @@ import {
 	LIST_ITEM_COLLECTION,
 	REVIEW_COLLECTION
 } from '$lib/server/log-records';
+import { isLikedList } from '$lib/liked';
+import { diaryEntries, latestRated } from '$lib/server/media-state';
 import { getReviewRecordMetadata } from '$lib/tmdb.server';
 
 const MAX_POSTER_SIZE = 2_000_000;
@@ -441,17 +443,41 @@ function toDraft(entry: OwnedEntry) {
 	};
 }
 
+/** Whether the title is in the person's Liked list (the heart). */
+async function isLiked(client: Client, did: Did, media: v.InferOutput<typeof mediaIdentitySchema>) {
+	const [lists, items] = await Promise.all([
+		loadOwnLists(client, did),
+		contrail.get('watch.atmo.listItem.listRecords', {
+			params: {
+				actor: did,
+				creativeWorkType: media.creativeWorkType,
+				identifiersTmdbId: String(media.tmdbId),
+				limit: 100
+			}
+		})
+	]);
+	const likedUris = new Set(lists.filter(isLikedList).map((list) => list.uri));
+	return items.ok && items.data.records.some((item) => likedUris.has(item.value.listUri));
+}
+
 export const loadLogDraft = command(
 	v.object({ media: mediaIdentitySchema, entryUri: v.optional(entryUriSchema) }),
 	async ({ media, entryUri }) => {
 		const { client, did } = requireSession();
 		if (entryUri) {
-			const entry = await getOwnedEntry(client, did, entryUri);
+			const [entry, liked] = await Promise.all([
+				getOwnedEntry(client, did, entryUri),
+				isLiked(client, did, media)
+			]);
 			if (!entryMatchesMedia(entry, media)) error(400, 'This entry is for another title');
-			return { previouslyLogged: true, entry: toDraft(entry) };
+			return { previouslyLogged: true, liked, entry: toDraft(entry) };
 		}
 
-		return { previouslyLogged: await hasPreviousLog(did, media), entry: null };
+		const [previouslyLogged, liked] = await Promise.all([
+			hasPreviousLog(did, media),
+			isLiked(client, did, media)
+		]);
+		return { previouslyLogged, liked, entry: null };
 	}
 );
 
@@ -470,6 +496,16 @@ async function deleteEntry(client: Client, did: Did, entry: OwnedEntry, fallback
 
 export const saveLog = command(saveLogSchema, async ({ media, entryUri, ...input }) => {
 	const { client, did } = requireSession();
+	return writeLog(client, did, media, entryUri, input);
+});
+
+async function writeLog(
+	client: Client,
+	did: Did,
+	media: v.InferOutput<typeof mediaSchema>,
+	entryUri: string | undefined,
+	input: Omit<v.InferOutput<typeof saveLogSchema>, 'media' | 'entryUri'>
+) {
 	const now = Date.now();
 	if (!isAllowedWatchedDate(input.watchedDate, now)) {
 		error(400, 'Pick a date that is not in the future');
@@ -590,7 +626,7 @@ export const saveLog = command(saveLogSchema, async ({ media, entryUri, ...input
 	}
 
 	return { uri: response.data.uri, kind };
-});
+}
 
 export const deleteLog = command(v.object({ entryUri: entryUriSchema }), async ({ entryUri }) => {
 	const { client, did } = requireSession();
@@ -598,3 +634,116 @@ export const deleteLog = command(v.object({ entryUri: entryUriSchema }), async (
 	await deleteEntry(client, did, entry, 'Could not delete this entry');
 	return { deleted: true };
 });
+
+/** The person's lists, from their PDS (the index may not have them all). */
+async function loadOwnLists(client: Client, did: Did) {
+	const lists: Array<{ uri: string; name: string; listType?: string }> = [];
+	let cursor: string | undefined;
+	do {
+		const response = await client.get('com.atproto.repo.listRecords', {
+			params: { repo: did, collection: LIST_COLLECTION, cursor, limit: 100 }
+		});
+		if (!response.ok) {
+			error(response.status, responseMessage(response.data, 'Could not load your lists'));
+		}
+		for (const record of response.data.records) {
+			const value = record.value as { name?: unknown; listType?: unknown };
+			if (typeof value.name !== 'string') continue;
+			lists.push({
+				uri: record.uri,
+				name: value.name.trim(),
+				...(typeof value.listType === 'string' ? { listType: value.listType } : {})
+			});
+		}
+		cursor = response.data.cursor;
+	} while (cursor);
+	return lists;
+}
+
+/** The person's diary entries for one title (reviews and unrated logs), newest first. */
+async function loadDiaryEntries(
+	client: Client,
+	did: Did,
+	media: v.InferOutput<typeof mediaIdentitySchema>
+) {
+	const params = {
+		actor: did,
+		creativeWorkType: media.creativeWorkType,
+		identifiersTmdbId: String(media.tmdbId),
+		limit: 100
+	};
+	const [lists, reviews, items] = await Promise.all([
+		loadOwnLists(client, did),
+		contrail.get('watch.atmo.review.listRecords', { params }),
+		contrail.get('watch.atmo.listItem.listRecords', { params })
+	]);
+	if (!reviews.ok || !items.ok) error(502, 'Could not load your diary entries');
+
+	return diaryEntries(
+		lists,
+		items.data.records.filter((item) => item.did === did),
+		reviews.data.records.filter((review) => review.did === did),
+		media.creativeWorkType
+	);
+}
+
+/**
+ * The stars on the title page. A rating goes on the latest diary entry, or a
+ * new log dated today when there is none. Clearing removes the current rating:
+ * an entry with text keeps it (rating 0), one without becomes an unrated log.
+ */
+export const rateMedia = command(
+	v.object({
+		media: mediaSchema,
+		/** 0 clears the current rating. */
+		rating: v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(10)),
+		/** `YYYY-MM-DD` in the person's time zone, for a new log. */
+		today: v.pipe(v.string(), v.check(isCalendarDate, 'Invalid date'))
+	}),
+	async ({ media, rating, today }) => {
+		const { client, did } = requireSession();
+		const entries = await loadDiaryEntries(client, did, media);
+		const target = rating > 0 ? entries[0] : latestRated(entries);
+
+		if (!target) {
+			if (rating === 0) return { rating: 0 };
+			await writeLog(client, did, media, undefined, {
+				watchedDate: today,
+				rating,
+				text: '',
+				containsSpoilers: false,
+				isRevisit: false
+			});
+			return { rating };
+		}
+
+		const entry = await getOwnedEntry(client, did, target.uri);
+		if (!entryMatchesMedia(entry, media)) error(404, 'Entry not found');
+		const draft = toDraft(entry);
+		if (entry.kind === 'review' && rating === 0 && !draft.text.trim()) {
+			// popfeed has no rating-0 log: the watch stays in the diary as an unrated entry.
+			const watchedAt = typeof entry.value.createdAt === 'string' ? entry.value.createdAt : null;
+			if (!watchedAt) error(400, 'This entry has no date');
+			await addToWatchedList({
+				client,
+				did,
+				media,
+				metadata: await loadMetadata(media),
+				poster: entry.value.poster,
+				watchedAt,
+				always: true
+			});
+			await deleteEntry(client, did, entry, 'Could not clear the rating');
+			return { rating: 0 };
+		}
+
+		await writeLog(client, did, media, target.uri, {
+			watchedDate: draft.watchedDate ?? today,
+			rating,
+			text: draft.text,
+			containsSpoilers: draft.containsSpoilers,
+			isRevisit: draft.isRevisit
+		});
+		return { rating };
+	}
+);

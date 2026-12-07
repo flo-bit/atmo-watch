@@ -1,9 +1,8 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
-	import { Modal, Icon, Button } from '@atmo-dev/kit';
-	import { Plus, Star, ChevronDown } from '@sketchyicons/svelte';
+	import { Modal, Icon } from '@atmo-dev/kit';
+	import { Plus, ChevronDown } from '@sketchyicons/svelte';
 	import { untrack } from 'svelte';
-	import AddToListMenu from './AddToListMenu.svelte';
 	import Avatar from './Avatar.svelte';
 	import BackdropGallery from './BackdropGallery.svelte';
 	import Container from './Container.svelte';
@@ -11,18 +10,16 @@
 	import HorizontalScroller from './HorizontalScroller.svelte';
 	import ItemCard from './ItemCard.svelte';
 	import ItemsGrid from './ItemsGrid.svelte';
+	import MediaActions from './MediaActions.svelte';
 	import MediaHero from './MediaHero.svelte';
 	import Review from './Review.svelte';
-	import TrailerDialog from './TrailerDialog.svelte';
 	import TvScheduleCard from './TvScheduleCard.svelte';
 	import TvSeasons from './TvSeasons.svelte';
 	import VideoGallery from './VideoGallery.svelte';
-	import WatchedButton from './WatchedButton.svelte';
 	import { backdropUrl, posterUrl, profileUrl } from '$lib/images';
 	import { loadMediaListState, type MediaListState } from '$lib/list-write.remote';
 	import { loginDialog } from '$lib/login.svelte';
 	import { mixSearch } from '$lib/mix';
-	import { reviewDialog } from '$lib/review.svelte';
 	import { slugify, toMediaRouteKind } from '$lib/utils';
 	import { videoDialog } from '$lib/video.svelte';
 	import type { getMediaPage } from '$lib/tmdb.server';
@@ -37,15 +34,6 @@
 		canonicalUrl: string;
 		today: string;
 	};
-
-	function startReview() {
-		if (!data.did) {
-			loginDialog.show();
-			return;
-		}
-
-		reviewDialog.show(data.item);
-	}
 
 	function startVideoSubmission() {
 		if (!data.did) {
@@ -224,17 +212,6 @@
 	});
 </script>
 
-{#snippet reviewButton()}
-	<Button
-		type="button"
-		onclick={startReview}
-		class="inline-flex h-12 w-full max-w-lg items-center justify-center gap-2.5 rounded-full bg-base-50 px-6 text-sm font-bold text-base-950 shadow-xl shadow-black/30 transition hover:bg-base-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/80 active:scale-[0.99] lg:h-10 lg:w-auto lg:min-w-48 lg:px-5 lg:text-xs"
-	>
-		<Icon img={Star} class="size-5 lg:size-4 [&_path]:fill-current" />
-		Review or log
-	</Button>
-{/snippet}
-
 <svelte:head>
 	<title>{data.item.title} | atmo.watch</title>
 	<meta name="description" content={`Rate and review "${data.item.title}" on atmo.watch`} />
@@ -316,36 +293,17 @@
 					/>
 				</div>
 
-				<div class="mt-8 flex flex-col items-center lg:mt-5 lg:flex-row lg:justify-center lg:gap-3">
-					<div class="flex w-full justify-center lg:w-auto">
-						{@render reviewButton()}
-					</div>
-
-					<div
-						class={`mt-2 grid w-full max-w-md ${data.trailer_url ? 'grid-cols-3' : 'grid-cols-2'} gap-1 lg:mt-0 lg:flex lg:w-auto lg:gap-2`}
-					>
-						<AddToListMenu
-							item={data.item}
-							did={data.did}
-							variant="action"
-							state={listState}
-							loading={listStateLoading}
-							stateError={listStateError}
-							onStateChange={(nextState) => (listState = nextState)}
-							onRefresh={refreshListState}
-						/>
-						{#if data.trailer_url}
-							<TrailerDialog url={data.trailer_url} title={data.item.title} variant="action" />
-						{/if}
-						<WatchedButton
-							item={data.item}
-							did={data.did}
-							state={listState}
-							loading={listStateLoading}
-							stateError={listStateError}
-							onStateChange={(nextState) => (listState = nextState)}
-						/>
-					</div>
+				<div class="mt-7 flex flex-col items-center lg:mt-5">
+					<MediaActions
+						item={data.item}
+						did={data.did}
+						trailerUrl={data.trailer_url}
+						state={listState}
+						loading={listStateLoading}
+						stateError={listStateError}
+						onStateChange={(nextState) => (listState = nextState)}
+						onRefresh={refreshListState}
+					/>
 				</div>
 
 				{#if data.item.overview}

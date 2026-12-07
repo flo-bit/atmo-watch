@@ -20,10 +20,21 @@ import {
 } from '$lib/favorites';
 import { isLikedList, LIKED_LIST_NAME, LIKED_LIST_TYPE } from '$lib/liked';
 import { defaultWatchedListName, isWatchedList, orderListItems } from '$lib/lists.server';
+import {
+	diaryEntries,
+	pickWatchlist,
+	toMediaListState,
+	watchlistsFor,
+	watchlistType,
+	defaultWatchlistName,
+	type MediaListState,
+	type StateReview
+} from '$lib/server/media-state';
 import { getReviewRecordMetadata } from '$lib/tmdb.server';
 
 const LIST_COLLECTION = 'social.popfeed.feed.list';
 const LIST_ITEM_COLLECTION = 'social.popfeed.feed.listItem';
+const REVIEW_COLLECTION = 'social.popfeed.feed.review';
 const MAX_POSTER_SIZE = 2_000_000;
 
 function isAllowedPosterUrl(value: string) {
@@ -88,6 +99,13 @@ const setLikedSchema = v.object({
 	liked: v.boolean()
 });
 
+const setStatusSchema = v.object({
+	media: mediaSchema,
+	selected: v.boolean()
+});
+
+export type { MediaListState };
+
 type RepoRecord = {
 	uri: string;
 	cid: string;
@@ -119,13 +137,6 @@ type StoredListItem = {
 	cid: string;
 	rkey: string;
 	value: StoredListItemValue;
-};
-
-export type MediaListState = {
-	/** The person's own lists, without the Liked list (that is `liked`). */
-	lists: Array<{ uri: string; name: string; selected: boolean }>;
-	watched: boolean;
-	liked: boolean;
 };
 
 type PreparedListItem = {
@@ -248,12 +259,50 @@ async function loadMediaListData(
 	did: Did,
 	media: v.InferOutput<typeof mediaIdentitySchema>
 ) {
-	const [listRecords, items] = await Promise.all([
+	const [listRecords, items, reviews] = await Promise.all([
 		loadRepoRecords(client, did, LIST_COLLECTION),
-		loadMediaListItems(did, media)
+		loadMediaListItems(did, media),
+		loadMediaReviews(did, media)
 	]);
 
-	return { lists: toStoredLists(listRecords, did), items };
+	return { lists: toStoredLists(listRecords, did), items, reviews };
+}
+
+/** The person's review records (diary entries) for one title, from the index. */
+async function loadMediaReviews(did: Did, media: v.InferOutput<typeof mediaIdentitySchema>) {
+	const reviews: StateReview[] = [];
+	let cursor: string | undefined;
+
+	do {
+		const response = await contrail.get('watch.atmo.review.listRecords', {
+			params: {
+				actor: did,
+				creativeWorkType: media.creativeWorkType,
+				identifiersTmdbId: String(media.tmdbId),
+				cursor,
+				limit: 100
+			}
+		});
+		if (!response.ok) error(response.status, 'Could not load your diary entries');
+
+		reviews.push(
+			...response.data.records.flatMap((record) =>
+				isOwnedRecordUri(record.uri, did, REVIEW_COLLECTION)
+					? [{ uri: record.uri, value: record.value as StateReview['value'] }]
+					: []
+			)
+		);
+		cursor = response.data.cursor;
+	} while (cursor);
+
+	return reviews;
+}
+
+function stateItems(did: Did, items: StoredListItem[]) {
+	return items.map((item) => ({
+		uri: `at://${did}/${LIST_ITEM_COLLECTION}/${item.rkey}`,
+		value: item.value
+	}));
 }
 
 async function getOwnedList(client: Client, did: Did, uri: string) {
@@ -433,34 +482,10 @@ async function deleteListItems(client: Client, did: Did, items: StoredListItem[]
 	}
 }
 
-function toMediaListState(
-	lists: StoredList[],
-	items: StoredListItem[],
-	creativeWorkType: v.InferOutput<typeof mediaIdentitySchema>['creativeWorkType']
-): MediaListState {
-	const selectedUris = new Set(items.map((item) => item.value.listUri));
-	const watchedListUris = new Set(
-		lists.filter((list) => isWatchedList(list, creativeWorkType)).map((list) => list.uri)
-	);
-	const likedListUris = new Set(lists.filter(isLikedList).map((list) => list.uri));
-
-	return {
-		lists: lists
-			.filter((list) => !isLikedList(list))
-			.map((list) => ({
-				uri: list.uri,
-				name: list.name,
-				selected: selectedUris.has(list.uri)
-			})),
-		watched: items.some((item) => watchedListUris.has(item.value.listUri as CanonicalResourceUri)),
-		liked: items.some((item) => likedListUris.has(item.value.listUri as CanonicalResourceUri))
-	};
-}
-
 export const loadMediaListState = command(mediaIdentitySchema, async (media) => {
 	const { client, did } = requireSession();
-	const { lists, items } = await loadMediaListData(client, did, media);
-	return toMediaListState(lists, items, media.creativeWorkType);
+	const { lists, items, reviews } = await loadMediaListData(client, did, media);
+	return toMediaListState(lists, stateItems(did, items), reviews, media.creativeWorkType);
 });
 
 export const toggleListMembership = command(
@@ -499,7 +524,7 @@ export const createListWithItem = command(
 
 export const setWatchedStatus = command(setWatchedSchema, async ({ media, watched }) => {
 	const { client, did } = requireSession();
-	const { lists, items } = await loadMediaListData(client, did, media);
+	const { lists, items, reviews } = await loadMediaListData(client, did, media);
 	const watchedLists = lists.filter((list) => isWatchedList(list, media.creativeWorkType));
 	const watchedListUris = new Set(watchedLists.map((list) => list.uri));
 	const matchingItems = items.filter(
@@ -507,7 +532,19 @@ export const setWatchedStatus = command(setWatchedSchema, async ({ media, watche
 			watchedListUris.has(item.value.listUri as CanonicalResourceUri) && isMediaItem(item, media)
 	);
 
-	if (watched && matchingItems.length === 0) {
+	if (!watched) {
+		// Like Letterboxd: a title with diary entries stays watched until they are deleted.
+		const entries = diaryEntries(lists, stateItems(did, items), reviews, media.creativeWorkType);
+		if (entries.length > 0) {
+			error(
+				409,
+				entries.length === 1
+					? 'Delete the diary entry for this first.'
+					: 'Delete the diary entries for this first.'
+			);
+		}
+		await deleteListItems(client, did, matchingItems);
+	} else if (matchingItems.length === 0) {
 		const list =
 			watchedLists.find((candidate) => candidate.listType === 'watched') ??
 			watchedLists[0] ??
@@ -519,12 +556,55 @@ export const setWatchedStatus = command(setWatchedSchema, async ({ media, watche
 				'watched'
 			));
 		await createListItem(client, did, list, media, await prepareListItem(client, media));
-	} else if (!watched && matchingItems.length > 0) {
-		await deleteListItems(client, did, matchingItems);
 	}
 
 	return { watched };
 });
+
+/**
+ * Adds a title to or removes it from one of the lists with their own toggle,
+ * creating the list on first use.
+ */
+async function setSpecialListStatus(
+	media: v.InferOutput<typeof mediaSchema>,
+	selected: boolean,
+	matches: (lists: StoredList[]) => StoredList[],
+	pick: (lists: StoredList[]) => StoredList | undefined,
+	create: { name: string; listType: string }
+) {
+	const { client, did } = requireSession();
+	const [listRecords, items] = await Promise.all([
+		loadRepoRecords(client, did, LIST_COLLECTION),
+		loadMediaListItems(did, media)
+	]);
+	const lists = toStoredLists(listRecords, did);
+	const uris = new Set(matches(lists).map((list) => list.uri as string));
+	const matchingItems = items.filter((item) => uris.has(item.value.listUri as string));
+
+	if (selected && matchingItems.length === 0) {
+		const prepared = await prepareListItem(client, media);
+		const list = pick(lists) ?? (await createList(client, did, create.name, '', create.listType));
+		await createListItem(client, did, list, media, prepared);
+	} else if (!selected && matchingItems.length > 0) {
+		await deleteListItems(client, did, matchingItems);
+	}
+
+	return { selected };
+}
+
+/** The person's watchlist (popfeed's `movie_watchlist`/`tv_show_watchlist`). */
+export const setWatchlistStatus = command(setStatusSchema, ({ media, selected }) =>
+	setSpecialListStatus(
+		media,
+		selected,
+		(lists) => watchlistsFor(lists, media.creativeWorkType),
+		(lists) => pickWatchlist(lists, media.creativeWorkType),
+		{
+			name: defaultWatchlistName(media.creativeWorkType),
+			listType: watchlistType(media.creativeWorkType)
+		}
+	)
+);
 
 /** The person's Liked list (`listType: "liked"`), created on first use. */
 async function ensureLikedList(client: Client, did: Did, lists?: StoredList[]) {
