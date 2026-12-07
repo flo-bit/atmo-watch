@@ -48,7 +48,11 @@ export const load: PageServerLoad = async ({ locals, parent, url }) => {
 
 	const listRecords = await getActorLists(did).catch(logged('lists', []));
 	const favoritesList = pickFavoritesList(listRecords);
-	const [lists, favorites, stats, films, reviews, watchlist, liked] = await Promise.all([
+	const likedPage =
+		tab === 'liked'
+			? getProfileLiked(listRecords, page).catch(logged('liked', null))
+			: Promise.resolve(null);
+	const [lists, favorites, stats, films, reviews, watchlist] = await Promise.all([
 		// The favourites list already shows as the favourite four.
 		getProfileMediaLists(
 			profile,
@@ -69,11 +73,9 @@ export const load: PageServerLoad = async ({ locals, parent, url }) => {
 			: Promise.resolve(null),
 		tab === 'watchlist'
 			? getProfileWatchlist(did, page).catch(logged('watchlist', null))
-			: Promise.resolve(null),
-		tab === 'liked'
-			? getProfileLiked(listRecords, page).catch(logged('liked', null))
 			: Promise.resolve(null)
 	]);
+	const liked = await likedPage;
 
 	return {
 		tab,
