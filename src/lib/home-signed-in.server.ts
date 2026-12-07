@@ -27,8 +27,11 @@ export type FriendActivity = {
 	rating?: number;
 	isRevisit: boolean;
 	hasText: boolean;
-	kind: 'review' | 'watched';
+	kind: FriendActivityKind;
 };
+
+export type FriendActivityKind = 'review' | 'watched' | 'liked' | 'watchlist';
+const ACTIVITY_KINDS = new Set<string>(['review', 'watched', 'liked', 'watchlist']);
 
 const followsCache = new Map<string, { expiresAt: number; dids: Did[] }>();
 
@@ -91,7 +94,7 @@ export async function getFriendActivity(actors: Did[]): Promise<FriendActivity[]
 
 	return response.data.items.flatMap((item): FriendActivity[] => {
 		const media = toMedia(item.did, item);
-		if (!media) return [];
+		if (!media || !ACTIVITY_KINDS.has(item.kind)) return [];
 		return [
 			{
 				uri: item.uri,
@@ -101,7 +104,7 @@ export async function getFriendActivity(actors: Did[]): Promise<FriendActivity[]
 				...(item.rating ? { rating: item.rating } : {}),
 				isRevisit: item.isRevisit,
 				hasText: item.hasText,
-				kind: item.kind === 'watched' ? 'watched' : 'review'
+				kind: item.kind as FriendActivityKind
 			}
 		];
 	});

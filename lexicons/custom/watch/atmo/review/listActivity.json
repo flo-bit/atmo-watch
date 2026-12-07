@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "query",
-      "description": "Recent logs (reviews and watched-list items) of a set of people, newest watch first, one entry per person and title.",
+      "description": "Recent actions (reviews, watched, liked and watchlist items) of a set of people, newest first, one entry per person and title.",
       "parameters": {
         "type": "params",
         "required": ["actors"],
@@ -38,13 +38,13 @@
       "properties": {
         "uri": { "type": "string", "format": "at-uri" },
         "did": { "type": "string", "format": "did" },
-        "kind": { "type": "string", "knownValues": ["review", "watched"] },
+        "kind": { "type": "string", "knownValues": ["review", "watched", "liked", "watchlist"] },
         "creativeWorkType": { "type": "string", "knownValues": ["movie", "tv_show"] },
         "tmdbId": { "type": "integer", "minimum": 1 },
         "title": { "type": "string" },
         "posterUrl": { "type": "string" },
         "posterCid": { "type": "string", "description": "CID of the poster blob on the record, if any." },
-        "watchedAt": { "type": "string" },
+        "watchedAt": { "type": "string", "description": "When it happened: the watch date of a log, otherwise when the item was added." },
         "rating": { "type": "integer", "minimum": 1, "maximum": 10 },
         "isRevisit": { "type": "boolean" },
         "hasText": { "type": "boolean" }

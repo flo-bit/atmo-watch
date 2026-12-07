@@ -25,9 +25,22 @@
 			id: `${entry.media.tmdbId}-${slugify(entry.media.title)}`
 		});
 	});
+	// Stars say it for a rated log; otherwise a word does.
+	let action = $derived.by(() => {
+		if (entry.kind === 'liked') return 'liked';
+		// "added to watchlist" doesn't fit a poster's width.
+		if (entry.kind === 'watchlist') return 'watchlisted';
+		if (entry.rating) return '';
+		if (entry.kind === 'review' && entry.hasText) return 'reviewed';
+		return entry.isRevisit ? 'rewatched' : 'watched';
+	});
 	let label = $derived(
 		[
-			`${entry.media.title}, ${entry.isRevisit ? 'rewatched' : 'watched'} by ${name}`,
+			entry.kind === 'liked'
+				? `${entry.media.title}, liked by ${name}`
+				: entry.kind === 'watchlist'
+					? `${entry.media.title}, added to ${name}'s watchlist`
+					: `${entry.media.title}, ${entry.isRevisit ? 'rewatched' : 'watched'} by ${name}`,
 			entry.rating ? `${entry.rating / 2} out of 5 stars` : '',
 			entry.hasText ? 'with a review' : ''
 		]
@@ -57,11 +70,13 @@
 		<Avatar src={entry.author.avatarUrl} alt={name} class="size-5 shrink-0" />
 		{#if entry.rating}
 			<Rating rating={entry.rating} size="size-3" />
+		{:else}
+			<span class="min-w-0 truncate text-xs text-base-400">{action}</span>
 		{/if}
-		{#if entry.isRevisit}
+		{#if entry.isRevisit && entry.rating}
 			<Icon img={Repeat} class="size-3 shrink-0 text-base-400" strokeWidth={1.8} />
 		{/if}
-		{#if entry.hasText}
+		{#if entry.hasText && entry.rating}
 			<Icon img={TextAlignStart} class="size-3 shrink-0 text-base-400" strokeWidth={1.8} />
 		{/if}
 	</div>

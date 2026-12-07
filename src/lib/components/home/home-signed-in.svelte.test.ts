@@ -92,6 +92,43 @@ it("shows friends' activity and reviews, without repeating them below", async ()
 	await expect.element(page.getByText(/None of the people/)).not.toBeInTheDocument();
 });
 
+it('says what a friend did when there are no stars', async () => {
+	const entry = (n: number, extra: Partial<FriendActivity>): FriendActivity => ({
+		...activity,
+		uri: `at://did:plc:a/social.popfeed.feed.listItem/i${n}`,
+		media: { ...activity.media, tmdbId: n, title: `Film ${n}` },
+		rating: undefined,
+		isRevisit: false,
+		hasText: false,
+		...extra
+	});
+	render(HomeSignedIn, {
+		data: data(
+			Promise.resolve({
+				activity: [
+					entry(11, { kind: 'watched' }),
+					entry(12, { kind: 'review', hasText: true }),
+					entry(13, { kind: 'liked' }),
+					entry(14, { kind: 'watchlist' })
+				],
+				reviews: [],
+				followsCount: 3,
+				error: false
+			})
+		)
+	});
+
+	const card = (title: string) => page.getByRole('link', { name: title }).first();
+	await expect.element(card('Film 11, watched by Ada')).toHaveTextContent('watched');
+	await expect
+		.element(card('Film 12, watched by Ada, with a review'))
+		.toHaveTextContent('reviewed');
+	await expect.element(card('Film 13, liked by Ada')).toHaveTextContent('liked');
+	await expect.element(card("Film 14, added to Ada's watchlist")).toHaveTextContent('watchlisted');
+	// Stars replace the word.
+	expect(page.getByText('watched', { exact: true }).all()).toHaveLength(2);
+});
+
 it('says so when nobody followed logs here, and offers the import to new people', async () => {
 	render(HomeSignedIn, {
 		data: data(Promise.resolve({ activity: [], reviews: [], followsCount: 40, error: false }), {

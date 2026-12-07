@@ -136,7 +136,58 @@ describe('friends activity', () => {
 		const items = await queryActivity(db, [ALICE], 10);
 		expect(items.map((item) => [item.tmdbId, item.kind])).toEqual([
 			[5, 'watched'],
+			[7, 'watchlist'],
 			[6, 'review']
+		]);
+	});
+
+	it('includes liked and watchlist items, dated when they were added', async () => {
+		const liked = insert('list', ALICE, { name: 'Liked', listType: 'liked' });
+		const watchlist = insert('list', BOB, { name: 'Watchlist', listType: 'watchlist' });
+		const shows = insert('list', BOB, { name: 'Shows', listType: 'tv_show_watchlist' });
+		const other = insert('list', BOB, { name: 'Best of', listType: 'other' });
+		watchedItem(ALICE, liked, '1', { addedAt: '2026-11-03T12:00:00.000Z' });
+		watchedItem(BOB, watchlist, '2', {
+			addedAt: '2026-11-02T12:00:00.000Z',
+			completedAt: '2026-11-09T12:00:00.000Z'
+		});
+		watchedItem(BOB, shows, '3', { addedAt: '2026-11-01T12:00:00.000Z' });
+		watchedItem(BOB, other, '4');
+		const items = await queryActivity(db, [ALICE, BOB], 10);
+		expect(items.map((item) => [item.did, item.tmdbId, item.kind, item.watchedAt])).toEqual([
+			[ALICE, 1, 'liked', '2026-11-03T12:00:00.000Z'],
+			[BOB, 2, 'watchlist', '2026-11-02T12:00:00.000Z'],
+			[BOB, 3, 'watchlist', '2026-11-01T12:00:00.000Z']
+		]);
+	});
+
+	it('prefers review > watched > liked > watchlist on the same day, else the latest', async () => {
+		const watched = insert('list', ALICE, { name: 'Watched Movies', listType: 'watched_movies' });
+		const liked = insert('list', ALICE, { name: 'Liked', listType: 'liked' });
+		const watchlist = insert('list', ALICE, { name: 'Watchlist', listType: 'movie_watchlist' });
+		// Logged, liked and watchlisted together: the review wins.
+		review(ALICE, '1', '2026-11-05T12:00:00.000Z', 8);
+		watchedItem(ALICE, liked, '1', { addedAt: '2026-11-05T20:00:00.000Z' });
+		watchedItem(ALICE, watchlist, '1', { addedAt: '2026-11-05T21:00:00.000Z' });
+		// Watched and liked together: watched wins.
+		watchedItem(ALICE, liked, '2', { addedAt: '2026-11-04T13:00:00.000Z' });
+		watchedItem(ALICE, watched, '2', { completedAt: '2026-11-04T12:00:00.000Z' });
+		// Liked well after the review: the like is the news.
+		review(ALICE, '3', '2026-10-01T12:00:00.000Z', 6);
+		watchedItem(ALICE, liked, '3', { addedAt: '2026-11-03T12:00:00.000Z' });
+		// Watchlisted after an old watch: the watchlist is the news.
+		watchedItem(ALICE, watched, '4', { completedAt: '2026-09-01T12:00:00.000Z' });
+		watchedItem(ALICE, watchlist, '4', { addedAt: '2026-11-02T12:00:00.000Z' });
+		// Watched after watchlisting: watched wins.
+		watchedItem(ALICE, watchlist, '5', { addedAt: '2026-08-01T12:00:00.000Z' });
+		watchedItem(ALICE, watched, '5', { completedAt: '2026-11-01T12:00:00.000Z' });
+		const items = await queryActivity(db, [ALICE], 10);
+		expect(items.map((item) => [item.tmdbId, item.kind])).toEqual([
+			[1, 'review'],
+			[2, 'watched'],
+			[3, 'liked'],
+			[4, 'watchlist'],
+			[5, 'watched']
 		]);
 	});
 
