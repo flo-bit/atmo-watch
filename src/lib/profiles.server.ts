@@ -8,6 +8,8 @@ export type ActorProfile = {
 	displayName?: string;
 	avatarUrl?: string;
 	bannerUrl?: string;
+	/** The banner comes from the popfeed profile rather than Bluesky. */
+	customBanner?: boolean;
 };
 
 /** Resolves a handle or DID to its public profile; `null` when there is no such account. */
@@ -39,11 +41,12 @@ export async function getActorProfile(actor: ActorIdentifier): Promise<ActorProf
 			? popfeedProfile.value.bannerUrl
 			: undefined;
 	const bskyBanner = bskyProfile?.value?.banner;
-	const bannerUrl =
+	const customBannerUrl =
 		(popfeedBanner
 			? getAtprotoCdnImageUrl({ did, blob: popfeedBanner, preset: 'banner' })
-			: undefined) ??
-		legacyPopfeedBannerUrl ??
+			: undefined) ?? legacyPopfeedBannerUrl;
+	const bannerUrl =
+		customBannerUrl ??
 		(bskyBanner ? getAtprotoCdnImageUrl({ did, blob: bskyBanner, preset: 'banner' }) : undefined);
 
 	return {
@@ -51,7 +54,8 @@ export async function getActorProfile(actor: ActorIdentifier): Promise<ActorProf
 		handle: profileEntry.handle ?? did,
 		displayName: popfeedProfile?.value?.displayName ?? bskyProfile?.value?.displayName,
 		avatarUrl: avatar ? getAtprotoCdnImageUrl({ did, blob: avatar, preset: 'avatar' }) : undefined,
-		bannerUrl
+		bannerUrl,
+		...(customBannerUrl ? { customBanner: true } : {})
 	};
 }
 
