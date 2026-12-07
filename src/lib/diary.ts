@@ -103,3 +103,14 @@ export function groupByMonth<T extends { watchedDate: string }>(entries: T[]): D
 export function dayOfMonth(watchedDate: string) {
 	return Number(watchedDate.slice(8, 10));
 }
+
+/** Longest review the log dialog accepts. */
+export const REVIEW_MAX_LENGTH = 10_000;
+
+/**
+ * Review length limit for a log; an existing review that is already longer
+ * (e.g. imported) keeps its own length as the limit, so it stays editable.
+ */
+export function reviewTextLimit(existingText?: string | null) {
+	return Math.max(REVIEW_MAX_LENGTH, existingText?.length ?? 0);
+}

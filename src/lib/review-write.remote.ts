@@ -13,6 +13,7 @@ import {
 	isAllowedWatchedDate,
 	isCalendarDate,
 	isSameWatchedDay,
+	reviewTextLimit,
 	watchedDateToCreatedAt
 } from '$lib/diary';
 import { isWatchedList } from '$lib/lists.server';
@@ -71,7 +72,8 @@ const saveLogSchema = v.object({
 	watchedDate: v.pipe(v.string(), v.check(isCalendarDate, 'Invalid date')),
 	/** 0 = no rating. */
 	rating: v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(10)),
-	text: v.pipe(v.string(), v.trim(), v.maxLength(1000)),
+	// Up to the lexicon's limit here; saveLog applies `reviewTextLimit`.
+	text: v.pipe(v.string(), v.trim(), v.maxLength(100_000)),
 	containsSpoilers: v.boolean(),
 	isRevisit: v.boolean()
 });
@@ -475,6 +477,18 @@ export const saveLog = command(saveLogSchema, async ({ media, entryUri, ...input
 	const existing = entryUri ? await getOwnedEntry(client, did, entryUri) : null;
 	if (existing && !entryMatchesMedia(existing, media)) {
 		error(400, 'This entry is for another title');
+	}
+
+	const existingText =
+		existing?.kind === 'review' && typeof existing.value.text === 'string'
+			? existing.value.text
+			: undefined;
+	const textLimit = reviewTextLimit(existingText);
+	if (input.text.length > textLimit) {
+		error(400, `Reviews can be up to ${textLimit.toLocaleString('en-US')} characters`);
+	}
+	if (new TextEncoder().encode(input.text).length > 100_000) {
+		error(400, 'This review is too long');
 	}
 
 	const kind = logKind(input);

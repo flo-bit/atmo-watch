@@ -2,7 +2,7 @@
 	import { invalidateAll } from '$app/navigation';
 	import { Modal, Button, Textarea, Checkbox, Input } from '@atmo-dev/kit';
 	import { untrack } from 'svelte';
-	import { localToday } from '$lib/diary';
+	import { localToday, reviewTextLimit } from '$lib/diary';
 	import { posterUrl } from '$lib/images';
 	import { reviewDialog } from '$lib/review.svelte';
 	import { deleteLog, loadLogDraft, saveLog } from '$lib/review-write.remote';
@@ -13,6 +13,8 @@
 	let isRevisit = $state(false);
 	let rating = $state(0);
 	let review = $state('');
+	// A longer existing review (e.g. imported) keeps its length as the limit.
+	let reviewLimit = $state(reviewTextLimit());
 	let containsSpoilers = $state(false);
 	let editingKind = $state<'review' | 'watched' | null>(null);
 	let loading = $state(false);
@@ -43,6 +45,7 @@
 		isRevisit = false;
 		rating = 0;
 		review = '';
+		reviewLimit = reviewTextLimit();
 		containsSpoilers = false;
 		editingKind = null;
 		loading = true;
@@ -69,6 +72,7 @@
 					isRevisit = draft.entry.isRevisit;
 					rating = draft.entry.rating;
 					review = draft.entry.text;
+					reviewLimit = reviewTextLimit(draft.entry.text);
 					containsSpoilers = draft.entry.containsSpoilers;
 				} else {
 					isRevisit = draft.previouslyLogged;
@@ -247,7 +251,7 @@
 				oninput={markChanged}
 				disabled={busy}
 				rows={4}
-				maxlength={1000}
+				maxlength={reviewLimit}
 				placeholder="write a review (optional)"
 				class="mt-4 resize-none bg-base-900 text-sm"
 			></Textarea>
