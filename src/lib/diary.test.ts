@@ -8,7 +8,8 @@ describe('reviewTextLimit', () => {
 		expect(reviewTextLimit('short')).toBe(10_000);
 	});
 
-	it('keeps a longer existing review editable', () => {
-		expect(reviewTextLimit('x'.repeat(25_000))).toBe(25_000);
+	it('keeps a longer existing review editable, up to the record limit', () => {
+		expect(reviewTextLimit('x'.repeat(10_000))).toBe(10_000);
+		expect(reviewTextLimit('x'.repeat(12_000))).toBe(100_000);
 	});
 });
