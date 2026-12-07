@@ -217,9 +217,9 @@
 					{#if favorites.added}<li>{plural(favorites.added, 'favourite film')}</li>{/if}
 					{#each lists as list (list.name)}
 						<li>
-							{list.name}: {list.existing
-								? `${plural(list.added, 'film')} to add`
-								: plural(list.added, 'film')}
+							{list.existing
+								? `${plural(list.added, 'film')} added to your list “${list.name}”`
+								: `List “${list.name}” with ${plural(list.added, 'film')}`}
 						</li>
 					{/each}
 				</ul>
@@ -232,12 +232,7 @@
 			{#if unresolvedFavorites.length > 0}
 				<p class="mt-3 text-sm text-base-400">
 					{plural(unresolvedFavorites.length, 'favourite film')} not in the export, skipped:
-					{#each unresolvedFavorites as uri, index (uri)}{index > 0 ? ', ' : ''}<a
-							href={uri}
-							class="underline hover:text-white"
-							target="_blank"
-							rel="noreferrer">{uri.replace('https://', '')}</a
-						>{/each}
+					{unresolvedFavorites.map((uri) => uri.replace('https://', '')).join(', ')}
 				</p>
 			{/if}
 			{#if counts.existing}

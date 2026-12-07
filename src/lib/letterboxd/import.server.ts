@@ -434,5 +434,7 @@ export async function writeImportBatch(client: Client, did: Did, items: ImportIt
 		);
 	}
 
-	return { written: pending.length, skipped, failed: failed.length };
+	// Lists themselves are not counted as imported entries.
+	const written = pending.filter((write) => write.collection !== LIST_COLLECTION).length;
+	return { written, skipped, failed: failed.length };
 }

@@ -69,7 +69,7 @@ it('summarizes the export, then imports it in batches', async () => {
 	await expect.element(page.getByText('1 film not found, will be skipped')).toBeVisible();
 	await expect.element(page.getByText('2 liked films')).toBeVisible();
 	await expect.element(page.getByText('3 favourite films')).toBeVisible();
-	await expect.element(page.getByText('Comfort films: 3 films')).toBeVisible();
+	await expect.element(page.getByText('List “Comfort films” with 3 films')).toBeVisible();
 	await expect.element(page.getByText(/1 favourite film not in the export/)).toBeVisible();
 
 	await page.getByRole('button', { name: 'Import' }).click();
