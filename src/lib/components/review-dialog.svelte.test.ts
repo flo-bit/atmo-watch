@@ -35,7 +35,6 @@ it('logs a new rewatch on a past date', async () => {
 	const date = page.getByLabelText('watched on');
 	await date.fill('2026-03-14');
 	await page.getByRole('radio', { name: '3.5 out of 5 stars' }).click();
-	await page.screenshot({ path: 'review-dialog.png' });
 	await page.getByRole('button', { name: 'log', exact: true }).click();
 
 	await expect.poll(() => remote.saveLog.mock.calls.length).toBe(1);
@@ -80,7 +79,6 @@ it('edits and deletes an existing entry', async () => {
 	await expect.element(page.getByLabelText('watched on')).toHaveValue('2025-10-31');
 	await expect.element(page.getByRole('checkbox', { name: 'rewatch' })).not.toBeChecked();
 	await expect.element(page.getByRole('textbox', { name: 'Review' })).toHaveValue('Still scary.');
-	await page.screenshot({ path: 'review-dialog-edit.png' });
 
 	const remove = page.getByRole('button', { name: 'delete', exact: true });
 	await remove.click();

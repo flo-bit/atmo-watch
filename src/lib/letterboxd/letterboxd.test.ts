@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { parseCsv } from './csv';
 import { filmKey, LetterboxdExportError, readLetterboxdExport } from './export';
 import { exportFilms, planImport, type FilmMatch } from './plan';
-import { buildListItemRecord, buildReviewRecord, importRkey, watchedAt } from './records';
+import { buildImportListItem, buildImportReview, importRkey, watchedAt } from './records';
 
 const fixture = readFileSync(new URL('./fixtures/letterboxd-export.zip', import.meta.url));
 
@@ -29,7 +29,7 @@ async function load() {
 	return { data, matches };
 }
 
-const metadata = { title: 'Past Lives', genres: ['Drama'], imdbId: 'tt13238346' };
+const metadata = { title: 'Past Lives', backdrop: null, genres: ['Drama'], imdbId: 'tt13238346' };
 
 describe('csv', () => {
 	it('handles quotes, doubled quotes, commas and newlines in fields', () => {
@@ -136,7 +136,7 @@ describe('import plan', () => {
 
 describe('records', () => {
 	it('builds a review dated at noon UTC on the watched day', () => {
-		const record = buildReviewRecord(
+		const record = buildImportReview(
 			{
 				kind: 'review',
 				tmdbId: 666277,
@@ -171,7 +171,7 @@ describe('records', () => {
 			listType: 'watched'
 		};
 		const item = { tmdbId: 129, title: 'Spirited Away', date: '2022-12-30' };
-		expect(buildListItemRecord({ kind: 'watched', ...item }, list, metadata)).toMatchObject({
+		expect(buildImportListItem({ kind: 'watched', ...item }, list, metadata)).toMatchObject({
 			listUri: list.uri,
 			listType: 'watched',
 			addedAt: '2022-12-30T12:00:00.000Z',
@@ -179,7 +179,7 @@ describe('records', () => {
 			status: '#finished',
 			identifiers: { tmdbId: '129' }
 		});
-		const watchlist = buildListItemRecord(
+		const watchlist = buildImportListItem(
 			{ kind: 'watchlist', ...item },
 			{ ...list, listType: 'movie_watchlist' },
 			metadata

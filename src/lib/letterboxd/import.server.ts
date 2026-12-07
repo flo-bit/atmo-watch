@@ -3,20 +3,18 @@ import { isCanonicalResourceUri, parseCanonicalResourceUri } from '@atcute/lexic
 import type { Did, Nsid, ResourceUri } from '@atcute/lexicons';
 import { createTID } from '@svelte-atproto/oauth/helper';
 import { contrail } from '$lib/contrail-client.server';
-import { backdropUrl, posterUrl } from '$lib/images';
+import { posterUrl } from '$lib/images';
 import { defaultWatchedListName, isWatchedList, isWatchlist } from '$lib/lists.server';
 import { findMovieByTitle, getReviewRecordMetadata } from '$lib/tmdb.server';
 import type { LetterboxdFilm } from './export';
 import { filmKey } from './export';
 import type { ExistingState, FilmMatch, ImportItem } from './plan';
 import { reviewKey } from './plan';
+import { LIST_COLLECTION, LIST_ITEM_COLLECTION, REVIEW_COLLECTION } from '$lib/server/log-records';
 import {
-	buildListItemRecord,
-	buildReviewRecord,
+	buildImportListItem,
+	buildImportReview,
 	importRkey,
-	LIST_COLLECTION,
-	LIST_ITEM_COLLECTION,
-	REVIEW_COLLECTION,
 	type ImportList,
 	type RecordMetadata
 } from './records';
@@ -233,17 +231,8 @@ export function retryAfterSeconds(headers: Headers | undefined, now = Date.now()
 	return 60;
 }
 
-async function loadMetadata(tmdbId: number): Promise<RecordMetadata> {
-	const metadata = await getReviewRecordMetadata(tmdbId, 'movie');
-	return {
-		title: metadata.title,
-		genres: metadata.genres,
-		imdbId: metadata.imdbId,
-		backdropUrl: backdropUrl(metadata.backdrop, 'original'),
-		releaseDate: metadata.releaseDate,
-		mainCredit: metadata.mainCredit,
-		mainCreditRole: metadata.mainCreditRole
-	};
+function loadMetadata(tmdbId: number): Promise<RecordMetadata> {
+	return getReviewRecordMetadata(tmdbId, 'movie');
 }
 
 async function existingRkeys(
@@ -309,7 +298,7 @@ export async function writeImportBatch(client: Client, did: Did, items: ImportIt
 					$type: 'com.atproto.repo.applyWrites#create',
 					collection: REVIEW_COLLECTION,
 					rkey: importRkey(item),
-					value: buildReviewRecord(item, meta)
+					value: buildImportReview(item, meta)
 				}
 			];
 		}
@@ -320,7 +309,7 @@ export async function writeImportBatch(client: Client, did: Did, items: ImportIt
 				$type: 'com.atproto.repo.applyWrites#create',
 				collection: LIST_ITEM_COLLECTION,
 				rkey: importRkey(item),
-				value: buildListItemRecord(item, list, meta)
+				value: buildImportListItem(item, list, meta)
 			}
 		];
 	});

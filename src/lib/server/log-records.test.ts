@@ -8,7 +8,7 @@ import {
 } from '$lib/diary';
 import {
 	buildReviewRecord,
-	buildWatchedListItem,
+	buildListItemRecord,
 	isWatchedMarker,
 	logKind,
 	watchedItemDates
@@ -102,7 +102,7 @@ describe('log records', () => {
 		expect(logKind({ rating: 0, text: 'No stars, just words' })).toBe('review');
 		expect(logKind({ rating: 1, text: '' })).toBe('review');
 
-		const item = buildWatchedListItem({
+		const item = buildListItemRecord({
 			listUri: 'at://did:plc:a/social.popfeed.feed.list/l',
 			listType: 'watched',
 			media,

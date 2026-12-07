@@ -18,15 +18,16 @@ import {
 import { isWatchedList } from '$lib/lists.server';
 import {
 	buildReviewRecord,
-	buildWatchedListItem,
+	buildListItemRecord,
 	isWatchedMarker,
 	logKind,
 	watchedItemDates,
+	LIST_COLLECTION,
+	LIST_ITEM_COLLECTION,
 	REVIEW_COLLECTION
 } from '$lib/server/log-records';
 import { getReviewRecordMetadata } from '$lib/tmdb.server';
-const LIST_COLLECTION = 'social.popfeed.feed.list';
-const LIST_ITEM_COLLECTION = 'social.popfeed.feed.listItem';
+
 const MAX_POSTER_SIZE = 2_000_000;
 
 function isAllowedPosterUrl(value: string) {
@@ -307,7 +308,7 @@ async function addToWatchedList({
 	if (!always && existing.length > 0) return null;
 
 	list ??= await createWatchedList(client, did, listName);
-	const record = buildWatchedListItem({
+	const record = buildListItemRecord({
 		listUri: list.uri,
 		listType: list.listType,
 		media,

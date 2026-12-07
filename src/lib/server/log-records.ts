@@ -4,6 +4,7 @@ import { backdropUrl } from '$lib/images';
 import type { MediaImage, SupportedCreativeWorkType } from '$lib/types';
 
 export const REVIEW_COLLECTION = 'social.popfeed.feed.review';
+export const LIST_COLLECTION = 'social.popfeed.feed.list';
 export const LIST_ITEM_COLLECTION = 'social.popfeed.feed.listItem';
 
 export type LogMedia = {
@@ -46,12 +47,15 @@ export function buildReviewRecord({
 	media,
 	metadata,
 	poster,
+	tags,
 	log
 }: {
 	existing?: StoredReviewValue;
 	media: LogMedia;
 	metadata: LogMetadata;
 	poster?: unknown;
+	/** Replaces the existing record's tags (the Letterboxd import sets them). */
+	tags?: string[];
 	log: LogInput;
 }) {
 	const backdrop = backdropUrl(metadata.backdrop, 'original');
@@ -73,7 +77,7 @@ export function buildReviewRecord({
 		facets: Array.isArray(existing?.facets) ? existing.facets : [],
 		genres: metadata.genres,
 		isRevisit: log.isRevisit,
-		tags: Array.isArray(existing?.tags) ? existing.tags : [],
+		tags: tags ?? (Array.isArray(existing?.tags) ? existing.tags : []),
 		...(poster ? { poster } : {}),
 		...(typeof posterUrl === 'string' && posterUrl ? { posterUrl } : {}),
 		...(backdrop ? { backdropUrl: backdrop } : {}),
@@ -98,8 +102,11 @@ export function laterDate(left: unknown, right: string) {
 	return Number.isNaN(leftTime) || Date.parse(right) > leftTime ? right : left;
 }
 
-/** A `social.popfeed.feed.listItem` in a watched list: a watch without a rating. */
-export function buildWatchedListItem({
+/**
+ * A `social.popfeed.feed.listItem`. With `completedAt` it is a watch without a
+ * rating (in a watched list); without, a plain item such as a watchlist entry.
+ */
+export function buildListItemRecord({
 	listUri,
 	listType,
 	media,
@@ -114,7 +121,7 @@ export function buildWatchedListItem({
 	metadata: LogMetadata;
 	poster?: unknown;
 	addedAt: string;
-	completedAt: string;
+	completedAt?: string;
 }) {
 	const backdrop = backdropUrl(metadata.backdrop, 'original');
 	return {
@@ -128,8 +135,7 @@ export function buildWatchedListItem({
 		creativeWorkType: media.creativeWorkType,
 		title: metadata.title,
 		addedAt,
-		completedAt,
-		status: '#finished',
+		...(completedAt ? { completedAt, status: '#finished' as const } : {}),
 		genres: metadata.genres,
 		...(poster ? { poster } : {}),
 		...(media.posterUrl ? { posterUrl: media.posterUrl } : {}),

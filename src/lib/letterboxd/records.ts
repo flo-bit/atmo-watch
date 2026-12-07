@@ -1,22 +1,8 @@
 import type { CanonicalResourceUri } from '@atcute/lexicons';
-import type { Main as ListItemRecord } from '$lib/contrail/types/types/social/popfeed/feed/listItem';
-import type { Main as ReviewRecord } from '$lib/contrail/types/types/social/popfeed/feed/review';
+import { buildListItemRecord, buildReviewRecord, type LogMetadata } from '$lib/server/log-records';
 import type { ImportListItem, ImportReview } from './plan';
 
-export const REVIEW_COLLECTION = 'social.popfeed.feed.review';
-export const LIST_COLLECTION = 'social.popfeed.feed.list';
-export const LIST_ITEM_COLLECTION = 'social.popfeed.feed.listItem';
-
-/** The fields `getReviewRecordMetadata` returns, with the backdrop already resolved to a URL. */
-export type RecordMetadata = {
-	title: string;
-	genres: string[];
-	imdbId?: string;
-	backdropUrl?: string;
-	releaseDate?: string;
-	mainCredit?: string;
-	mainCreditRole?: 'director' | 'network' | 'creator' | 'studio';
-};
+export type RecordMetadata = LogMetadata;
 
 export type ImportList = { uri: CanonicalResourceUri; listType?: string };
 
@@ -40,51 +26,41 @@ function truncateBytes(text: string, maxBytes: number) {
 	return result;
 }
 
-function mediaFields(item: { tmdbId: number; posterUrl?: string }, metadata: RecordMetadata) {
-	return {
-		identifiers: {
-			tmdbId: String(item.tmdbId),
-			...(metadata.imdbId ? { imdbId: metadata.imdbId } : {})
-		},
-		creativeWorkType: 'movie' as const,
-		title: metadata.title,
-		genres: metadata.genres,
-		...(item.posterUrl ? { posterUrl: item.posterUrl } : {}),
-		...(metadata.backdropUrl ? { backdropUrl: metadata.backdropUrl } : {}),
-		...(metadata.releaseDate ? { releaseDate: metadata.releaseDate } : {}),
-		...(metadata.mainCredit ? { mainCredit: metadata.mainCredit } : {}),
-		...(metadata.mainCreditRole ? { mainCreditRole: metadata.mainCreditRole } : {})
-	};
+function media(item: { tmdbId: number; posterUrl?: string }) {
+	return { creativeWorkType: 'movie' as const, tmdbId: item.tmdbId, posterUrl: item.posterUrl };
 }
 
-export function buildReviewRecord(item: ImportReview, metadata: RecordMetadata): ReviewRecord {
-	return {
-		$type: REVIEW_COLLECTION,
-		...mediaFields(item, metadata),
-		rating: item.rating,
-		createdAt: watchedAt(item.date),
-		text: truncateBytes(item.text, MAX_TEXT_BYTES),
-		containsSpoilers: false,
-		facets: [],
-		isRevisit: item.isRevisit,
-		tags: item.tags.map((tag) => tag.slice(0, 50))
-	} as ReviewRecord;
+/** A diary row: the same review record the log dialog writes. */
+export function buildImportReview(item: ImportReview, metadata: RecordMetadata) {
+	return buildReviewRecord({
+		media: media(item),
+		metadata,
+		tags: item.tags.map((tag) => tag.slice(0, 50)),
+		log: {
+			createdAt: watchedAt(item.date),
+			rating: item.rating,
+			text: truncateBytes(item.text, MAX_TEXT_BYTES),
+			containsSpoilers: false,
+			isRevisit: item.isRevisit
+		}
+	});
 }
 
-export function buildListItemRecord(
+/** A watched film (dated) or a watchlist entry. */
+export function buildImportListItem(
 	item: ImportListItem,
 	list: ImportList,
 	metadata: RecordMetadata
-): ListItemRecord {
+) {
 	const at = watchedAt(item.date);
-	return {
-		$type: LIST_ITEM_COLLECTION,
+	return buildListItemRecord({
 		listUri: list.uri,
-		...(list.listType ? { listType: list.listType } : {}),
-		...mediaFields(item, metadata),
+		listType: list.listType,
+		media: media(item),
+		metadata,
 		addedAt: at,
-		...(item.kind === 'watched' ? { completedAt: at, status: '#finished' as const } : {})
-	} as ListItemRecord;
+		...(item.kind === 'watched' ? { completedAt: at } : {})
+	});
 }
 
 const TID_ALPHABET = '234567abcdefghijklmnopqrstuvwxyz';
