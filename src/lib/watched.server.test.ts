@@ -138,4 +138,24 @@ describe('watchlist and liked titles', () => {
 		expect(liked.map((media) => media.tmdbId)).toEqual([3, 2]);
 		expect(rated).toHaveLength(3);
 	});
+
+	it('uses the latest log per title and ignores unrated written reviews', async () => {
+		mocks.get.mockImplementation((method: string) =>
+			method === 'watch.atmo.review.listRecords'
+				? ok([
+						// Newest first, as the index returns them.
+						review('movie', '1', 4, '2026-05-01T12:00:00.000Z'),
+						review('movie', '2', 0, '2026-04-01T12:00:00.000Z'),
+						review('movie', '1', 10, '2025-01-01T12:00:00.000Z'),
+						review('movie', '2', 9, '2024-01-01T12:00:00.000Z')
+					])
+				: ok([])
+		);
+
+		const { liked, rated, watched } = await getActorLibrary(did);
+		// Film 1 was rewatched and rated down to 4; film 2 keeps its 9.
+		expect(rated.map((media) => media.tmdbId)).toEqual([2, 1]);
+		expect(liked.map((media) => media.tmdbId)).toEqual([2]);
+		expect([...watched].sort()).toEqual(['movie:1', 'movie:2']);
+	});
 });

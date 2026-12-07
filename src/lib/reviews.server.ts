@@ -68,6 +68,7 @@ export function toReview(
 			poster: getPoster(record)
 		},
 		rating: record.value.rating,
+		isRevisit: record.value.isRevisit === true,
 		text: record.value.text ?? '',
 		containsSpoilers: record.value.containsSpoilers ?? false,
 		likeCount: record.likesCount ?? 0,

@@ -25,9 +25,9 @@ export function ratedCondition(rating: string) {
 	return `TYPEOF(${rating}) IN ('integer', 'real') AND CAST(${rating} AS REAL) BETWEEN 1 AND 10`;
 }
 
-/** Newest log first: by watched time, then by index time, then a stable tiebreaker. */
+/** Newest log first: by watched time, then by index time, then by record key (TIDs grow). */
 function latestFirst(createdAt: string, alias = 'r') {
-	return `COALESCE(julianday(${createdAt}), 0) DESC, ${alias}.time_us DESC, ${alias}.uri ASC`;
+	return `COALESCE(julianday(${createdAt}), 0) DESC, ${alias}.time_us DESC, ${alias}.uri DESC`;
 }
 
 type RatingSummaryRow = { rating_count: number; score: number | null };

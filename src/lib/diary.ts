@@ -1,7 +1,6 @@
 /** Watched dates are calendar days (`YYYY-MM-DD`). A log stores them as the
  * review's `createdAt`; without a known time we use 12:00 UTC on that day. */
 const CALENDAR_DATE = /^\d{4}-\d{2}-\d{2}$/;
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 export function isCalendarDate(value: string) {
 	if (!CALENDAR_DATE.test(value)) return false;
@@ -25,9 +24,9 @@ export function isAllowedWatchedDate(value: string, now = Date.now()) {
 }
 
 /**
- * `createdAt` for a log watched on `date`. When that day is the current UTC day,
- * keep the real time so several logs on one day stay in order; otherwise use
- * 12:00 UTC.
+ * `createdAt` for a log watched on `date`. Logged on the current UTC day, it
+ * uses the real time, so several logs that day stay in order. Any other day
+ * uses 12:00 UTC, which is the same calendar day in nearly every time zone.
  */
 export function watchedDateToCreatedAt(date: string, now = Date.now()) {
 	const current = new Date(now).toISOString();
@@ -47,6 +46,7 @@ export function isSameWatchedDay(left: string | null | undefined, right: string)
 }
 
 type LogLike = {
+	uri: string;
 	createdAt: string;
 	rating: number;
 	media: { creativeWorkType: string; tmdbId: number };
@@ -62,7 +62,11 @@ export function latestRatedPerMedia<T extends LogLike>(entries: T[]) {
 		if (!(entry.rating >= 1 && entry.rating <= 10)) continue;
 		const key = `${entry.media.creativeWorkType}:${entry.media.tmdbId}`;
 		const current = latest.get(key);
-		if (!current || Date.parse(entry.createdAt) > Date.parse(current.createdAt)) {
+		const difference = current
+			? Date.parse(entry.createdAt) - Date.parse(current.createdAt)
+			: Number.POSITIVE_INFINITY;
+		// Same time: the later record key (TIDs grow over time) wins.
+		if (difference > 0 || (difference === 0 && entry.uri > current!.uri)) {
 			latest.set(key, entry);
 		}
 	}
@@ -99,5 +103,3 @@ export function groupByMonth<T extends { watchedDate: string }>(entries: T[]): D
 export function dayOfMonth(watchedDate: string) {
 	return Number(watchedDate.slice(8, 10));
 }
-
-export { DAY_MS };

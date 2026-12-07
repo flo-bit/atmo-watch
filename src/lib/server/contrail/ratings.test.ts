@@ -90,19 +90,23 @@ describe('top rated', () => {
 		for (let index = 0; index < 4; index++) review('did:plc:fan', '1', 10, recent);
 		review('did:plc:a', '2', 8, recent);
 		review('did:plc:b', '2', 8, older);
-		const body = await (await topRatedResponse(db, NOW)).json();
+		const body = (await (await topRatedResponse(db, NOW)).json()) as {
+			items: { tmdbId: number; weightedScore: string }[];
+		};
 		const one = body.items.find((item: { tmdbId: number }) => item.tmdbId === 1);
 		const two = body.items.find((item: { tmdbId: number }) => item.tmdbId === 2);
 		expect(one).toMatchObject({ count: 1, score: '10' });
 		expect(two).toMatchObject({ count: 2, score: '8' });
 		// Four rewatches at 10 would weigh (40 + 15) / 7; one person counts once.
-		expect(Number(one.weightedScore)).toBe(6.25);
+		expect(Number(one?.weightedScore)).toBe(6.25);
 	});
 
 	it('leaves out unrated logs and backdated logs', async () => {
 		review('did:plc:a', '3', 0, new Date(NOW - 86_400_000).toISOString(), { text: 'hm' });
 		review('did:plc:a', '4', 10, '2020-01-01T12:00:00.000Z');
-		const body = await (await topRatedResponse(db, NOW)).json();
+		const body = (await (await topRatedResponse(db, NOW)).json()) as {
+			items: { tmdbId: number; weightedScore: string }[];
+		};
 		expect(body.items).toEqual([]);
 	});
 });
@@ -114,13 +118,18 @@ describe('diary', () => {
 		return insert('list', did, { name, ...(listType ? { listType } : {}), createdAt: '2020' });
 	}
 
-	function watchedItem(listUri: string, tmdbId: string, completedAt: string) {
+	function watchedItem(
+		listUri: string,
+		tmdbId: string,
+		completedAt: string,
+		addedAt = '2026-12-01T08:00:00.000Z'
+	) {
 		return insert('listItem', did, {
 			listUri,
 			creativeWorkType: 'movie',
 			identifiers: { tmdbId },
 			title: `Title ${tmdbId}`,
-			addedAt: completedAt,
+			addedAt,
 			completedAt
 		});
 	}
@@ -128,7 +137,7 @@ describe('diary', () => {
 	async function page(params: Record<string, string> = {}) {
 		const response = await diaryResponse(db, new URLSearchParams({ actor: did, ...params }));
 		return response.json() as Promise<{
-			entries: { uri: string; kind: string; watchedAt: string }[];
+			entries: { uri: string; kind: string; watchedAt: string; rewatch?: boolean }[];
 			cursor?: string;
 		}>;
 	}
@@ -140,8 +149,13 @@ describe('diary', () => {
 		const unrated = watchedItem(list, '2', '2026-04-01T12:00:00.000Z');
 		review('did:plc:other', '1', 5, '2026-06-01T12:00:00.000Z');
 
+		const second = watchedItem(list, '2', '2026-04-20T12:00:00.000Z');
 		const { entries } = await page();
-		expect(entries.map((entry) => [entry.uri, entry.kind])).toEqual([
+		expect(entries.find((entry) => entry.uri === second)).toMatchObject({ rewatch: true });
+		expect(entries.find((entry) => entry.uri === unrated)).toMatchObject({ rewatch: false });
+		expect(
+			entries.filter((entry) => entry.uri !== second).map((entry) => [entry.uri, entry.kind])
+		).toEqual([
 			[rewatch, 'review'],
 			[unrated, 'watched'],
 			[first, 'review']
@@ -152,11 +166,22 @@ describe('diary', () => {
 	it('hides a watched item that duplicates a review on the same day', async () => {
 		const list = watchedList('Watched Movies', undefined);
 		review(did, '1', 8, '2026-03-01T09:00:00.000Z');
-		watchedItem(list, '1', '2026-03-01T09:00:05.000Z');
+		watchedItem(list, '1', '2026-03-01T12:00:00.000Z');
 		const kept = watchedItem(list, '1', '2026-02-01T12:00:00.000Z');
 		const { entries } = await page();
 		expect(entries).toHaveLength(2);
 		expect(entries[1].uri).toBe(kept);
+	});
+
+	it('hides plain watched markers once the title has a review', async () => {
+		const list = watchedList();
+		review(did, '1', 8, '2025-03-01T12:00:00.000Z');
+		// Older versions marked the title watched whenever it was rated.
+		watchedItem(list, '1', '2026-04-02T10:00:00.000Z', '2026-04-02T10:00:00.000Z');
+		const marker = watchedItem(list, '2', '2026-04-03T10:00:00.000Z', '2026-04-03T10:00:00.000Z');
+		const { entries } = await page();
+		expect(entries.map((entry) => entry.uri)).toEqual([marker, expect.any(String)]);
+		expect(entries[1].kind).toBe('review');
 	});
 
 	it('ignores items from other lists', async () => {

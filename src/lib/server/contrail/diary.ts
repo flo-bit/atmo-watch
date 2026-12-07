@@ -12,6 +12,7 @@ type DiaryRow = {
 	record: string;
 	watched_at: string;
 	sort_day: number;
+	earlier_log: number;
 };
 
 function invalid(message: string) {
@@ -41,10 +42,15 @@ function decodeCursor(value: string): [number, string] | null {
 }
 
 /**
- * One person's diary, newest first. Every review record is a log (its
- * `createdAt` is the watched date). A "watched" list item is a log without a
- * rating, dated by `completedAt` (or `addedAt`), unless a review of the same
- * title exists for the same UTC day: older clients wrote both for one watch.
+ * One person's diary, newest first. Every review record is a log; its
+ * `createdAt` is the watched date. A "watched" list item is a log without a
+ * rating, dated by `completedAt` (or `addedAt`), except when it duplicates a
+ * review:
+ * - an item with its own watch date (`completedAt` differs from `addedAt`) is
+ *   hidden when a review of the same title exists on that UTC day;
+ * - a plain "watched" marker (`completedAt` equals `addedAt`, or no
+ *   `completedAt`) is hidden when any review of the title exists. Earlier
+ *   versions added one with every rating.
  */
 export async function diaryResponse(db: Database, params: URLSearchParams) {
 	const actor = params.get('actor') ?? '';
@@ -64,10 +70,16 @@ export async function diaryResponse(db: Database, params: URLSearchParams) {
 	const reviewCreatedAt = dialect.jsonExtract('r.record', 'createdAt');
 	const reviewWorkType = dialect.jsonExtract('r.record', 'creativeWorkType');
 	const reviewTmdbId = dialect.jsonExtract('r.record', 'identifiers.tmdbId');
-	const itemWatchedAt = `COALESCE(${dialect.jsonExtract('i.record', 'completedAt')}, ${dialect.jsonExtract('i.record', 'addedAt')})`;
+	const itemCompletedAt = dialect.jsonExtract('i.record', 'completedAt');
+	const itemAddedAt = dialect.jsonExtract('i.record', 'addedAt');
+	const itemWatchedAt = `COALESCE(${itemCompletedAt}, ${itemAddedAt})`;
 	const itemWorkType = dialect.jsonExtract('i.record', 'creativeWorkType');
 	const itemTmdbId = dialect.jsonExtract('i.record', 'identifiers.tmdbId');
 	const itemListUri = dialect.jsonExtract('i.record', 'listUri');
+	const previousListUri = dialect.jsonExtract('p.record', 'listUri');
+	const previousWorkType = dialect.jsonExtract('p.record', 'creativeWorkType');
+	const previousTmdbId = dialect.jsonExtract('p.record', 'identifiers.tmdbId');
+	const previousWatchedAt = `COALESCE(${dialect.jsonExtract('p.record', 'completedAt')}, ${dialect.jsonExtract('p.record', 'addedAt')})`;
 	const listType = dialect.jsonExtract('l.record', 'listType');
 	const listName = dialect.jsonExtract('l.record', 'name');
 
@@ -79,7 +91,8 @@ export async function diaryResponse(db: Database, params: URLSearchParams) {
 			          'review' AS kind,
 			          r.record,
 			          strftime('%Y-%m-%dT%H:%M:%fZ', ${reviewCreatedAt}) AS watched_at,
-			          julianday(${reviewCreatedAt}) AS sort_day
+			          julianday(${reviewCreatedAt}) AS sort_day,
+			          0 AS earlier_log
 			     FROM ${recordsTableName('review')} r
 			    WHERE r.did = ?
 			      AND r.cid IS NOT NULL
@@ -91,7 +104,27 @@ export async function diaryResponse(db: Database, params: URLSearchParams) {
 			          'watched' AS kind,
 			          i.record,
 			          strftime('%Y-%m-%dT%H:%M:%fZ', ${itemWatchedAt}) AS watched_at,
-			          julianday(${itemWatchedAt}) AS sort_day
+			          julianday(${itemWatchedAt}) AS sort_day,
+			          EXISTS (
+			            SELECT 1
+			              FROM ${recordsTableName('review')} r
+			             WHERE r.did = i.did
+			               AND r.cid IS NOT NULL
+			               AND r.record IS NOT NULL
+			               AND ${reviewWorkType} = ${itemWorkType}
+			               AND ${reviewTmdbId} = ${itemTmdbId}
+			               AND date(${reviewCreatedAt}) < date(${itemWatchedAt})
+			          ) OR EXISTS (
+			            SELECT 1
+			              FROM ${recordsTableName('listItem')} p
+			             WHERE p.did = i.did
+			               AND p.cid IS NOT NULL
+			               AND p.record IS NOT NULL
+			               AND ${previousListUri} = ${itemListUri}
+			               AND ${previousWorkType} = ${itemWorkType}
+			               AND ${previousTmdbId} = ${itemTmdbId}
+			               AND date(${previousWatchedAt}) < date(${itemWatchedAt})
+			          ) AS earlier_log
 			     FROM ${recordsTableName('listItem')} i
 			     JOIN ${recordsTableName('list')} l
 			       ON l.uri = ${itemListUri}
@@ -110,13 +143,18 @@ export async function diaryResponse(db: Database, params: URLSearchParams) {
 			           AND r.record IS NOT NULL
 			           AND ${reviewWorkType} = ${itemWorkType}
 			           AND ${reviewTmdbId} = ${itemTmdbId}
-			           AND date(${reviewCreatedAt}) = date(${itemWatchedAt})
+			           AND (
+			             julianday(${itemCompletedAt}) IS NOT julianday(${itemAddedAt})
+			               AND date(${reviewCreatedAt}) = date(${itemWatchedAt})
+			             OR julianday(${itemCompletedAt}) IS julianday(${itemAddedAt})
+			               OR ${itemCompletedAt} IS NULL
+			           )
 			      )
 			 )
-			 SELECT uri, did, kind, record, watched_at, sort_day
+			 SELECT uri, did, kind, record, watched_at, sort_day, earlier_log
 			   FROM entries
-			  ${cursor ? 'WHERE sort_day < ? OR (sort_day = ? AND uri > ?)' : ''}
-			  ORDER BY sort_day DESC, uri ASC
+			  ${cursor ? 'WHERE sort_day < ? OR (sort_day = ? AND uri < ?)' : ''}
+			  ORDER BY sort_day DESC, uri DESC
 			  LIMIT ?`
 		)
 		.bind(actor, actor, ...(cursor ? [cursor[0], cursor[0], cursor[1]] : []), limit + 1)
@@ -132,7 +170,9 @@ export async function diaryResponse(db: Database, params: URLSearchParams) {
 					did: row.did,
 					kind: row.kind,
 					watchedAt: row.watched_at,
-					...(row.kind === 'review' ? { review: value } : { listItem: value })
+					...(row.kind === 'review'
+						? { review: value }
+						: { listItem: value, rewatch: Boolean(row.earlier_log) })
 				}
 			];
 		} catch {

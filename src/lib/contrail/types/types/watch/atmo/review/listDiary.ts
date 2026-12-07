@@ -15,6 +15,10 @@ const _entrySchema = /*#__PURE__*/ v.object(
 		get "review"() {
 			return /*#__PURE__*/ v.optional(SocialPopfeedFeedReview.mainSchema)
 		},
+		/**
+		 * For watched items: the person logged the same title on an earlier day.
+		 */
+		"rewatch": /*#__PURE__*/ v.optional(/*#__PURE__*/ v.boolean()),
 		"uri": /*#__PURE__*/ v.resourceUriString(),
 		"watchedAt": /*#__PURE__*/ v.datetimeString(),
 	}

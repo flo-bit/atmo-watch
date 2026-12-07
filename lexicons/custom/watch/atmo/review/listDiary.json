@@ -38,7 +38,11 @@
         "kind": { "type": "string", "knownValues": ["review", "watched"] },
         "watchedAt": { "type": "string", "format": "datetime" },
         "review": { "type": "ref", "ref": "social.popfeed.feed.review#main" },
-        "listItem": { "type": "ref", "ref": "social.popfeed.feed.listItem#main" }
+        "listItem": { "type": "ref", "ref": "social.popfeed.feed.listItem#main" },
+        "rewatch": {
+          "type": "boolean",
+          "description": "For watched items: the person logged the same title on an earlier day."
+        }
       }
     }
   }
