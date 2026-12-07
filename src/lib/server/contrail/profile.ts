@@ -54,7 +54,7 @@ function placeholders(values: unknown[]) {
 }
 
 /** Shared column checks: a supported type and a positive integer TMDB ID. */
-function mediaConditions(db: Database, alias: string) {
+export function mediaConditions(db: Database, alias: string) {
 	const dialect = getDialect(db);
 	const type = dialect.jsonExtract(`${alias}.record`, 'creativeWorkType');
 	const tmdbId = dialect.jsonExtract(`${alias}.record`, 'identifiers.tmdbId');
@@ -68,7 +68,7 @@ function mediaConditions(db: Database, alias: string) {
 		AND CAST(${tmdbId} AS INTEGER) BETWEEN 1 AND 2147483647`;
 }
 
-function mediaColumns(db: Database, alias: string) {
+export function mediaColumns(db: Database, alias: string) {
 	const dialect = getDialect(db);
 	const field = (path: string) => dialect.jsonExtract(`${alias}.record`, path);
 	return `${field('creativeWorkType')} AS creative_work_type,
@@ -170,7 +170,7 @@ const FILM_ORDER: Record<ProfileFilmSort, string> = {
 };
 
 /** The blob CID from a JSON-extracted `poster` blob (`ref.$link`, or a legacy `cid`). */
-function blobCid(value: string | null) {
+export function blobCid(value: string | null) {
 	if (!value) return undefined;
 	try {
 		const blob = JSON.parse(value) as { ref?: { $link?: unknown }; cid?: unknown };

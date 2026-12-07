@@ -76,7 +76,10 @@ export function toReview(
 	};
 }
 
-function getReviewAuthor(did: string, profiles: ReviewListRecords.ProfileEntry[]): ActorSummary {
+export function getReviewAuthor(
+	did: string,
+	profiles: ReviewListRecords.ProfileEntry[]
+): ActorSummary {
 	const bskyProfile = profiles.find(
 		(profile) => profile.did === did && profile.collection === 'app.bsky.actor.profile'
 	);
