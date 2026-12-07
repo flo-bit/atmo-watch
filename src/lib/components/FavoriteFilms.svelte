@@ -150,7 +150,15 @@
 			</Button>
 		</div>
 	</section>
-{:else if favorites.length > 0 || editable}
+{:else if favorites.length === 0 && editable}
+	<button
+		type="button"
+		onclick={edit}
+		class="mt-6 text-sm text-base-400 transition-colors hover:text-white focus-visible:outline-2 focus-visible:outline-accent-400"
+	>
+		+ Add favorite films
+	</button>
+{:else if favorites.length > 0}
 	<section class="mt-6" aria-labelledby="favorites-heading">
 		<div class="flex items-baseline justify-between">
 			<h2

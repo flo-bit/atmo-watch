@@ -1,12 +1,12 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { UserProfile } from '@atmo-dev/kit';
-	import { untrack } from 'svelte';
 	import Container from '$lib/components/Container.svelte';
 	import DefaultOpenGraphImage from '$lib/components/DefaultOpenGraphImage.svelte';
 	import FavoriteFilms from '$lib/components/FavoriteFilms.svelte';
 	import ItemCard from '$lib/components/ItemCard.svelte';
 	import ListCard from '$lib/components/ListCard.svelte';
+	import Rating from '$lib/components/Rating.svelte';
 	import Review from '$lib/components/Review.svelte';
 	import type { ProfileFilmSort, ProfileTab } from '$lib/profile';
 	import type { ReviewFeedPage } from '$lib/types';
@@ -57,20 +57,11 @@
 		return value.toLocaleString('en');
 	}
 
-	// Reviews load more in the browser; reset when the server data changes.
-	let reviews = $state<ReviewFeedPage['reviews']>([]);
-	let reviewCursor = $state<string | null>(null);
+	// Reviews load more in the browser; both reset when the server data changes.
+	let reviews = $derived(data.reviews?.reviews ?? []);
+	let reviewCursor = $derived(data.reviews?.cursor ?? null);
 	let loadingMore = $state(false);
 	let loadError = $state('');
-
-	$effect(() => {
-		const serverReviews = data.reviews;
-		untrack(() => {
-			reviews = serverReviews ? [...serverReviews.reviews] : [];
-			reviewCursor = serverReviews?.cursor ?? null;
-			loadError = '';
-		});
-	});
 
 	async function loadMoreReviews() {
 		if (!reviewCursor || loadingMore) return;
@@ -216,7 +207,14 @@
 					</div>
 					<div class="mt-4 grid grid-cols-3 gap-x-3 gap-y-5 sm:grid-cols-5 sm:gap-x-4">
 						{#each data.films.films as film (mediaKey(film))}
-							<ItemCard item={film} showTitle={false} rating={film.rating} />
+							<div>
+								<ItemCard item={film} showTitle={false} />
+								{#if film.rating}
+									<div class="mt-1.5 flex justify-center">
+										<Rating rating={film.rating} size="size-3" />
+									</div>
+								{/if}
+							</div>
 						{/each}
 					</div>
 					{@render pager(data.films.hasMore)}
