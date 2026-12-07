@@ -64,7 +64,10 @@ export function listItemToMedia(record: ListItemRecord): MediaSummary | undefine
 	};
 }
 
-function orderListItems(records: ListItemRecord[], itemOrder: string[] | undefined) {
+export function orderListItems<T extends ListItemRecord>(
+	records: T[],
+	itemOrder: string[] | undefined
+) {
 	const explicitOrder = new Map((itemOrder ?? []).map((uri, index) => [uri, index]));
 
 	return [...records].sort((left, right) => {
@@ -153,8 +156,11 @@ export async function getListItems(listUri: ResourceUri) {
 	return records;
 }
 
-export async function getProfileMediaLists(author: ActorSummary): Promise<MediaListModel[]> {
-	const lists = await getActorLists(author.did);
+export async function getProfileMediaLists(
+	author: ActorSummary,
+	records?: ListRecords.Record[]
+): Promise<MediaListModel[]> {
+	const lists = records ?? (await getActorLists(author.did));
 	return lists.map(
 		(record) => buildList(record, record.items ?? [], author, record.itemsCount ?? 0).list
 	);

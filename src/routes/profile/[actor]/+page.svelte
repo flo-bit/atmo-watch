@@ -1,83 +1,100 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
-	import { UserProfile, Icon } from '@atmo-dev/kit';
-	import { ChevronDown } from '@sketchyicons/svelte';
+	import { UserProfile } from '@atmo-dev/kit';
 	import { untrack } from 'svelte';
 	import Container from '$lib/components/Container.svelte';
 	import DefaultOpenGraphImage from '$lib/components/DefaultOpenGraphImage.svelte';
+	import FavoriteFilms from '$lib/components/FavoriteFilms.svelte';
 	import ItemCard from '$lib/components/ItemCard.svelte';
 	import ListCard from '$lib/components/ListCard.svelte';
 	import Review from '$lib/components/Review.svelte';
+	import type { ProfileFilmSort, ProfileTab } from '$lib/profile';
 	import type { ReviewFeedPage } from '$lib/types';
+	import { cn, mediaKey } from '$lib/utils';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
-	let showAllReviews = $state(false);
-	let showAllRatings = $state(false);
-	// These are local snapshots because subsequent profile pages are appended in the browser.
-	// svelte-ignore state_referenced_locally
-	let reviews = $state([...data.reviews]);
-	// svelte-ignore state_referenced_locally
-	let cursor = $state<string | null>(data.reviewCursor);
+
+	const tabs: Array<{ value: ProfileTab | 'diary'; label: string }> = [
+		{ value: 'films', label: 'Films' },
+		{ value: 'diary', label: 'Diary' },
+		{ value: 'reviews', label: 'Reviews' },
+		{ value: 'watchlist', label: 'Watchlist' },
+		{ value: 'lists', label: 'Lists' }
+	];
+	const sorts: Array<{ value: ProfileFilmSort; label: string }> = [
+		{ value: 'date', label: 'Date watched' },
+		{ value: 'rating', label: 'Rating' },
+		{ value: 'year', label: 'Release year' }
+	];
+	const linkClass =
+		'transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400';
+
+	let profilePath = $derived(resolve('/profile/[actor]', { actor: data.profile.handle }));
+	// Built on other branches; plain paths until those routes exist here.
+	let diaryPath = $derived(`${profilePath}/diary`);
+	const importPath = '/import';
+	let isEmpty = $derived(data.stats?.watched === 0 && data.lists.length === 0);
+
+	function tabUrl(tab: ProfileTab | 'diary') {
+		if (tab === 'diary') return diaryPath;
+		return tab === 'films' ? profilePath : `${profilePath}?tab=${tab}`;
+	}
+
+	function pageUrl(params: { sort?: ProfileFilmSort; page?: number }) {
+		// Only used to build a link, never as reactive state.
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity
+		const query = new URLSearchParams();
+		if (data.tab !== 'films') query.set('tab', data.tab);
+		const sort = params.sort ?? data.sort;
+		if (data.tab === 'films' && sort !== 'date') query.set('sort', sort);
+		if (params.page && params.page > 1) query.set('page', String(params.page));
+		const search = query.toString();
+		return search ? `${profilePath}?${search}` : profilePath;
+	}
+
+	function formatCount(value: number) {
+		return value.toLocaleString('en');
+	}
+
+	// Reviews load more in the browser; reset when the server data changes.
+	let reviews = $state<ReviewFeedPage['reviews']>([]);
+	let reviewCursor = $state<string | null>(null);
 	let loadingMore = $state(false);
 	let loadError = $state('');
-	let loadedReviewPages = $state(false);
-	// svelte-ignore state_referenced_locally
-	let activeProfileDid = $state(data.profile.did);
-	let ratings = $derived(reviews.filter((review) => !review.text.trim()));
-	let writtenReviews = $derived(reviews.filter((review) => review.text.trim()));
-	let displayedReviews = $derived(showAllReviews ? writtenReviews : writtenReviews.slice(0, 3));
-	let mobileRatings = $derived(showAllRatings ? ratings : ratings.slice(0, 6));
-	let desktopRatings = $derived(showAllRatings ? ratings : ratings.slice(0, 10));
 
-	async function loadMore() {
-		if (!cursor || loadingMore) return;
+	$effect(() => {
+		const serverReviews = data.reviews;
+		untrack(() => {
+			reviews = serverReviews ? [...serverReviews.reviews] : [];
+			reviewCursor = serverReviews?.cursor ?? null;
+			loadError = '';
+		});
+	});
 
-		const requestedCursor = cursor;
+	async function loadMoreReviews() {
+		if (!reviewCursor || loadingMore) return;
+		const requestedCursor = reviewCursor;
 		loadingMore = true;
 		loadError = '';
 		try {
-			const query = new URLSearchParams({ actor: data.profile.did, cursor: requestedCursor });
+			const query = new URLSearchParams({
+				actor: data.profile.did,
+				cursor: requestedCursor,
+				written: '1'
+			});
 			const response = await fetch(`${resolve('/api/reviews/profile')}?${query}`);
 			if (!response.ok) throw new Error('Could not load more reviews.');
-
-			const page = (await response.json()) as ReviewFeedPage;
-			const loadedUris = new Set(reviews.map((review) => review.uri));
-			reviews = [...reviews, ...page.reviews.filter((review) => !loadedUris.has(review.uri))];
-			cursor = page.cursor === requestedCursor ? null : page.cursor;
-			loadedReviewPages = true;
-			showAllReviews = true;
-			showAllRatings = true;
+			const next = (await response.json()) as ReviewFeedPage;
+			const loaded = new Set(reviews.map((review) => review.uri));
+			reviews = [...reviews, ...next.reviews.filter((review) => !loaded.has(review.uri))];
+			reviewCursor = next.cursor === requestedCursor ? null : next.cursor;
 		} catch (cause) {
 			loadError = cause instanceof Error ? cause.message : 'Could not load more reviews.';
 		} finally {
 			loadingMore = false;
 		}
 	}
-
-	$effect(() => {
-		const nextProfileDid = data.profile.did;
-		const serverReviews = data.reviews;
-		const serverCursor = data.reviewCursor;
-		if (nextProfileDid !== activeProfileDid) {
-			activeProfileDid = nextProfileDid;
-			reviews = [...serverReviews];
-			cursor = serverCursor;
-			loadedReviewPages = false;
-			showAllReviews = false;
-			showAllRatings = false;
-			loadError = '';
-			return;
-		}
-
-		const currentReviews = untrack(() => reviews);
-		const refreshedUris = new Set(serverReviews.map((review) => review.uri));
-		reviews = [
-			...serverReviews,
-			...currentReviews.filter((review) => !refreshedUris.has(review.uri))
-		];
-		if (!untrack(() => loadedReviewPages)) cursor = serverCursor;
-	});
 </script>
 
 <svelte:head>
@@ -87,108 +104,186 @@
 
 <DefaultOpenGraphImage />
 
+<!-- eslint-disable svelte/no-navigation-without-resolve -- resolved profile paths plus query strings, and routes from other branches -->
+{#snippet pager(hasMore: boolean)}
+	{#if data.page > 1 || hasMore}
+		<nav class="mt-10 flex items-center justify-center gap-5 text-sm" aria-label="Pages">
+			{#if data.page > 1}
+				<a
+					href={pageUrl({ page: data.page - 1 })}
+					class={cn('text-base-400 hover:text-white', linkClass)}
+				>
+					previous
+				</a>
+			{/if}
+			<span class="text-xs text-base-500">page {data.page}</span>
+			{#if hasMore}
+				<a
+					href={pageUrl({ page: data.page + 1 })}
+					class={cn('text-base-400 hover:text-white', linkClass)}
+				>
+					next
+				</a>
+			{/if}
+		</nav>
+	{/if}
+{/snippet}
+
 <main class="min-h-dvh bg-base-950 pb-12 text-base-50">
 	<Container class="px-4 sm:pt-8">
-		<UserProfile
-			class="not-prose mx-auto max-w-2xl pb-2"
-			metrics={[]}
-			profile={{
-				did: data.profile.did,
-				handle: data.profile.handle,
-				displayName: data.profile.displayName,
-				avatar: data.profile.avatarUrl,
-				banner: data.profile.bannerUrl
-			}}
-		/>
+		<div class="mx-auto max-w-3xl">
+			<UserProfile
+				class="not-prose pb-2"
+				metrics={[]}
+				profile={{
+					did: data.profile.did,
+					handle: data.profile.handle,
+					displayName: data.profile.displayName,
+					avatar: data.profile.avatarUrl,
+					banner: data.profile.bannerUrl
+				}}
+			/>
 
-		{#if writtenReviews.length > 0 || ratings.length > 0 || cursor || data.lists.length > 0}
-			<div class="mx-auto max-w-2xl">
-				{#if writtenReviews.length > 0}
-					<section class="mt-6 text-sm text-white">
-						<h2 class="text-lg font-semibold tracking-tight">Reviews</h2>
-						<div class="mt-4 flex flex-col gap-4">
-							{#each displayedReviews as review (review.uri)}
-								<Review {review} viewerDid={data.did} class="px-0 sm:px-0" />
-							{/each}
-						</div>
+			{#if data.stats && !isEmpty}
+				<p class="text-sm text-base-400">
+					<span class="font-semibold text-base-100">{formatCount(data.stats.watched)}</span>
+					{data.stats.watched === 1 ? 'film' : 'films'}
+					<span aria-hidden="true" class="mx-1.5 text-base-700">·</span>
+					<span class="font-semibold text-base-100">{formatCount(data.stats.watchedThisYear)}</span>
+					this year
+					<span aria-hidden="true" class="mx-1.5 text-base-700">·</span>
+					<span class="font-semibold text-base-100">{formatCount(data.stats.lists)}</span>
+					{data.stats.lists === 1 ? 'list' : 'lists'}
+				</p>
+			{/if}
 
-						{#if !showAllReviews && writtenReviews.length > 3}
-							<button
-								type="button"
-								onclick={() => (showAllReviews = true)}
-								class="mt-5 inline-flex h-8 items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.07] px-3 text-xs font-semibold text-white transition-colors hover:bg-white/[0.12] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70"
-							>
-								show more
-								<Icon img={ChevronDown} class="size-3.5" />
-							</button>
-						{/if}
-					</section>
-				{/if}
-
-				{#if ratings.length > 0}
-					<section
-						class={`text-sm text-white ${writtenReviews.length > 0 ? 'mt-10 border-t border-white/10 pt-6' : 'mt-6'}`}
+			{#if data.isOwnProfile && isEmpty}
+				<div class="mt-6 rounded-lg border border-base-800 px-4 py-5 text-sm">
+					<p class="text-base-300">Coming from Letterboxd? Bring your films, ratings and lists.</p>
+					<a
+						href={importPath}
+						class={cn(
+							'mt-3 inline-flex h-8 items-center rounded-full bg-accent-400 px-3 text-xs font-semibold text-base-950 hover:bg-accent-300',
+							linkClass
+						)}
 					>
-						<h2 class="text-lg font-semibold tracking-tight">Ratings</h2>
-						<div class="mt-4 grid grid-cols-3 gap-4 lg:hidden">
-							{#each mobileRatings as review (review.uri)}
-								<ItemCard item={review.media} showTitle={false} rating={review.rating} />
-							{/each}
-						</div>
-						<div class="mt-4 hidden grid-cols-5 gap-4 lg:grid">
-							{#each desktopRatings as review (review.uri)}
-								<ItemCard item={review.media} showTitle={false} rating={review.rating} />
-							{/each}
-						</div>
+						Import from Letterboxd
+					</a>
+				</div>
+			{/if}
 
-						{#if !showAllRatings && ratings.length > 6}
-							<button
-								type="button"
-								onclick={() => (showAllRatings = true)}
-								class={`mt-5 inline-flex h-8 items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.07] px-3 text-xs font-semibold text-white transition-colors hover:bg-white/[0.12] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70 ${ratings.length <= 10 ? 'lg:hidden' : ''}`}
-							>
-								show more
-								<Icon img={ChevronDown} class="size-3.5" />
-							</button>
-						{/if}
-					</section>
-				{/if}
+			<FavoriteFilms favorites={data.favorites} editable={data.isOwnProfile} did={data.did} />
 
-				{#if cursor || loadError}
-					<div
-						class={`flex items-center gap-3 ${writtenReviews.length > 0 || ratings.length > 0 ? 'mt-8' : 'mt-6'}`}
+			<nav
+				aria-label="Profile sections"
+				class="-mx-4 mt-8 flex gap-5 overflow-x-auto border-b border-white/10 px-4 text-sm sm:mx-0 sm:px-0"
+			>
+				{#each tabs as tab (tab.value)}
+					<a
+						href={tabUrl(tab.value)}
+						aria-current={tab.value === data.tab ? 'page' : undefined}
+						data-sveltekit-noscroll
+						class={cn(
+							'-mb-px shrink-0 border-b-2 py-2.5',
+							linkClass,
+							tab.value === data.tab
+								? 'border-accent-400 font-semibold text-white'
+								: 'border-transparent text-base-400 hover:text-white'
+						)}
 					>
-						{#if cursor}
-							<button
-								type="button"
-								onclick={loadMore}
-								disabled={loadingMore}
-								class="inline-flex h-8 items-center rounded-full border border-white/15 bg-white/[0.07] px-3 text-xs font-semibold text-white transition-colors hover:bg-white/[0.12] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70 disabled:cursor-wait disabled:opacity-60"
+						{tab.label}
+					</a>
+				{/each}
+			</nav>
+
+			{#if data.tab === 'films'}
+				{#if data.films && (data.films.films.length > 0 || data.page > 1)}
+					<div class="mt-4 flex items-center justify-end gap-3 text-xs text-base-500">
+						<span>Sort by</span>
+						{#each sorts as option (option.value)}
+							<a
+								href={pageUrl({ sort: option.value })}
+								aria-current={option.value === data.sort ? 'true' : undefined}
+								data-sveltekit-noscroll
+								class={cn(
+									linkClass,
+									option.value === data.sort ? 'font-semibold text-white' : 'hover:text-white'
+								)}
 							>
-								{loadingMore ? 'loading…' : 'load more ratings & reviews'}
-							</button>
-						{/if}
-						{#if loadError}
-							<span class="text-xs text-red-300" role="status">{loadError}</span>
-						{/if}
+								{option.label}
+							</a>
+						{/each}
 					</div>
+					<div class="mt-4 grid grid-cols-3 gap-x-3 gap-y-5 sm:grid-cols-5 sm:gap-x-4">
+						{#each data.films.films as film (mediaKey(film))}
+							<ItemCard item={film} showTitle={false} rating={film.rating} />
+						{/each}
+					</div>
+					{@render pager(data.films.hasMore)}
+				{:else if data.films}
+					<p class="mt-6 text-sm text-base-400">No films yet.</p>
+				{:else}
+					<p class="mt-6 text-sm text-red-300">Could not load films.</p>
 				{/if}
-
-				{#if data.lists.length > 0}
-					<section
-						class={`text-sm text-white ${writtenReviews.length > 0 || ratings.length > 0 ? 'mt-10 border-t border-white/10 pt-6' : 'mt-6'}`}
-					>
-						<h2 class="text-lg font-semibold tracking-tight">Lists</h2>
-						<div class="mt-4 grid grid-cols-1 gap-x-4 gap-y-7 sm:grid-cols-2">
-							{#each data.lists as list (list.uri)}
-								<ListCard {list} />
-							{/each}
+			{:else if data.tab === 'reviews'}
+				{#if reviews.length > 0}
+					<div class="mt-6 flex flex-col gap-4 text-sm text-white">
+						{#each reviews as review (review.uri)}
+							<Review {review} viewerDid={data.did} class="px-0 sm:px-0" />
+						{/each}
+					</div>
+					{#if reviewCursor || loadError}
+						<div class="mt-8 flex items-center gap-3">
+							{#if reviewCursor}
+								<button
+									type="button"
+									onclick={loadMoreReviews}
+									disabled={loadingMore}
+									class="inline-flex h-8 items-center rounded-full border border-white/15 bg-white/[0.07] px-3 text-xs font-semibold text-white transition-colors hover:bg-white/[0.12] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70 disabled:cursor-wait disabled:opacity-60"
+								>
+									{loadingMore ? 'loading…' : 'load more reviews'}
+								</button>
+							{/if}
+							{#if loadError}
+								<span class="text-xs text-red-300" role="status">{loadError}</span>
+							{/if}
 						</div>
-					</section>
+					{/if}
+				{:else if data.reviews}
+					<p class="mt-6 text-sm text-base-400">No reviews yet.</p>
+				{:else}
+					<p class="mt-6 text-sm text-red-300">Could not load reviews.</p>
 				{/if}
-			</div>
-		{:else}
-			<p class="mx-auto max-w-2xl pt-8 text-sm text-base-400">No reviews, ratings, or lists yet.</p>
-		{/if}
+			{:else if data.tab === 'watchlist'}
+				{#if data.watchlist && (data.watchlist.items.length > 0 || data.page > 1)}
+					<div class="mt-6 grid grid-cols-3 gap-x-3 gap-y-5 sm:grid-cols-5 sm:gap-x-4">
+						{#each data.watchlist.items as item (mediaKey(item))}
+							<ItemCard {item} showTitle={false} />
+						{/each}
+					</div>
+					{@render pager(data.watchlist.hasMore)}
+				{:else if data.watchlist}
+					<p class="mt-6 text-sm text-base-400">Nothing on the watchlist yet.</p>
+				{:else}
+					<p class="mt-6 text-sm text-red-300">Could not load the watchlist.</p>
+				{/if}
+			{:else if data.tab === 'lists'}
+				{#if data.lists.length > 0}
+					<div class="mt-6 grid grid-cols-1 gap-x-4 gap-y-7 sm:grid-cols-2">
+						{#each data.lists as list (list.uri)}
+							<ListCard {list} />
+						{/each}
+					</div>
+				{:else}
+					<p class="mt-6 text-sm text-base-400">No lists yet.</p>
+				{/if}
+			{/if}
+
+			{#if data.isOwnProfile && !isEmpty}
+				<p class="mt-12 text-xs text-base-500">
+					<a href={importPath} class={cn('hover:text-white', linkClass)}>Import from Letterboxd</a>
+				</p>
+			{/if}
+		</div>
 	</Container>
 </main>

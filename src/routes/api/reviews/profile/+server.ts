@@ -19,7 +19,8 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 				actor,
 				cursor,
 				limit: PAGE_SIZE,
-				viewerDid: locals.did
+				viewerDid: locals.did,
+				written: url.searchParams.get('written') === '1'
 			})
 		);
 	} catch (cause) {
