@@ -13,6 +13,7 @@ import {
 	isAllowedWatchedDate,
 	isCalendarDate,
 	isSameWatchedDay,
+	REVIEW_MAX_BYTES,
 	reviewTextLimit,
 	watchedDateToCreatedAt
 } from '$lib/diary';
@@ -73,7 +74,7 @@ const saveLogSchema = v.object({
 	/** 0 = no rating. */
 	rating: v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(10)),
 	// Up to the lexicon's limit here; saveLog applies `reviewTextLimit`.
-	text: v.pipe(v.string(), v.trim(), v.maxLength(100_000)),
+	text: v.pipe(v.string(), v.trim(), v.maxLength(REVIEW_MAX_BYTES)),
 	containsSpoilers: v.boolean(),
 	isRevisit: v.boolean()
 });
@@ -487,7 +488,7 @@ export const saveLog = command(saveLogSchema, async ({ media, entryUri, ...input
 	if (input.text.length > textLimit) {
 		error(400, `Reviews can be up to ${textLimit.toLocaleString('en-US')} characters`);
 	}
-	if (new TextEncoder().encode(input.text).length > 100_000) {
+	if (new TextEncoder().encode(input.text).length > REVIEW_MAX_BYTES) {
 		error(400, 'This review is too long');
 	}
 
