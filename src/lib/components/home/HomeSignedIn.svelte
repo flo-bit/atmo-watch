@@ -1,159 +1,213 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
-	import { tick } from 'svelte';
+	import { Button } from '@atmo-dev/kit';
 	import Container from '$lib/components/Container.svelte';
+	import HorizontalScroller from '$lib/components/HorizontalScroller.svelte';
 	import MediaCollection from '$lib/components/MediaCollection.svelte';
 	import Review from '$lib/components/Review.svelte';
-	import SearchCommand from '$lib/components/SearchCommand.svelte';
-	import TopRatedCarousel from '$lib/components/TopRatedCarousel.svelte';
-	import type { ReviewFeedPage } from '$lib/types';
-	import type { PageData } from '../../../routes/$types';
+	import type { FriendsHome, loadViewerHome } from '$lib/home-signed-in.server';
+	import type { MediaSummary, ReviewFeedPage } from '$lib/types';
+	import { posterUrl } from '$lib/images';
+	import { mediaKey, slugify, toMediaRouteKind } from '$lib/utils';
+	import FriendActivityCard from './FriendActivityCard.svelte';
 
-	let { data }: { data: PageData } = $props();
-	let carouselItems = $derived(data.topRated.slice(0, 10));
-	let collections = $derived(
-		[
-			{ title: 'In theaters', items: data.currentlyInTheaters },
-			{
-				title: 'Popular movies and shows',
-				items: data.topRated.map((feature) => feature.item).filter((item) => item.poster)
-			}
-		].filter((collection) => collection.items.length > 0)
+	let {
+		data
+	}: {
+		data: {
+			did: string | null;
+			popularThisWeek?: readonly MediaSummary[];
+			recentReviews: ReviewFeedPage;
+			viewer: Awaited<ReturnType<typeof loadViewerHome>> | null;
+			friends: Promise<FriendsHome> | null;
+		};
+	} = $props();
+
+	let viewer = $derived(data.viewer);
+	let watchlist = $derived(viewer?.watchlist ?? []);
+	let popular = $derived(data.popularThisWeek ?? []);
+	let friendReviewUris = $state(new Set<string>());
+	$effect(() => {
+		let current = true;
+		void data.friends?.then((friends) => {
+			if (current) friendReviewUris = new Set(friends.reviews.map((review) => review.uri));
+		});
+		return () => {
+			current = false;
+		};
+	});
+	let watchlistUrl = $derived(
+		data.did ? `${resolve('/profile/[actor]', { actor: data.did })}?tab=watchlist` : undefined
 	);
-	// These are local snapshots because subsequent pages are appended in the browser.
+
+	// Local snapshots, since "More reviews" appends pages in the browser.
 	// svelte-ignore state_referenced_locally
 	let reviews = $state([...data.recentReviews.reviews]);
+	let communityReviews = $derived(reviews.filter((review) => !friendReviewUris.has(review.uri)));
 	// svelte-ignore state_referenced_locally
 	let cursor = $state<string | null>(data.recentReviews.cursor);
-	const LOAD_AHEAD_PX = 600;
 	let loading = $state(false);
 	let loadError = $state('');
 
 	async function loadMore() {
 		if (loading || !cursor) return;
-
 		const requestedCursor = cursor;
 		loading = true;
 		loadError = '';
-
 		try {
 			const query = new URLSearchParams({ cursor: requestedCursor });
 			const response = await fetch(`${resolve('/api/reviews')}?${query}`);
-			if (!response.ok) throw new Error('Could not load more reviews.');
-
+			if (!response.ok) throw new Error();
 			const page = (await response.json()) as ReviewFeedPage;
-			const loadedUris = new Set(reviews.map((review) => review.uri));
-			reviews = [...reviews, ...page.reviews.filter((review) => !loadedUris.has(review.uri))];
+			const loaded = new Set(reviews.map((review) => review.uri));
+			reviews = [...reviews, ...page.reviews.filter((review) => !loaded.has(review.uri))];
 			cursor = page.cursor === requestedCursor ? null : page.cursor;
-		} catch (cause) {
-			loadError = cause instanceof Error ? cause.message : 'Could not load more reviews.';
+		} catch {
+			loadError = 'Could not load more reviews.';
 		} finally {
 			loading = false;
 		}
-
-		await tick();
-		const distanceFromBottom =
-			document.documentElement.scrollHeight - window.scrollY - window.innerHeight;
-		if (!loadError && cursor && distanceFromBottom < LOAD_AHEAD_PX) void loadMore();
 	}
 
-	function loadWhenNear(node: HTMLElement) {
-		const observer = new IntersectionObserver(
-			(entries) => {
-				if (entries.some((entry) => entry.isIntersecting)) void loadMore();
-			},
-			{ rootMargin: `${LOAD_AHEAD_PX}px 0px` }
-		);
-		observer.observe(node);
-
-		return {
-			destroy() {
-				observer.disconnect();
-			}
-		};
+	function mediaUrl(item: MediaSummary) {
+		return resolve('/[kind]/[id]', {
+			kind: toMediaRouteKind(item.creativeWorkType),
+			id: `${item.tmdbId}-${slugify(item.title)}`
+		});
 	}
+
+	const sectionClass = 'border-t border-white/10 pt-8';
+	const headingClass = 'text-lg font-semibold tracking-tight text-white';
+	const linkClass =
+		'underline decoration-base-600 underline-offset-4 hover:text-white hover:decoration-base-300';
 </script>
 
-<main class="min-h-dvh bg-base-950 pb-12 text-base-50">
-	<h1 class="sr-only">Search movies and TV shows</h1>
+<main class="min-h-dvh bg-base-950 pt-10 pb-12 text-base-50 sm:pt-16">
+	<Container class="space-y-12 px-4">
+		<div>
+			<h1 class="text-2xl font-bold tracking-tight text-white sm:text-3xl">
+				Welcome back{viewer?.name ? `, ${viewer.name}` : ''}.
+			</h1>
 
-	{#if carouselItems.length > 0}
-		<TopRatedCarousel items={carouselItems} />
-	{/if}
-
-	<Container class="px-4">
-		<div
-			class={`mx-auto w-full max-w-xl ${data.topRated.length > 0 ? 'mt-8' : 'pt-[18vh] sm:pt-[22vh]'}`}
-		>
-			<SearchCommand did={data.did} />
-			{#if data.degraded}
-				<p class="mt-4 text-center text-sm text-base-400" role="status">
-					Some movie data is temporarily unavailable. You can still browse reviews or try searching.
-				</p>
-			{/if}
-		</div>
-
-		{#if collections.length > 0 || reviews.length > 0 || cursor}
-			<div class={`${data.topRated.length > 0 ? 'mt-12' : 'mt-20'} pb-12`}>
-				{#if collections.length > 0}
-					<div class="space-y-12">
-						{#each collections as collection, index (collection.title)}
-							<MediaCollection
-								title={collection.title}
-								items={collection.items}
-								class={index > 0 ? 'border-t border-white/10 pt-8' : undefined}
-							/>
+			{#await data.friends}
+				<div aria-busy="true" aria-label="Loading what your friends watched" class="mt-8">
+					<div class="h-5 w-40 animate-pulse rounded bg-base-900"></div>
+					<div class="mt-4 grid grid-cols-3 gap-3 sm:grid-cols-4 sm:gap-4 lg:grid-cols-6">
+						{#each [0, 1, 2, 3, 4, 5] as index (index)}
+							<div
+								class={[
+									'aspect-2/3 animate-pulse rounded-md bg-base-900',
+									index >= 3 && 'hidden sm:block',
+									index >= 4 && 'sm:hidden lg:block'
+								]}
+							></div>
 						{/each}
 					</div>
-				{/if}
+				</div>
+			{:then friends}
+				{#if friends && (friends.activity.length > 0 || friends.reviews.length > 0)}
+					{#if friends.activity.length > 0}
+						<section aria-labelledby="friends-activity" class="mt-8">
+							<h2 id="friends-activity" class={headingClass}>New from friends</h2>
+							<HorizontalScroller class="mt-4 gap-3 pb-1 sm:hidden" label="New from friends">
+								{#each friends.activity as entry (entry.uri)}
+									<div class="w-28 shrink-0 snap-start">
+										<FriendActivityCard {entry} />
+									</div>
+								{/each}
+							</HorizontalScroller>
+							<div class="mt-4 hidden grid-cols-4 gap-4 sm:grid lg:grid-cols-6">
+								{#each friends.activity as entry (entry.uri)}
+									<FriendActivityCard {entry} />
+								{/each}
+							</div>
+						</section>
+					{/if}
 
-				{#if reviews.length > 0 || cursor}
-					<section
-						class={`w-full text-sm text-white ${collections.length > 0 ? 'mt-12 border-t border-white/10 pt-8' : ''}`}
-					>
-						<h2 class="text-lg font-semibold tracking-tight">
-							Recently reviewed in the atmosphere
-						</h2>
-
-						{#if reviews.length > 0}
-							<div class="mt-4 flex flex-col gap-4">
-								{#each reviews as review (review.uri)}
+					{#if friends.reviews.length > 0}
+						<section
+							aria-labelledby="friends-reviews"
+							class={friends.activity.length > 0 ? `mt-12 ${sectionClass}` : 'mt-8'}
+						>
+							<h2 id="friends-reviews" class={headingClass}>Reviews from friends</h2>
+							<div class="mt-4 flex flex-col gap-4 text-sm">
+								{#each friends.reviews as review (review.uri)}
 									<Review {review} viewerDid={data.did} class="px-0 sm:px-0" />
 								{/each}
 							</div>
+						</section>
+					{/if}
+				{:else if friends?.error}
+					<p class="mt-2 text-sm text-base-400" role="status">
+						Could not load what the people you follow watched.
+					</p>
+				{:else}
+					<p class="mt-2 text-sm text-base-400">
+						{friends?.followsCount
+							? 'None of the people you follow log films here yet.'
+							: 'Follow people with your Atmosphere account to see what they watch.'}
+						{#if viewer && !viewer.hasLogged}
+							<a href={resolve('/import')} class={linkClass}>Import from Letterboxd</a>
 						{/if}
-
-						{#if cursor}
-							<div
-								use:loadWhenNear
-								class="flex min-h-16 items-center justify-center pt-4 text-xs text-base-400"
-								aria-live="polite"
-							>
-								{#if loading}
-									<span class="animate-pulse">Loading more reviews…</span>
-								{:else if loadError}
-									<span class="inline-flex items-center gap-3">
-										{loadError}
-										<button
-											type="button"
-											onclick={loadMore}
-											class="font-semibold text-white underline underline-offset-4 hover:text-accent-300"
-										>
-											Try again
-										</button>
-									</span>
-								{:else}
-									<span class="sr-only">More reviews load as you scroll.</span>
-								{/if}
-							</div>
-						{/if}
-					</section>
+					</p>
 				{/if}
-			</div>
-		{:else if data.topRated.length === 0}
-			<p class="mt-20 pb-12 text-sm text-base-400">
-				No movies, shows, or reviews are available right now.
-			</p>
+			{/await}
+		</div>
+
+		{#if watchlist.length > 0 && watchlistUrl}
+			<section aria-labelledby="your-watchlist" class={sectionClass}>
+				<div class="flex items-baseline justify-between gap-4">
+					<h2 id="your-watchlist" class={headingClass}>
+						<a href={watchlistUrl} class="hover:text-accent-300">Your watchlist</a>
+					</h2>
+					<a href={watchlistUrl} class="text-xs text-base-400 hover:text-white">See all</a>
+				</div>
+				<HorizontalScroller class="mt-4 gap-3 pb-1" label="Your watchlist">
+					{#each watchlist as item (mediaKey(item))}
+						<a
+							href={mediaUrl(item)}
+							aria-label={item.title}
+							class="block w-24 shrink-0 snap-start overflow-hidden rounded-md border border-base-800 bg-base-900/50 transition-opacity hover:opacity-75 sm:w-28"
+						>
+							<span class="block aspect-2/3">
+								{#if item.poster}
+									<img
+										src={posterUrl(item.poster, 'w185')}
+										alt=""
+										class="size-full object-cover"
+										loading="lazy"
+									/>
+								{:else}
+									<span class="flex size-full items-center p-2 text-center text-xs text-base-400">
+										{item.title}
+									</span>
+								{/if}
+							</span>
+						</a>
+					{/each}
+				</HorizontalScroller>
+			</section>
+		{/if}
+
+		{#if popular.length > 0}
+			<MediaCollection title="Popular this week" items={popular} class={sectionClass} />
+		{/if}
+
+		{#if communityReviews.length > 0}
+			<section aria-labelledby="recent-reviews" class={`text-sm ${sectionClass}`}>
+				<h2 id="recent-reviews" class={headingClass}>Recent reviews</h2>
+				<div class="mt-4 flex flex-col gap-4">
+					{#each communityReviews as review (review.uri)}
+						<Review {review} viewerDid={data.did} class="px-0 sm:px-0" />
+					{/each}
+				</div>
+				{#if cursor}
+					<div class="mt-6 flex items-center gap-3 text-xs text-base-400" aria-live="polite">
+						<Button variant="secondary" size="sm" {loading} onclick={loadMore}>More reviews</Button>
+						{#if loadError}<span>{loadError}</span>{/if}
+					</div>
+				{/if}
+			</section>
 		{/if}
 	</Container>
 </main>

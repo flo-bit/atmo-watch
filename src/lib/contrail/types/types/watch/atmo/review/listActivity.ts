@@ -43,11 +43,11 @@ const _mainSchema = /*#__PURE__*/ v.query(
 			{
 				/**
 				 * @minLength 1
-				 * @maxLength 1000
+				 * @maxLength 2500
 				 */
 				"actors": /*#__PURE__*/ v.constrain(
 					/*#__PURE__*/ v.array(/*#__PURE__*/ v.didString()),
-					[/*#__PURE__*/ v.arrayLength(1, 1000)]
+					[/*#__PURE__*/ v.arrayLength(1, 2500)]
 				),
 				/**
 				 * @minimum 1

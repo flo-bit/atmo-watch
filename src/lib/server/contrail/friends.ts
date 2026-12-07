@@ -20,7 +20,7 @@ import {
  * still filters through Contrail's `did` index.
  */
 
-export const MAX_ACTORS = 1_000;
+export const MAX_ACTORS = 2_500;
 const MAX_LIMIT = 50;
 const DEFAULT_LIMIT = 12;
 const DID_PATTERN = /^did:[a-z]+:[a-zA-Z0-9._:%-]{1,2048}$/;

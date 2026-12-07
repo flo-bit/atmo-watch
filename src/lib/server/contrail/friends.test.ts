@@ -152,7 +152,7 @@ describe('friends activity', () => {
 	});
 
 	it('filters through the did index with one bound parameter for all DIDs', async () => {
-		const actors = Array.from({ length: 1000 }, (_, index) => `did:plc:f${index}`);
+		const actors = Array.from({ length: 2500 }, (_, index) => `did:plc:f${index}`);
 		await queryActivity(db, actors, 12);
 		const { sql, bindings } = sqls[0];
 		expect(bindings.length).toBeLessThan(20);

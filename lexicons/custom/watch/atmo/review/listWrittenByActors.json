@@ -14,7 +14,7 @@
               "type": "string",
               "format": "did"
             },
-            "maxLength": 1000
+            "maxLength": 2500
           },
           "limit": {
             "type": "integer",

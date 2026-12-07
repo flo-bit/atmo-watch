@@ -1,0 +1,132 @@
+import { page } from 'vitest/browser';
+import { expect, it, vi } from 'vitest';
+import { render } from 'vitest-browser-svelte';
+
+vi.mock('$lib/review-interactions.remote', () => ({ likeReview: vi.fn(), unlikeReview: vi.fn() }));
+
+import type { FriendActivity, FriendsHome } from '$lib/home-signed-in.server';
+import type { ReviewCardModel } from '$lib/types';
+import HomeSignedIn from './HomeSignedIn.svelte';
+import '../../../routes/layout.css';
+
+const VIEWER = 'did:plc:viewer';
+
+function review(n: number, did = 'did:plc:a'): ReviewCardModel {
+	return {
+		uri: `at://${did}/social.popfeed.feed.review/r${n}`,
+		createdAt: '2026-12-01T00:00:00.000Z',
+		author: { did, handle: `${did.slice(8)}.test` },
+		media: { tmdbId: n, creativeWorkType: 'movie', title: `Film ${n}`, poster: null },
+		rating: 8,
+		isRevisit: false,
+		text: `Review ${n}`,
+		containsSpoilers: false,
+		likeCount: 0,
+		commentCount: 0
+	};
+}
+
+const activity: FriendActivity = {
+	uri: 'at://did:plc:a/social.popfeed.feed.review/r1',
+	author: { did: 'did:plc:a', handle: 'a.test', displayName: 'Ada' },
+	media: { tmdbId: 1, creativeWorkType: 'movie', title: 'Film 1', poster: null },
+	watchedAt: '2026-12-01T12:00:00.000Z',
+	rating: 9,
+	isRevisit: true,
+	hasText: true,
+	kind: 'review'
+};
+
+function data(friends: Promise<FriendsHome>, overrides = {}) {
+	return {
+		did: VIEWER,
+		popularThisWeek: [
+			{ tmdbId: 50, creativeWorkType: 'movie' as const, title: 'Hit', poster: null }
+		],
+		recentReviews: { reviews: [review(1), review(2, 'did:plc:z')], cursor: null },
+		viewer: { name: 'Viv', watchlist: [], hasLogged: true },
+		friends,
+		...overrides
+	};
+}
+
+it("shows friends' activity and reviews, without repeating them below", async () => {
+	render(HomeSignedIn, {
+		data: data(
+			Promise.resolve({
+				activity: [activity],
+				reviews: [review(1)],
+				followsCount: 3,
+				error: false
+			}),
+			{
+				viewer: {
+					name: 'Viv',
+					hasLogged: true,
+					watchlist: [{ tmdbId: 9, creativeWorkType: 'tv_show', title: 'Saved', poster: null }]
+				}
+			}
+		)
+	});
+
+	await expect.element(page.getByRole('heading', { name: 'Welcome back, Viv.' })).toBeVisible();
+	await expect.element(page.getByRole('heading', { name: 'New from friends' })).toBeVisible();
+	await expect
+		.element(
+			page
+				.getByRole('link', { name: /Film 1, rewatched by Ada, 4.5 out of 5 stars, with a review/ })
+				.first()
+		)
+		.toHaveAttribute('href', '/profile/did:plc:a/review/r1');
+	await expect.element(page.getByRole('heading', { name: 'Reviews from friends' })).toBeVisible();
+	await expect
+		.element(page.getByRole('link', { name: 'Your watchlist' }))
+		.toHaveAttribute('href', `/profile/${VIEWER}?tab=watchlist`);
+	await expect
+		.element(page.getByRole('link', { name: 'Saved' }))
+		.toHaveAttribute('href', '/tv/9-saved');
+	await expect.element(page.getByRole('heading', { name: 'Popular this week' })).toBeVisible();
+	// Review 1 is a friend's review: shown once, under friends.
+	expect(page.getByText('Review 1').all()).toHaveLength(1);
+	await expect.element(page.getByText('Review 2')).toBeVisible();
+	await expect.element(page.getByText(/None of the people/)).not.toBeInTheDocument();
+});
+
+it('says so when nobody followed logs here, and offers the import to new people', async () => {
+	render(HomeSignedIn, {
+		data: data(Promise.resolve({ activity: [], reviews: [], followsCount: 40, error: false }), {
+			viewer: { name: null, watchlist: [], hasLogged: false }
+		})
+	});
+
+	await expect.element(page.getByRole('heading', { name: 'Welcome back.' })).toBeVisible();
+	await expect
+		.element(page.getByText('None of the people you follow log films here yet.'))
+		.toBeVisible();
+	await expect
+		.element(page.getByRole('link', { name: 'Import from Letterboxd' }))
+		.toHaveAttribute('href', '/import');
+	await expect
+		.element(page.getByRole('heading', { name: 'New from friends' }))
+		.not.toBeInTheDocument();
+	await expect
+		.element(page.getByRole('heading', { name: 'Your watchlist' }))
+		.not.toBeInTheDocument();
+	await expect.element(page.getByRole('heading', { name: 'Recent reviews' })).toBeVisible();
+});
+
+it('shows a placeholder while loading and a short error when follows fail', async () => {
+	let finish: (value: FriendsHome) => void = () => {};
+	render(HomeSignedIn, {
+		data: data(new Promise<FriendsHome>((resolve) => (finish = resolve)))
+	});
+
+	await expect.element(page.getByLabelText('Loading what your friends watched')).toBeVisible();
+	finish({ activity: [], reviews: [], followsCount: 0, error: true });
+	await expect
+		.element(page.getByText('Could not load what the people you follow watched.'))
+		.toBeVisible();
+	await expect
+		.element(page.getByRole('link', { name: 'Import from Letterboxd' }))
+		.not.toBeInTheDocument();
+});

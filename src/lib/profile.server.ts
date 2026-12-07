@@ -18,7 +18,7 @@ type MediaRow = {
 
 export type ProfileFilm = MediaSummary & { rating?: number };
 
-function toMedia(did: Did, row: MediaRow): MediaSummary | undefined {
+export function toMedia(did: Did, row: MediaRow): MediaSummary | undefined {
 	if (row.creativeWorkType !== 'movie' && row.creativeWorkType !== 'tv_show') return undefined;
 	const cdnPoster = row.posterCid
 		? getAtprotoCdnImageUrl({ did, blob: { cid: row.posterCid }, preset: 'feed_thumbnail' })
@@ -51,9 +51,9 @@ export async function getProfileFilms(did: Did, sort: ProfileFilmSort, page: num
 }
 
 /** One page of a person's watchlist, newest first. */
-export async function getProfileWatchlist(did: Did, page: number) {
+export async function getProfileWatchlist(did: Did, page: number, limit = PROFILE_PAGE_SIZE) {
 	const response = await contrail.get('watch.atmo.listItem.getProfileWatchlist', {
-		params: { actor: did, limit: PROFILE_PAGE_SIZE, cursor: pageCursor(page) }
+		params: { actor: did, limit, cursor: pageCursor(page) }
 	});
 	if (!response.ok) throw new Error(`Could not load profile watchlist (${response.status})`);
 
