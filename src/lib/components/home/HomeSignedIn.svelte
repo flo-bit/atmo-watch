@@ -155,6 +155,7 @@
 		</div>
 
 		{#if watchlist.length > 0 && watchlistUrl}
+			<!-- eslint-disable svelte/no-navigation-without-resolve -- resolved profile path plus a tab query -->
 			<section aria-labelledby="your-watchlist" class={sectionClass}>
 				<div class="flex items-baseline justify-between gap-4">
 					<h2 id="your-watchlist" class={headingClass}>
@@ -162,6 +163,7 @@
 					</h2>
 					<a href={watchlistUrl} class="text-xs text-base-400 hover:text-white">See all</a>
 				</div>
+				<!-- eslint-enable svelte/no-navigation-without-resolve -->
 				<HorizontalScroller class="mt-4 gap-3 pb-1" label="Your watchlist">
 					{#each watchlist as item (mediaKey(item))}
 						<a
