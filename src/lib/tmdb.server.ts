@@ -770,6 +770,85 @@ export function searchMedia(query: string): Promise<MediaSummary[]> {
 	);
 }
 
+type MovieSearchResponse = {
+	results: Array<{
+		id: number;
+		title: string;
+		original_title?: string;
+		release_date?: string;
+		poster_path?: string | null;
+	}>;
+};
+
+function normalizeTitle(value: string) {
+	return value
+		.normalize('NFKD')
+		.replace(/[\u0300-\u036f]/g, '')
+		.toLocaleLowerCase('en-US')
+		.replace(/&/g, 'and')
+		.replace(/[^\p{L}\p{N}]+/gu, ' ')
+		.trim();
+}
+
+/**
+ * Finds the TMDB movie for a title and release year (as Letterboxd exports
+ * them). Prefers an exact title in that year, then one year off (festival vs.
+ * release dates), then the top result for that year. Null when nothing fits.
+ */
+export async function findMovieByTitle(
+	title: string,
+	year: number | null
+): Promise<MediaSummary | null> {
+	const query = title.trim();
+	if (!query) return null;
+	const cache = getPublicDataCache(WEEK);
+	const search = (params: Record<string, string | number>) =>
+		cachePublicData(
+			cache,
+			`tmdb:movie-search:v1:${query.toLocaleLowerCase('en-US')}:${params.primary_release_year ?? ''}`,
+			() =>
+				getTmdbJson<MovieSearchResponse>('search/movie', {
+					query,
+					include_adult: 'false',
+					page: 1,
+					...params
+				})
+		);
+
+	const wanted = normalizeTitle(query);
+	const yearOf = (date?: string) => (date ? Number(date.slice(0, 4)) : null);
+	const sameTitle = (result: MovieSearchResponse['results'][number]) =>
+		normalizeTitle(result.title) === wanted ||
+		(!!result.original_title && normalizeTitle(result.original_title) === wanted);
+
+	let match: MovieSearchResponse['results'][number] | undefined;
+	if (year) {
+		const byYear = (await search({ primary_release_year: year })).results;
+		match = byYear.find(sameTitle);
+		if (!match) {
+			const any = (await search({})).results;
+			match =
+				any.find((result) => sameTitle(result) && yearOf(result.release_date) === year) ??
+				any.find(
+					(result) => sameTitle(result) && Math.abs((yearOf(result.release_date) ?? 0) - year) === 1
+				) ??
+				byYear[0];
+		}
+	} else {
+		const any = (await search({})).results;
+		match = any.find(sameTitle) ?? any[0];
+	}
+
+	return match
+		? {
+				tmdbId: match.id,
+				creativeWorkType: 'movie',
+				title: match.title,
+				poster: toTmdbImage(match.poster_path)
+			}
+		: null;
+}
+
 export async function getDetails(
 	tmdbId: number,
 	creativeWorkType: SupportedCreativeWorkType
