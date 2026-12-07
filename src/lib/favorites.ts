@@ -7,7 +7,7 @@ export const FAVORITES_LIST_TYPE = 'favorites';
 export const FAVORITES_LIST_NAME = 'Favorites';
 
 /** Only `listType: "favorites"` counts; a list merely named "Favorites" is the person's own. */
-export function isFavoritesList(list: { listType?: unknown }) {
+export function isFavoritesList(list: { name?: unknown; listType?: unknown }) {
 	return list.listType === FAVORITES_LIST_TYPE;
 }
 

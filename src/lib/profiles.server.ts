@@ -1,12 +1,23 @@
-import type { ActorIdentifier } from '@atcute/lexicons';
+import type { ActorIdentifier, Did } from '@atcute/lexicons';
 import { getAtprotoCdnImageUrl } from '$lib/atproto/images';
-import { contrail } from '$lib/contrail-client.server';
+import { contrail, resolveAccount } from '$lib/contrail-client.server';
+
+export type ActorProfile = {
+	did: Did;
+	handle: string;
+	displayName?: string;
+	avatarUrl?: string;
+	bannerUrl?: string;
+};
 
 /** Resolves a handle or DID to its public profile; `null` when there is no such account. */
-export async function getActorProfile(actor: ActorIdentifier) {
+export async function getActorProfile(actor: ActorIdentifier): Promise<ActorProfile | null> {
 	const response = await contrail.get('watch.atmo.getProfile', { params: { actor } });
 	if (!response.ok) {
-		if (response.status === 400 || response.status === 404) return null;
+		if (response.status === 400) return null;
+		// 404: no profile record (or a hidden account). Accounts without a Bluesky
+		// profile still get a page with their handle and the default avatar.
+		if (response.status === 404) return accountWithoutProfile(actor);
 		throw new Error(`Could not load profile from Contrail (${response.status})`);
 	}
 
@@ -17,7 +28,7 @@ export async function getActorProfile(actor: ActorIdentifier) {
 		(entry) => entry.collection === 'social.popfeed.actor.profile'
 	);
 	const profileEntry = bskyProfile ?? popfeedProfile;
-	if (!profileEntry) return null;
+	if (!profileEntry) return accountWithoutProfile(actor);
 
 	const did = profileEntry.did;
 	const avatar =
@@ -42,4 +53,9 @@ export async function getActorProfile(actor: ActorIdentifier) {
 		avatarUrl: avatar ? getAtprotoCdnImageUrl({ did, blob: avatar, preset: 'avatar' }) : undefined,
 		bannerUrl
 	};
+}
+
+async function accountWithoutProfile(actor: ActorIdentifier): Promise<ActorProfile | null> {
+	const account = await resolveAccount(actor);
+	return account && { did: account.did, handle: account.handle };
 }

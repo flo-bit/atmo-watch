@@ -2,6 +2,8 @@ import { Contrail } from '@atmo-dev/contrail';
 import { createHandler } from '@atmo-dev/contrail/server';
 import { config } from '$lib/contrail.config';
 import { lexicons } from '../../../../lexicons/generated';
+import type { Database } from '@atmo-dev/contrail';
+import { resolveAccount } from './identity';
 
 // Bind lazily: D1 is unavailable during build/prerender. Share concurrent init
 // per binding, and allow a failed initialization to retry on the next request.
@@ -33,4 +35,10 @@ export async function ensureInit(db: D1Database): Promise<Contrail> {
 export async function handleContrailRequest(request: Request, db: D1Database): Promise<Response> {
 	await ensureInit(db);
 	return instance(db).handle(request, db);
+}
+
+/** Handle and DID for an account without a profile record; `null` when it does not resolve. */
+export async function resolveAccountIdentity(db: D1Database, actor: string) {
+	const contrail = await ensureInit(db);
+	return resolveAccount(db as unknown as Database, contrail.config, actor);
 }
