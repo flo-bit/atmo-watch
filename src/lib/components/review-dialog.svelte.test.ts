@@ -22,7 +22,11 @@ beforeEach(() => {
 	document.body.className = 'atmo zinc fuchsia dark';
 	return page.viewport(420, 640);
 });
-afterEach(() => reviewDialog.hide());
+afterEach(async () => {
+	// Saving or deleting hides the dialog after 500 ms; let that run before the next test.
+	await new Promise((resolve) => setTimeout(resolve, 600));
+	reviewDialog.hide();
+});
 
 it('logs a new rewatch on a past date', async () => {
 	remote.loadLogDraft.mockResolvedValue({ previouslyLogged: true, entry: null });
@@ -116,4 +120,39 @@ it('saves an edit opened from the diary without sending its CDN poster', async (
 	await expect.poll(() => remote.saveLog.mock.calls.length).toBe(1);
 	expect(remote.saveLog.mock.calls[0][0]).toMatchObject({ entryUri, rating: 7 });
 	expect(remote.saveLog.mock.calls[0][0].media.posterUrl).toBeUndefined();
+});
+
+it('keeps a long imported review editable and saves it', async () => {
+	const entryUri = 'at://did:plc:me/social.popfeed.feed.review/3long';
+	const text = 'a'.repeat(12_000);
+	remote.loadLogDraft.mockResolvedValue({
+		previouslyLogged: true,
+		entry: {
+			kind: 'review',
+			watchedDate: '2024-05-01',
+			rating: 6,
+			text,
+			containsSpoilers: false,
+			isRevisit: false
+		}
+	});
+	remote.saveLog.mockResolvedValue({ uri: entryUri, kind: 'review' });
+	render(ReviewDialog);
+	reviewDialog.show(item, { entryUri });
+
+	const textbox = page.getByRole('textbox', { name: 'Review' });
+	await expect.element(textbox).toHaveValue(text);
+	await expect.element(textbox).toHaveAttribute('maxlength', '12000');
+	await page.getByRole('button', { name: 'save', exact: true }).click();
+	await expect.poll(() => remote.saveLog.mock.calls.length).toBe(1);
+	expect(remote.saveLog.mock.calls[0][0].text).toBe(text);
+});
+
+it('allows 10,000 characters for a new review', async () => {
+	remote.loadLogDraft.mockResolvedValue({ previouslyLogged: false, entry: null });
+	render(ReviewDialog);
+	reviewDialog.show(item);
+	await expect
+		.element(page.getByRole('textbox', { name: 'Review' }))
+		.toHaveAttribute('maxlength', '10000');
 });

@@ -1,9 +1,9 @@
 import type { ResourceUri } from '@atcute/lexicons';
 import { isActorIdentifier, isRecordKey } from '@atcute/lexicons/syntax';
 import { error, type RequestHandler } from '@sveltejs/kit';
-import { getAtprotoCdnImageUrl } from '$lib/atproto/images';
 import { contrail } from '$lib/contrail-client.server';
 import { backdropUrl, logoUrl, posterUrl } from '$lib/images';
+import { getActorProfile } from '$lib/profiles.server';
 import { toReview } from '$lib/reviews.server';
 import { imageVersion } from '$lib/server/og/cache';
 import { respondWithOgImage } from '$lib/server/og/respond';
@@ -132,21 +132,10 @@ export const GET: RequestHandler = async (event) => {
 	const actor = parseActor(params.actor);
 	if (!actor || !isRecordKey(params.rkey ?? '')) error(404, 'Rating not found');
 
-	const profileResponse = await contrail.get('watch.atmo.getProfile', { params: { actor } });
-	if (!profileResponse.ok) {
-		if (profileResponse.status === 400 || profileResponse.status === 404) {
-			error(404, 'Rating not found');
-		}
+	const profile = await getActorProfile(actor).catch((cause) => {
+		console.error('Could not load profile from Contrail', cause);
 		error(502, 'Could not load rating');
-	}
-
-	const bskyProfile = profileResponse.data.profiles.find(
-		(entry) => entry.collection === 'app.bsky.actor.profile'
-	);
-	const popfeedProfile = profileResponse.data.profiles.find(
-		(entry) => entry.collection === 'social.popfeed.actor.profile'
-	);
-	const profile = bskyProfile ?? popfeedProfile;
+	});
 	if (!profile) error(404, 'Rating not found');
 
 	const uri = `at://${profile.did}/social.popfeed.feed.review/${params.rkey}` as ResourceUri;
@@ -160,7 +149,7 @@ export const GET: RequestHandler = async (event) => {
 		error(502, 'Could not load rating');
 	}
 
-	const review = toReview(reviewResponse.data, profile.handle ?? profile.did);
+	const review = toReview(reviewResponse.data, profile.handle);
 	if (!review) error(404, 'Rating not found');
 
 	const mediaHeader = await getMediaHeader(
@@ -170,12 +159,8 @@ export const GET: RequestHandler = async (event) => {
 		console.error('Could not load rating media from TMDB', cause);
 		return null;
 	});
-	const avatar =
-		bskyProfile?.value && 'avatar' in bskyProfile.value ? bskyProfile.value.avatar : undefined;
-	const avatarUrl = toOpenGraphImageUrl(
-		avatar ? getAtprotoCdnImageUrl({ did: profile.did, blob: avatar, preset: 'avatar' }) : undefined
-	);
-	const displayName = popfeedProfile?.value?.displayName ?? bskyProfile?.value?.displayName;
+	const avatarUrl = toOpenGraphImageUrl(profile.avatarUrl);
+	const displayName = profile.displayName;
 	const backdrop = toOpenGraphImageUrl(
 		backdropUrl(mediaHeader?.item.backdrop, 'w1280') ??
 			reviewResponse.data.value.backdropUrl ??
@@ -193,7 +178,7 @@ export const GET: RequestHandler = async (event) => {
 		review.text,
 		review.containsSpoilers,
 		review.media.title,
-		profile.handle ?? profile.did,
+		profile.handle,
 		displayName ?? null,
 		avatarUrl ?? null,
 		backdrop ?? null,

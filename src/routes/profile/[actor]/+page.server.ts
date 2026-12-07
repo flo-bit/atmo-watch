@@ -1,4 +1,5 @@
 import type { Did } from '@atcute/lexicons';
+import { isFavoritesList } from '$lib/favorites';
 import { getActorLists, getProfileMediaLists } from '$lib/lists.server';
 import {
 	getProfileFavorites,
@@ -46,7 +47,11 @@ export const load: PageServerLoad = async ({ locals, parent, url }) => {
 
 	const listRecords = await getActorLists(did).catch(logged('lists', []));
 	const [lists, favorites, stats, films, reviews, watchlist] = await Promise.all([
-		getProfileMediaLists(profile, listRecords),
+		// The favourites list already shows as the favourite four.
+		getProfileMediaLists(
+			profile,
+			listRecords.filter((record) => !isFavoritesList(record.value))
+		),
 		getProfileFavorites(listRecords).catch(logged('favorites', [])),
 		getProfileStats(did).catch(logged('stats', null)),
 		tab === 'films'

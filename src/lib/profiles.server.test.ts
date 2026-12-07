@@ -1,0 +1,60 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({ get: vi.fn(), resolveAccount: vi.fn() }));
+vi.mock('$lib/contrail-client.server', () => ({
+	contrail: { get: mocks.get },
+	resolveAccount: mocks.resolveAccount
+}));
+
+import { getActorProfile } from './profiles.server';
+
+const did = 'did:plc:alice';
+
+beforeEach(() => vi.clearAllMocks());
+
+describe('getActorProfile', () => {
+	it('uses the Bluesky profile record when there is one', async () => {
+		mocks.get.mockResolvedValue({
+			ok: true,
+			data: {
+				profiles: [
+					{
+						collection: 'app.bsky.actor.profile',
+						did,
+						handle: 'alice.test',
+						value: { displayName: 'Alice' }
+					}
+				]
+			}
+		});
+		expect(await getActorProfile('alice.test')).toMatchObject({
+			did,
+			handle: 'alice.test',
+			displayName: 'Alice',
+			avatarUrl: undefined
+		});
+		expect(mocks.resolveAccount).not.toHaveBeenCalled();
+	});
+
+	it('falls back to the handle for an account without a profile record', async () => {
+		mocks.get.mockResolvedValue({ ok: false, status: 404, data: { error: 'Profile not found' } });
+		mocks.resolveAccount.mockResolvedValue({ did, handle: 'alice.test' });
+		expect(await getActorProfile(did)).toEqual({ did, handle: 'alice.test' });
+		expect(mocks.resolveAccount).toHaveBeenCalledWith(did);
+	});
+
+	it('returns null when the account does not resolve', async () => {
+		mocks.get.mockResolvedValue({ ok: false, status: 404, data: {} });
+		mocks.resolveAccount.mockResolvedValue(null);
+		expect(await getActorProfile('nobody.test')).toBeNull();
+
+		mocks.get.mockResolvedValue({ ok: false, status: 400, data: {} });
+		expect(await getActorProfile('nobody.invalid')).toBeNull();
+		expect(mocks.resolveAccount).toHaveBeenCalledTimes(1);
+	});
+
+	it('throws when Contrail fails', async () => {
+		mocks.get.mockResolvedValue({ ok: false, status: 500, data: {} });
+		await expect(getActorProfile(did)).rejects.toThrow();
+	});
+});

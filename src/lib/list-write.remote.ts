@@ -537,10 +537,7 @@ async function loadListItems(did: Did, listUri: CanonicalResourceUri) {
 export const saveFavorites = command(saveFavoritesSchema, async ({ items }) => {
 	const { client, did } = requireSession();
 	const listRecords = await loadRepoRecords(client, did, LIST_COLLECTION);
-	const existing =
-		listRecords.find(
-			(record) => (record.value as StoredListValue).listType === FAVORITES_LIST_TYPE
-		) ?? listRecords.find((record) => isFavoritesList(record.value as { name?: string }));
+	const existing = listRecords.find((record) => isFavoritesList(record.value as StoredListValue));
 	let list: StoredList;
 	let listValue: StoredListValue;
 	let listCid: string | undefined;

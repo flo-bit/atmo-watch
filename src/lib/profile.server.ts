@@ -75,9 +75,7 @@ export async function getProfileStats(did: Did, year = new Date().getUTCFullYear
 export async function getProfileFavorites(
 	lists: Awaited<ReturnType<typeof getActorLists>>
 ): Promise<MediaSummary[]> {
-	const list =
-		lists.find((record) => record.value.listType === 'favorites') ??
-		lists.find((record) => isFavoritesList(record.value));
+	const list = lists.find((record) => isFavoritesList(record.value));
 	if (!list) return [];
 
 	const items = orderListItems(await getListItems(list.uri), list.value.itemOrder);
