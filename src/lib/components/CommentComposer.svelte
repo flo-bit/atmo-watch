@@ -28,7 +28,7 @@
 	let text = $state('');
 	let posting = $state(false);
 	let commentError = $state('');
-	let textarea = $state<HTMLTextAreaElement>();
+	let textarea = $state<HTMLTextAreaElement | null>(null);
 	let parentHandle = $derived(parent?.author.handle.replace(/^@/, '') ?? '');
 	let placeholder = $derived(parent ? `Reply to @${parentHandle}…` : 'Add a comment…');
 
