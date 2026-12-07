@@ -1,6 +1,7 @@
 import { getDialect, recordsTableName, type ContrailConfig } from '@atmo-dev/contrail';
 import { communityPresenceResponse } from './server/contrail/community-presence';
 import { diaryResponse } from './server/contrail/diary';
+import { activityResponse, writtenByActorsSource } from './server/contrail/friends';
 import {
 	profileFilmsResponse,
 	profileStatsResponse,
@@ -101,7 +102,8 @@ export const config: ContrailConfig = {
 					const whitespace =
 						'CHAR(9, 10, 11, 12, 13, 32, 133, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197, 8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288, 65279)';
 					return { conditions: [`TRIM(COALESCE(${text}, ''), ${whitespace}) <> ''`] };
-				}
+				},
+				listWrittenByActors: writtenByActorsSource
 			},
 			queries: {
 				getCommunityPresence: communityPresenceResponse,
@@ -109,7 +111,8 @@ export const config: ContrailConfig = {
 				getProfileStats: profileStatsResponse,
 				getTopRated: (db) => topRatedResponse(db),
 				getRatingSummary: ratingSummaryResponse,
-				listDiary: diaryResponse
+				listDiary: diaryResponse,
+				listActivity: activityResponse
 			},
 			relations: {
 				likes: {
