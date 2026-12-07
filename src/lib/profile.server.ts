@@ -1,7 +1,7 @@
 import type { Did } from '@atcute/lexicons';
 import { getAtprotoCdnImageUrl } from '$lib/atproto/images';
 import { contrail } from '$lib/contrail-client.server';
-import { FAVORITE_SLOTS, isFavoritesList } from '$lib/favorites';
+import { FAVORITE_SLOTS, pickFavoritesList } from '$lib/favorites';
 import { getActorLists, getListItems, listItemToMedia, orderListItems } from '$lib/lists.server';
 import type { MediaSummary } from '$lib/types';
 import type { ProfileFilmSort } from '$lib/profile';
@@ -75,7 +75,7 @@ export async function getProfileStats(did: Did, year = new Date().getUTCFullYear
 export async function getProfileFavorites(
 	lists: Awaited<ReturnType<typeof getActorLists>>
 ): Promise<MediaSummary[]> {
-	const list = lists.find((record) => isFavoritesList(record.value));
+	const list = pickFavoritesList(lists);
 	if (!list) return [];
 
 	const items = orderListItems(await getListItems(list.uri), list.value.itemOrder);

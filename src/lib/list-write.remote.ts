@@ -14,7 +14,8 @@ import {
 	FAVORITE_SLOTS,
 	FAVORITES_LIST_NAME,
 	FAVORITES_LIST_TYPE,
-	isFavoritesList,
+	mergeItemOrder,
+	pickFavoritesList,
 	planFavorites
 } from '$lib/favorites';
 import { defaultWatchedListName, isWatchedList, orderListItems } from '$lib/lists.server';
@@ -537,11 +538,13 @@ async function loadListItems(did: Did, listUri: CanonicalResourceUri) {
 export const saveFavorites = command(saveFavoritesSchema, async ({ items }) => {
 	const { client, did } = requireSession();
 	const listRecords = await loadRepoRecords(client, did, LIST_COLLECTION);
-	const existing = listRecords.find((record) => isFavoritesList(record.value as StoredListValue));
+	const existing = pickFavoritesList(
+		listRecords.filter((record) => isOwnedRecordUri(record.uri, did, LIST_COLLECTION))
+	);
 	let list: StoredList;
 	let listValue: StoredListValue;
 	let listCid: string | undefined;
-	if (existing && isOwnedRecordUri(existing.uri, did, LIST_COLLECTION)) {
+	if (existing) {
 		listValue = existing.value as StoredListValue;
 		listCid = existing.cid;
 		list = {
@@ -563,10 +566,10 @@ export const saveFavorites = command(saveFavoritesSchema, async ({ items }) => {
 		listCid = created.data.cid;
 	}
 
-	const currentRecords = orderListItems(
-		await loadListItems(did, list.uri),
-		Array.isArray(listValue.itemOrder) ? (listValue.itemOrder as string[]) : undefined
-	);
+	const previousOrder = Array.isArray(listValue.itemOrder)
+		? (listValue.itemOrder as string[])
+		: undefined;
+	const currentRecords = orderListItems(await loadListItems(did, list.uri), previousOrder);
 	const current = currentRecords.flatMap((record) => {
 		const tmdbId = Number(record.value.identifiers?.tmdbId);
 		const type = record.value.creativeWorkType;
@@ -587,7 +590,12 @@ export const saveFavorites = command(saveFavoritesSchema, async ({ items }) => {
 	for (const [index, media] of additions.entries()) {
 		created.push(await createListItem(client, did, list, media, prepared[index]));
 	}
-	const itemOrder = plan.order.map((uri) => uri ?? created.shift() ?? '').filter(Boolean);
+	// Items this code doesn't manage (books, games, ...) keep their order after the films.
+	const itemOrder = mergeItemOrder(
+		plan.order.map((uri) => uri ?? created.shift() ?? '').filter(Boolean),
+		current.map((item) => item.uri),
+		[...(previousOrder ?? []), ...currentRecords.map((record) => record.uri)]
+	);
 
 	const putResponse = await contrail.authenticated(client).post('com.atproto.repo.putRecord', {
 		input: {
