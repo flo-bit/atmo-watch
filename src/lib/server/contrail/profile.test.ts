@@ -110,6 +110,33 @@ describe('profile films', () => {
 		expect(body.cursor).toBeUndefined();
 	});
 
+	it('breaks same-day ties like rating summaries: the later record wins', async () => {
+		for (const [rkey, rating] of [
+			['3aaa', 5],
+			['3bbb', 7]
+		] as const) {
+			sqlite
+				.prepare(
+					`INSERT INTO ${recordsTableName('review')} (uri, did, rkey, cid, record, time_us, indexed_at)
+					 VALUES (?, ?, ?, 'cid', ?, 0, 0)`
+				)
+				.run(
+					`at://${BOB}/review/${rkey}`,
+					BOB,
+					rkey,
+					JSON.stringify({
+						creativeWorkType: 'movie',
+						identifiers: { tmdbId: '20' },
+						title: 'Film 20',
+						createdAt: '2026-04-01T12:00:00.000Z',
+						rating
+					})
+				);
+		}
+		const { body } = await call(profileFilmsResponse, { actor: BOB });
+		expect(body.items.find((item: { tmdbId: number }) => item.tmdbId === 20).rating).toBe(7);
+	});
+
 	it('sorts by rating and release year, and pages', async () => {
 		const byRating = await call(profileFilmsResponse, { actor: ALICE, sort: 'rating' });
 		expect(byRating.body.items.map((item: { tmdbId: number }) => item.tmdbId)).toEqual([

@@ -16,7 +16,7 @@
 	let { data }: { data: PageData } = $props();
 
 	const tabs: Array<{ value: ProfileTab | 'diary'; label: string }> = [
-		{ value: 'films', label: 'Films' },
+		{ value: 'films', label: 'Watched' },
 		{ value: 'diary', label: 'Diary' },
 		{ value: 'reviews', label: 'Reviews' },
 		{ value: 'watchlist', label: 'Watchlist' },
@@ -31,9 +31,8 @@
 		'transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400';
 
 	let profilePath = $derived(resolve('/profile/[actor]', { actor: data.profile.handle }));
-	// Built on other branches; plain paths until those routes exist here.
-	let diaryPath = $derived(`${profilePath}/diary`);
-	const importPath = '/import';
+	let diaryPath = $derived(resolve('/profile/[actor]/diary', { actor: data.profile.handle }));
+	const importPath = resolve('/import');
 	let isEmpty = $derived(data.stats?.watched === 0 && data.lists.length === 0);
 
 	function tabUrl(tab: ProfileTab | 'diary') {
@@ -95,7 +94,7 @@
 
 <DefaultOpenGraphImage />
 
-<!-- eslint-disable svelte/no-navigation-without-resolve -- resolved profile paths plus query strings, and routes from other branches -->
+<!-- eslint-disable svelte/no-navigation-without-resolve -- resolved profile paths plus query strings -->
 {#snippet pager(hasMore: boolean)}
 	{#if data.page > 1 || hasMore}
 		<nav class="mt-10 flex items-center justify-center gap-5 text-sm" aria-label="Pages">
@@ -138,7 +137,7 @@
 			{#if data.stats && !isEmpty}
 				<p class="text-sm text-base-400">
 					<span class="font-semibold text-base-100">{formatCount(data.stats.watched)}</span>
-					{data.stats.watched === 1 ? 'film' : 'films'}
+					watched
 					<span aria-hidden="true" class="mx-1.5 text-base-700">·</span>
 					<span class="font-semibold text-base-100">{formatCount(data.stats.watchedThisYear)}</span>
 					this year
@@ -219,9 +218,9 @@
 					</div>
 					{@render pager(data.films.hasMore)}
 				{:else if data.films}
-					<p class="mt-6 text-sm text-base-400">No films yet.</p>
+					<p class="mt-6 text-sm text-base-400">Nothing watched yet.</p>
 				{:else}
-					<p class="mt-6 text-sm text-red-300">Could not load films.</p>
+					<p class="mt-6 text-sm text-red-300">Could not load watched titles.</p>
 				{/if}
 			{:else if data.tab === 'reviews'}
 				{#if reviews.length > 0}

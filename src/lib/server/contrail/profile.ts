@@ -7,6 +7,7 @@ import { getDialect, recordsTableName, visibleRecordSql, type Database } from '@
  */
 
 import { PROFILE_FILM_SORTS, type ProfileFilmSort } from '../../profile';
+import { latestFirst } from './ratings';
 
 const MAX_LIMIT = 100;
 const DEFAULT_LIMIT = 60;
@@ -111,14 +112,14 @@ function filmsCte(db: Database) {
 	return {
 		sql: `WITH watched_lists AS (${watched.sql}),
 		events AS (
-		  SELECT r.uri, ${mediaColumns(db, 'r')},
+		  SELECT r.uri, r.time_us, ${mediaColumns(db, 'r')},
 		         ${createdAt} AS watched_at,
 		         CASE WHEN TYPEOF(${rating}) = 'integer' AND ${rating} BETWEEN 1 AND 10
 		              THEN ${rating} END AS rating
 		    FROM ${recordsTableName('review')} r
 		   WHERE r.did = ? AND ${mediaConditions(db, 'r')}
 		  UNION ALL
-		  SELECT li.uri, ${mediaColumns(db, 'li')},
+		  SELECT li.uri, li.time_us, ${mediaColumns(db, 'li')},
 		         COALESCE(${completedAt}, ${addedAt}) AS watched_at,
 		         NULL AS rating
 		    FROM ${recordsTableName('listItem')} li
@@ -129,11 +130,11 @@ function filmsCte(db: Database) {
 		  SELECT e.*,
 		         ROW_NUMBER() OVER (
 		           PARTITION BY creative_work_type, tmdb_id
-		           ORDER BY watched_at DESC, uri ASC
+		           ORDER BY ${latestFirst('e.watched_at', 'e')}
 		         ) AS film_rank,
 		         FIRST_VALUE(rating) OVER (
 		           PARTITION BY creative_work_type, tmdb_id
-		           ORDER BY rating IS NULL, watched_at DESC, uri ASC
+		           ORDER BY rating IS NULL, ${latestFirst('e.watched_at', 'e')}
 		         ) AS latest_rating,
 		         MAX(release_date) OVER (PARTITION BY creative_work_type, tmdb_id) AS any_release_date
 		    FROM events e
