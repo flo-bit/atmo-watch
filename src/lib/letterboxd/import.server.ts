@@ -4,7 +4,7 @@ import type { CanonicalResourceUri, Did, Nsid, ResourceUri } from '@atcute/lexic
 import { createTID } from '@svelte-atproto/oauth/helper';
 import { contrail } from '$lib/contrail-client.server';
 import { posterUrl } from '$lib/images';
-import { FAVORITES_LIST_TYPE } from '$lib/favorites';
+import { pickFavoritesList } from '$lib/favorites';
 import { isLikedList, LIKED_LIST_NAME, LIKED_LIST_TYPE } from '$lib/liked';
 import { defaultWatchedListName, isWatchedList, isWatchlist } from '$lib/lists.server';
 import { findMovieByTitle, getReviewRecordMetadata } from '$lib/tmdb.server';
@@ -146,10 +146,12 @@ export async function loadExistingState(client: Client, did: Did): Promise<Exist
 	const watchedUris = new Set(picked.allWatched.map((list) => list.uri as string));
 	const watchlistUris = new Set(picked.allWatchlists.map((list) => list.uri as string));
 	const likedUris = new Set(own.filter(isLikedList).map((list) => list.uri as string));
-	// Imported lists match the favourites list, or a list without a type by name.
+	// Imported lists match the favourites list (the one the profile shows), or
+	// a list without a type by name.
+	const favoritesUri = pickFavoritesList(own.map((list) => ({ ...list, value: list })))?.uri;
 	const named = new Map<string, ExistingList>(
 		own
-			.filter((list) => !list.listType || list.listType === FAVORITES_LIST_TYPE)
+			.filter((list) => !list.listType || list.uri === favoritesUri)
 			.map((list) => [
 				list.uri,
 				{
@@ -181,8 +183,13 @@ export async function loadExistingState(client: Client, did: Did): Promise<Exist
 			identifiers?: { tmdbId?: unknown };
 		};
 		const tmdbId = value.identifiers?.tmdbId;
-		if (value.creativeWorkType !== 'movie' || typeof tmdbId !== 'string') continue;
 		if (typeof value.listUri !== 'string') continue;
+		if (value.listUri === favoritesUri && value.creativeWorkType !== 'movie') {
+			// A show in the favourites still means they have favourites.
+			named.get(favoritesUri)!.items[`${String(value.creativeWorkType)}:${String(tmdbId)}`] =
+				record.uri;
+		}
+		if (value.creativeWorkType !== 'movie' || typeof tmdbId !== 'string') continue;
 		if (watchedUris.has(value.listUri)) state.watched.push(tmdbId);
 		if (watchlistUris.has(value.listUri)) state.watchlist.push(tmdbId);
 		if (likedUris.has(value.listUri)) state.liked!.push(tmdbId);

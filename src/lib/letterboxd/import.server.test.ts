@@ -406,6 +406,39 @@ describe('loadExistingState', () => {
 	});
 });
 
+describe('loadExistingState favourites', () => {
+	it('uses only the newest favorites list and counts shows in it', async () => {
+		const older = `at://${did}/social.popfeed.feed.list/3kaaa`;
+		const newer = `at://${did}/social.popfeed.feed.list/3kzzz`;
+		const fav = (uri: string) => ({
+			uri,
+			cid: 'c',
+			value: { $type: 'social.popfeed.feed.list', name: 'Favorites', listType: 'favorites' }
+		});
+		const { client } = fakeClient({
+			records: {
+				'social.popfeed.feed.list': [fav(older), fav(newer)],
+				'social.popfeed.feed.listItem': [
+					{
+						uri: 'at://i/1',
+						cid: 'c',
+						value: { listUri: older, creativeWorkType: 'movie', identifiers: { tmdbId: '1' } }
+					},
+					{
+						uri: 'at://i/2',
+						cid: 'c',
+						value: { listUri: newer, creativeWorkType: 'tv_show', identifiers: { tmdbId: '2' } }
+					}
+				]
+			}
+		});
+		const state = await loadExistingState(client, did);
+		expect(state.lists).toEqual([
+			{ uri: newer, name: 'Favorites', listType: 'favorites', items: { 'tv_show:2': 'at://i/2' } }
+		]);
+	});
+});
+
 describe('retryAfterSeconds', () => {
 	it('reads Retry-After seconds, RateLimit-Reset epochs, and falls back to a minute', () => {
 		expect(retryAfterSeconds(new Headers({ 'retry-after': '5' }))).toBe(5);
