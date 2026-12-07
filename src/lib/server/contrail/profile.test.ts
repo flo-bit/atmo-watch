@@ -110,6 +110,22 @@ describe('profile films', () => {
 		expect(body.cursor).toBeUndefined();
 	});
 
+	it('ignores plain watched markers of reviewed titles, like the diary', async () => {
+		const watched = insert('list', BOB, { name: 'Watched Movies', listType: 'watched' });
+		review(BOB, '21', '2025-11-03T12:00:00.000Z', 7);
+		listItem(BOB, watched, '21', {
+			addedAt: '2026-12-07T20:00:00.000Z',
+			completedAt: '2026-12-07T20:00:00.000Z'
+		});
+		const films = await call(profileFilmsResponse, { actor: BOB });
+		expect(films.body.items.find((item: { tmdbId: number }) => item.tmdbId === 21)).toMatchObject({
+			watchedAt: '2025-11-03T12:00:00.000Z',
+			rating: 7
+		});
+		const stats = await call(profileStatsResponse, { actor: BOB, year: '2026' });
+		expect(stats.body).toEqual({ watched: 2, watchedThisYear: 1 });
+	});
+
 	it('breaks same-day ties like rating summaries: the later record wins', async () => {
 		for (const [rkey, rating] of [
 			['3aaa', 5],

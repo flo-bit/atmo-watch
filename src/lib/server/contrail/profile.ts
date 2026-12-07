@@ -108,6 +108,8 @@ function filmsCte(db: Database) {
 	const completedAt = dialect.jsonExtract('li.record', 'completedAt');
 	const addedAt = dialect.jsonExtract('li.record', 'addedAt');
 	const watched = listUris(db, WATCHED_LIST_TYPES, WATCHED_LIST_NAMES);
+	const reviewField = (alias: string, path: string) => dialect.jsonExtract(`${alias}.record`, path);
+	const itemField = (path: string) => dialect.jsonExtract('li.record', path);
 
 	return {
 		sql: `WITH watched_lists AS (${watched.sql}),
@@ -125,6 +127,17 @@ function filmsCte(db: Database) {
 		    FROM ${recordsTableName('listItem')} li
 		   WHERE li.did = ? AND ${mediaConditions(db, 'li')}
 		     AND ${listUri} IN (SELECT uri FROM watched_lists)
+		     -- A plain "watched" marker (no own watch date) is not a watch of its
+		     -- own when the title has a review; the diary hides it the same way.
+		     AND NOT (
+		       (${completedAt} IS NULL OR julianday(${completedAt}) IS julianday(${addedAt}))
+		       AND EXISTS (
+		         SELECT 1 FROM ${recordsTableName('review')} r2
+		          WHERE r2.did = li.did AND ${mediaConditions(db, 'r2')}
+		            AND ${reviewField('r2', 'creativeWorkType')} = ${itemField('creativeWorkType')}
+		            AND ${reviewField('r2', 'identifiers.tmdbId')} = ${itemField('identifiers.tmdbId')}
+		       )
+		     )
 		),
 		ranked AS (
 		  SELECT e.*,
