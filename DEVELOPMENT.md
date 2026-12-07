@@ -210,7 +210,7 @@ Signed-in viewers do not see titles from their watched lists or titles they have
 
 Before writing, the page loads the person's reviews and list items from their PDS and skips a review for the same film and day, and films already in the list, so re-running adds nothing. Writes go through `com.atproto.repo.applyWrites` in batches of 25 with deterministic record keys (a retried batch drops records that already landed), followed by `watch.atmo.notifyOfUpdate` in chunks of 25 URIs; applyWrites is not covered by the Contrail client's automatic notify. A 429 returns the PDS wait time and the page waits before retrying. Progress and the plan are kept in `localStorage`, so leaving the page and coming back offers to continue.
 
-Rating 0 means "no rating": rating summaries and top-rated count only 1–10.
+Records are built with the same helpers as the log dialog (`src/lib/server/log-records.ts`). Rating 0 means "no rating": rating summaries, top rated and the profile count only 1–10, and a person's rating for a title is their latest rated entry (`src/lib/server/contrail/ratings.ts`).
 
 ## Catalog crawling and indexing
 
