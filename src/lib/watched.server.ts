@@ -7,6 +7,7 @@ import {
 	isWatchlist,
 	listItemToMedia
 } from '$lib/lists.server';
+import { latestRatedPerMedia } from '$lib/diary';
 import { toReview } from '$lib/reviews.server';
 import type { MediaSummary } from '$lib/types';
 import { mediaKey } from '$lib/utils';
@@ -16,7 +17,7 @@ const MAX_REVIEW_PAGES = 25;
 const LIKED_RATING = 7;
 const WATCHED_LIST_TYPES = new Set(['watched_movies', 'watched_tv_shows']);
 
-type RatedMedia = { media: MediaSummary; rating: number; createdAt: string };
+type RatedMedia = { uri: string; media: MediaSummary; rating: number; createdAt: string };
 
 function toKey(creativeWorkType: string, rawTmdbId: string | undefined) {
 	if (creativeWorkType !== 'movie' && creativeWorkType !== 'tv_show') return undefined;
@@ -65,7 +66,7 @@ async function getListMedia(did: Did) {
 	};
 }
 
-async function getRatedMedia(did: Did) {
+async function getReviewedMedia(did: Did) {
 	const rated: RatedMedia[] = [];
 	let cursor: string | undefined;
 	let pages = 0;
@@ -78,42 +79,52 @@ async function getRatedMedia(did: Did) {
 		for (const record of response.data.records) {
 			const review = toReview(record);
 			if (review) {
-				rated.push({ media: review.media, rating: review.rating, createdAt: review.createdAt });
+				rated.push({
+					uri: review.uri,
+					media: review.media,
+					rating: review.rating,
+					createdAt: review.createdAt
+				});
 			}
 		}
 		cursor = response.data.cursor;
 	} while (cursor && ++pages < MAX_REVIEW_PAGES);
 
-	// Best rating first, newest first within a rating.
-	return rated.sort(
-		(left, right) => right.rating - left.rating || right.createdAt.localeCompare(left.createdAt)
-	);
+	// One entry per title with the latest rating (rewatches can change it), best
+	// rating first, newest first within a rating.
+	return {
+		reviewed: rated.map((entry) => mediaKey(entry.media)),
+		rated: latestRatedPerMedia(rated).sort(
+			(left, right) => right.rating - left.rating || right.createdAt.localeCompare(left.createdAt)
+		)
+	};
 }
 
 /**
  * A person's public watch history, read from the index:
  * - `watched`: `mediaKey` values from watched lists and ratings
- * - `rated`: every rated title, favourites first
- * - `liked`: the rated titles they scored well
+ * - `rated`: every rated title once, by its latest rating, favourites first
+ * - `liked`: the rated titles whose latest rating is good
  * - `watchlist`: titles they saved to watch, minus anything already watched
  *
  * A failed lookup leaves its part empty rather than failing the page.
  */
 export async function getActorLibrary(did: Did) {
-	const [lists, reviews] = await Promise.allSettled([getListMedia(did), getRatedMedia(did)]);
+	const [lists, reviews] = await Promise.allSettled([getListMedia(did), getReviewedMedia(did)]);
 	for (const result of [lists, reviews]) {
 		if (result.status === 'rejected') {
 			console.error('Could not load watched titles from Contrail', result.reason);
 		}
 	}
 
-	const ratings = reviews.status === 'fulfilled' ? reviews.value : [];
+	const { reviewed, rated: ratings } =
+		reviews.status === 'fulfilled' ? reviews.value : { reviewed: [], rated: [] };
 	const rated = unique(ratings.map((entry) => entry.media));
 	const liked = unique(
 		ratings.filter((entry) => entry.rating >= LIKED_RATING).map((entry) => entry.media)
 	);
 	const listMedia = lists.status === 'fulfilled' ? lists.value : { watched: [], watchlist: [] };
-	const watched = new Set([...listMedia.watched, ...rated.map(mediaKey)]);
+	const watched = new Set([...listMedia.watched, ...reviewed]);
 
 	return {
 		watched,

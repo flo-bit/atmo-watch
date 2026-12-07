@@ -8,6 +8,7 @@
 	import ItemCard from '$lib/components/ItemCard.svelte';
 	import ListCard from '$lib/components/ListCard.svelte';
 	import Review from '$lib/components/Review.svelte';
+	import { latestRatedPerMedia } from '$lib/diary';
 	import type { ReviewFeedPage } from '$lib/types';
 	import type { PageData } from './$types';
 
@@ -24,7 +25,12 @@
 	let loadedReviewPages = $state(false);
 	// svelte-ignore state_referenced_locally
 	let activeProfileDid = $state(data.profile.did);
-	let ratings = $derived(reviews.filter((review) => !review.text.trim()));
+	// One poster per title with its latest rating; rewatches and text-only reviews do not add more.
+	let ratings = $derived(
+		latestRatedPerMedia(reviews)
+			.filter((review) => !review.text.trim())
+			.sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt))
+	);
 	let writtenReviews = $derived(reviews.filter((review) => review.text.trim()));
 	let displayedReviews = $derived(showAllReviews ? writtenReviews : writtenReviews.slice(0, 3));
 	let mobileRatings = $derived(showAllRatings ? ratings : ratings.slice(0, 6));
@@ -100,6 +106,15 @@
 				banner: data.profile.bannerUrl
 			}}
 		/>
+
+		<div class="mx-auto max-w-2xl">
+			<a
+				href={resolve('/profile/[actor]/diary', { actor: data.profile.handle })}
+				class="inline-flex h-8 items-center rounded-full border border-white/15 bg-white/[0.07] px-3 text-xs font-semibold text-white transition-colors hover:bg-white/[0.12] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70"
+			>
+				diary
+			</a>
+		</div>
 
 		{#if writtenReviews.length > 0 || ratings.length > 0 || cursor || data.lists.length > 0}
 			<div class="mx-auto max-w-2xl">

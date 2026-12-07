@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "query",
-      "description": "Return the aggregate rating score for a TMDB movie or TV show.",
+      "description": "Return the average rating for a TMDB movie or TV show, counting each person once with their latest rated review (ratings 1 to 10).",
       "parameters": {
         "type": "params",
         "required": [

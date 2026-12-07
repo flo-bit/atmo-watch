@@ -8,11 +8,23 @@ import * as v from 'valibot';
 import { contrail } from '$lib/contrail-client.server';
 import type { Main as ListRecord } from '$lib/contrail/types/types/social/popfeed/feed/list';
 import type { Main as ListItemRecord } from '$lib/contrail/types/types/social/popfeed/feed/listItem';
-import type { Main as ReviewRecord } from '$lib/contrail/types/types/social/popfeed/feed/review';
-import { backdropUrl } from '$lib/images';
+import {
+	createdAtToWatchedDate,
+	isAllowedWatchedDate,
+	isCalendarDate,
+	isSameWatchedDay,
+	watchedDateToCreatedAt
+} from '$lib/diary';
+import { isWatchedList } from '$lib/lists.server';
+import {
+	buildReviewRecord,
+	buildWatchedListItem,
+	isWatchedMarker,
+	logKind,
+	watchedItemDates,
+	REVIEW_COLLECTION
+} from '$lib/server/log-records';
 import { getReviewRecordMetadata } from '$lib/tmdb.server';
-
-const REVIEW_COLLECTION = 'social.popfeed.feed.review';
 const LIST_COLLECTION = 'social.popfeed.feed.list';
 const LIST_ITEM_COLLECTION = 'social.popfeed.feed.listItem';
 const MAX_POSTER_SIZE = 2_000_000;
@@ -44,12 +56,23 @@ const mediaSchema = v.object({
 	)
 });
 
-const saveReviewSchema = v.object({
+const entryUriSchema = v.pipe(
+	v.string(),
+	v.maxLength(500),
+	v.check((value: string) => isCanonicalResourceUri(value), 'Invalid entry')
+);
+
+const saveLogSchema = v.object({
 	media: mediaSchema,
-	rating: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(10)),
+	/** Edit this review or watched-list item instead of logging a new watch. */
+	entryUri: v.optional(entryUriSchema),
+	/** `YYYY-MM-DD`, the day it was watched. */
+	watchedDate: v.pipe(v.string(), v.check(isCalendarDate, 'Invalid date')),
+	/** 0 = no rating. */
+	rating: v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(10)),
 	text: v.pipe(v.string(), v.trim(), v.maxLength(1000)),
 	containsSpoilers: v.boolean(),
-	markAsWatched: v.boolean()
+	isRevisit: v.boolean()
 });
 
 type StoredReviewValue = {
@@ -73,12 +96,6 @@ type StoredReviewValue = {
 	[key: string]: unknown;
 };
 
-type StoredReview = {
-	rkey: string;
-	cid?: string;
-	value: StoredReviewValue;
-};
-
 type WatchedList = {
 	uri: CanonicalResourceUri;
 	listType?: string;
@@ -95,7 +112,7 @@ function responseMessage(data: unknown, fallback: string) {
 
 function requireSession() {
 	const { locals } = getRequestEvent();
-	if (!locals.client || !locals.did) error(401, 'Log in to save a review');
+	if (!locals.client || !locals.did) error(401, 'Log in to log a watch');
 	return { client: locals.client, did: locals.did };
 }
 
@@ -183,12 +200,15 @@ async function findWatchedList(
 	return null;
 }
 
-async function hasListItem(
+type StoredWatchedItem = { rkey: string; cid: string; value: Record<string, unknown> };
+
+async function findListItems(
 	client: Client,
 	did: Did,
 	listUri: CanonicalResourceUri,
 	media: v.InferOutput<typeof mediaIdentitySchema>
 ) {
+	const items: StoredWatchedItem[] = [];
 	let cursor: string | undefined;
 
 	do {
@@ -216,16 +236,21 @@ async function hasListItem(
 				value.$type === LIST_ITEM_COLLECTION &&
 				value.listUri === listUri &&
 				value.creativeWorkType === media.creativeWorkType &&
-				value.identifiers?.tmdbId === String(media.tmdbId)
+				value.identifiers?.tmdbId === String(media.tmdbId) &&
+				isCanonicalResourceUri(record.uri)
 			) {
-				return true;
+				items.push({
+					rkey: parseCanonicalResourceUri(record.uri).rkey,
+					cid: record.cid,
+					value: value as Record<string, unknown>
+				});
 			}
 		}
 
 		cursor = response.data.cursor;
 	} while (cursor);
 
-	return false;
+	return items;
 }
 
 async function createWatchedList(client: Client, did: Did, name: string): Promise<WatchedList> {
@@ -262,43 +287,34 @@ async function addToWatchedList({
 	did,
 	media,
 	metadata,
-	poster
+	poster,
+	watchedAt,
+	always = false
 }: {
 	client: Client;
 	did: Did;
 	media: v.InferOutput<typeof mediaSchema>;
 	metadata: MediaRecordMetadata;
 	poster: unknown;
+	/** When it was watched; `completedAt` of the list item. */
+	watchedAt: string;
+	/** Log an unrated watch: always add an item, even when the title is already in the list. */
+	always?: boolean;
 }) {
 	const listName = media.creativeWorkType === 'movie' ? 'Watched Movies' : 'Watched Shows';
 	let list = await findWatchedList(client, did, listName);
-	if (list && (await hasListItem(client, did, list.uri, media))) return false;
+	const existing = list ? await findListItems(client, did, list.uri, media) : [];
+	if (!always && existing.length > 0) return null;
 
 	list ??= await createWatchedList(client, did, listName);
-	const watchedAt = new Date().toISOString();
-	const record = {
-		$type: LIST_ITEM_COLLECTION,
+	const record = buildWatchedListItem({
 		listUri: list.uri,
-		...(list.listType ? { listType: list.listType } : {}),
-		identifiers: {
-			tmdbId: String(media.tmdbId),
-			...(metadata.imdbId ? { imdbId: metadata.imdbId } : {})
-		},
-		creativeWorkType: media.creativeWorkType,
-		title: metadata.title,
-		addedAt: watchedAt,
-		completedAt: watchedAt,
-		status: '#finished',
-		genres: metadata.genres,
-		...(poster ? { poster } : {}),
-		...(media.posterUrl ? { posterUrl: media.posterUrl } : {}),
-		...(backdropUrl(metadata.backdrop, 'original')
-			? { backdropUrl: backdropUrl(metadata.backdrop, 'original') }
-			: {}),
-		...(metadata.releaseDate ? { releaseDate: metadata.releaseDate } : {}),
-		...(metadata.mainCredit ? { mainCredit: metadata.mainCredit } : {}),
-		...(metadata.mainCreditRole ? { mainCreditRole: metadata.mainCreditRole } : {})
-	} as ListItemRecord;
+		listType: list.listType,
+		media,
+		metadata,
+		poster,
+		...watchedItemDates(watchedAt, always ? 'log' : 'marker')
+	});
 
 	const response = await contrail.authenticated(client).post('com.atproto.repo.createRecord', {
 		input: {
@@ -312,148 +328,257 @@ async function addToWatchedList({
 		error(response.status, responseMessage(response.data, 'Could not mark as watched'));
 	}
 
-	return true;
-}
-
-async function findReview(
-	client: Client,
-	did: Did,
-	media: v.InferOutput<typeof mediaIdentitySchema>
-): Promise<StoredReview | null> {
-	let cursor: string | undefined;
-
-	do {
-		const response = await client.get('com.atproto.repo.listRecords', {
-			params: {
-				repo: did,
-				collection: REVIEW_COLLECTION,
-				cursor,
-				limit: 100,
-				reverse: true
-			}
-		});
-		if (!response.ok) {
-			error(response.status, responseMessage(response.data, 'Could not load your reviews'));
-		}
-
-		for (const record of response.data.records) {
-			const value = record.value as StoredReviewValue;
-			if (
-				value.$type !== REVIEW_COLLECTION ||
-				value.creativeWorkType !== media.creativeWorkType ||
-				value.identifiers?.tmdbId !== String(media.tmdbId) ||
-				!isCanonicalResourceUri(record.uri)
-			) {
-				continue;
-			}
-
-			return {
-				rkey: parseCanonicalResourceUri(record.uri).rkey,
-				cid: record.cid,
-				value
-			};
-		}
-
-		cursor = response.data.cursor;
-	} while (cursor);
-
-	return null;
-}
-
-export const loadReviewDraft = command(mediaIdentitySchema, async (media) => {
-	const { client, did } = requireSession();
-	const existing = await findReview(client, did, media);
-	if (!existing) return null;
-
-	return {
-		rating:
-			typeof existing.value.rating === 'number' &&
-			Number.isInteger(existing.value.rating) &&
-			existing.value.rating >= 0 &&
-			existing.value.rating <= 10
-				? existing.value.rating
-				: 0,
-		text: typeof existing.value.text === 'string' ? existing.value.text : '',
-		containsSpoilers:
-			typeof existing.value.containsSpoilers === 'boolean' ? existing.value.containsSpoilers : false
-	};
-});
-
-export const saveReviewRecord = command(saveReviewSchema, async ({ media, ...review }) => {
-	const { client, did } = requireSession();
-	const existing = await findReview(client, did, media);
-	const createdAt =
-		typeof existing?.value.createdAt === 'string'
-			? existing.value.createdAt
-			: new Date().toISOString();
-
-	let metadata: MediaRecordMetadata;
-	try {
-		metadata = await getReviewRecordMetadata(media.tmdbId, media.creativeWorkType);
-	} catch {
-		error(502, 'Could not load the media details needed to save this review');
-	}
-
-	let poster = existing?.value.poster;
-	if (media.posterUrl && (!poster || existing?.value.posterUrl !== media.posterUrl)) {
-		poster = await uploadPoster(client, media.posterUrl);
-	}
-
-	const record = {
-		...(existing?.value ?? {}),
-		$type: REVIEW_COLLECTION,
-		identifiers: {
-			...(existing?.value.identifiers ?? {}),
-			tmdbId: String(media.tmdbId),
-			...(metadata.imdbId ? { imdbId: metadata.imdbId } : {})
-		},
-		creativeWorkType: media.creativeWorkType,
-		rating: review.rating,
-		createdAt,
-		title: metadata.title,
-		text: review.text,
-		containsSpoilers: review.containsSpoilers,
-		facets: Array.isArray(existing?.value.facets) ? existing.value.facets : [],
-		genres: metadata.genres,
-		isRevisit: typeof existing?.value.isRevisit === 'boolean' ? existing.value.isRevisit : false,
-		tags: Array.isArray(existing?.value.tags) ? existing.value.tags : [],
-		...(poster ? { poster } : {}),
-		...(media.posterUrl ? { posterUrl: media.posterUrl } : {}),
-		...(backdropUrl(metadata.backdrop, 'original')
-			? { backdropUrl: backdropUrl(metadata.backdrop, 'original') }
-			: {}),
-		...(metadata.releaseDate ? { releaseDate: metadata.releaseDate } : {}),
-		...(metadata.mainCredit ? { mainCredit: metadata.mainCredit } : {}),
-		...(metadata.mainCreditRole ? { mainCreditRole: metadata.mainCreditRole } : {})
-	} as ReviewRecord;
-
-	const authenticated = contrail.authenticated(client);
-	const response = existing
-		? await authenticated.post('com.atproto.repo.putRecord', {
+	if (always) {
+		// The new entry replaces a plain "watched" marker, so the diary lists the watch once.
+		for (const marker of existing.filter((item) => isWatchedMarker(item.value))) {
+			await contrail.authenticated(client).post('com.atproto.repo.deleteRecord', {
 				input: {
 					repo: did,
-					collection: REVIEW_COLLECTION,
+					collection: LIST_ITEM_COLLECTION,
+					rkey: marker.rkey,
+					swapRecord: marker.cid
+				},
+				as: null
+			});
+		}
+	}
+
+	return response.data.uri;
+}
+
+async function loadMetadata(media: v.InferOutput<typeof mediaIdentitySchema>) {
+	try {
+		return await getReviewRecordMetadata(media.tmdbId, media.creativeWorkType);
+	} catch {
+		error(502, 'Could not load the media details needed to save this entry');
+	}
+}
+
+/** Whether the person already logged this title (any review or watched entry). */
+async function hasPreviousLog(did: Did, media: v.InferOutput<typeof mediaIdentitySchema>) {
+	const params = {
+		actor: did,
+		creativeWorkType: media.creativeWorkType,
+		identifiersTmdbId: String(media.tmdbId),
+		limit: 1
+	};
+	const [reviews, items] = await Promise.all([
+		contrail.get('watch.atmo.review.listRecords', { params }),
+		contrail.get('watch.atmo.listItem.listRecords', {
+			params: { ...params, limit: 100, hydrateList: true }
+		})
+	]);
+	if (reviews.ok && reviews.data.records.length > 0) return true;
+	if (!items.ok) return false;
+	return items.data.records.some(
+		(item) =>
+			item.list?.value &&
+			isWatchedList(
+				{ name: item.list.value.name.trim(), listType: item.list.value.listType },
+				media.creativeWorkType
+			)
+	);
+}
+
+type OwnedEntry =
+	| { kind: 'review'; rkey: string; cid: string; value: StoredReviewValue }
+	| { kind: 'watched'; rkey: string; cid: string; value: Record<string, unknown> };
+
+async function getOwnedEntry(client: Client, did: Did, uri: string): Promise<OwnedEntry> {
+	if (!isCanonicalResourceUri(uri)) error(400, 'Invalid entry');
+	const parsed = parseCanonicalResourceUri(uri);
+	if (parsed.repo !== did) error(403, 'You can only change your own entries');
+	if (parsed.collection !== REVIEW_COLLECTION && parsed.collection !== LIST_ITEM_COLLECTION) {
+		error(400, 'Invalid entry');
+	}
+
+	const response = await client.get('com.atproto.repo.getRecord', {
+		params: { repo: did, collection: parsed.collection, rkey: parsed.rkey }
+	});
+	if (!response.ok || !response.data.cid) error(404, 'Entry not found');
+	const value = response.data.value as Record<string, unknown>;
+	if (value.$type !== parsed.collection) error(404, 'Entry not found');
+
+	return parsed.collection === REVIEW_COLLECTION
+		? { kind: 'review', rkey: parsed.rkey, cid: response.data.cid, value }
+		: { kind: 'watched', rkey: parsed.rkey, cid: response.data.cid, value };
+}
+
+function entryMatchesMedia(entry: OwnedEntry, media: v.InferOutput<typeof mediaIdentitySchema>) {
+	const identifiers = entry.value.identifiers as { tmdbId?: unknown } | undefined;
+	return (
+		entry.value.creativeWorkType === media.creativeWorkType &&
+		identifiers?.tmdbId === String(media.tmdbId)
+	);
+}
+
+function toDraft(entry: OwnedEntry) {
+	const value = entry.value;
+	const watchedAt =
+		entry.kind === 'review'
+			? value.createdAt
+			: typeof value.completedAt === 'string'
+				? value.completedAt
+				: value.addedAt;
+	const rating =
+		typeof value.rating === 'number' &&
+		Number.isInteger(value.rating) &&
+		value.rating >= 0 &&
+		value.rating <= 10
+			? value.rating
+			: 0;
+	return {
+		kind: entry.kind,
+		watchedDate: createdAtToWatchedDate(typeof watchedAt === 'string' ? watchedAt : null),
+		rating: entry.kind === 'review' ? rating : 0,
+		text: entry.kind === 'review' && typeof value.text === 'string' ? value.text : '',
+		containsSpoilers: entry.kind === 'review' && value.containsSpoilers === true,
+		isRevisit: entry.kind === 'review' && value.isRevisit === true
+	};
+}
+
+export const loadLogDraft = command(
+	v.object({ media: mediaIdentitySchema, entryUri: v.optional(entryUriSchema) }),
+	async ({ media, entryUri }) => {
+		const { client, did } = requireSession();
+		if (entryUri) {
+			const entry = await getOwnedEntry(client, did, entryUri);
+			if (!entryMatchesMedia(entry, media)) error(400, 'This entry is for another title');
+			return { previouslyLogged: true, entry: toDraft(entry) };
+		}
+
+		return { previouslyLogged: await hasPreviousLog(did, media), entry: null };
+	}
+);
+
+async function deleteEntry(client: Client, did: Did, entry: OwnedEntry, fallback: string) {
+	const response = await contrail.authenticated(client).post('com.atproto.repo.deleteRecord', {
+		input: {
+			repo: did,
+			collection: entry.kind === 'review' ? REVIEW_COLLECTION : LIST_ITEM_COLLECTION,
+			rkey: entry.rkey,
+			swapRecord: entry.cid
+		},
+		as: null
+	});
+	if (!response.ok) error(response.status, responseMessage(response.data, fallback));
+}
+
+export const saveLog = command(saveLogSchema, async ({ media, entryUri, ...input }) => {
+	const { client, did } = requireSession();
+	const now = Date.now();
+	if (!isAllowedWatchedDate(input.watchedDate, now)) {
+		error(400, 'Pick a date that is not in the future');
+	}
+
+	const existing = entryUri ? await getOwnedEntry(client, did, entryUri) : null;
+	if (existing && !entryMatchesMedia(existing, media)) {
+		error(400, 'This entry is for another title');
+	}
+
+	const kind = logKind(input);
+	if (existing?.kind === 'review' && kind === 'watched') {
+		error(400, 'Add a rating or a review, or delete this entry');
+	}
+
+	// Keep the stored time when the day did not change, so edits do not reorder entries.
+	const previousTime =
+		existing?.kind === 'review'
+			? existing.value.createdAt
+			: (existing?.value.completedAt ?? existing?.value.addedAt);
+	const watchedAt =
+		typeof previousTime === 'string' && isSameWatchedDay(previousTime, input.watchedDate)
+			? previousTime
+			: watchedDateToCreatedAt(input.watchedDate, now);
+
+	const metadata = await loadMetadata(media);
+	const authenticated = contrail.authenticated(client);
+	const existingPoster = existing?.value.poster;
+	const poster =
+		media.posterUrl && (!existingPoster || existing?.value.posterUrl !== media.posterUrl)
+			? await uploadPoster(client, media.posterUrl)
+			: existingPoster;
+
+	if (kind === 'watched') {
+		if (existing?.kind === 'watched') {
+			const response = await authenticated.post('com.atproto.repo.putRecord', {
+				input: {
+					repo: did,
+					collection: LIST_ITEM_COLLECTION,
 					rkey: existing.rkey,
-					record,
+					record: { ...existing.value, completedAt: watchedAt } as ListItemRecord,
 					swapRecord: existing.cid
 				}
-			})
-		: await authenticated.post('com.atproto.repo.createRecord', {
-				input: {
-					repo: did,
-					collection: REVIEW_COLLECTION,
-					rkey: createTID(),
-					record
-				}
 			});
+			if (!response.ok) {
+				error(response.status, responseMessage(response.data, 'Could not save this entry'));
+			}
+			return { uri: response.data.uri, kind };
+		}
 
-	if (!response.ok) {
-		error(response.status, responseMessage(response.data, 'Could not save review'));
+		const uri = await addToWatchedList({
+			client,
+			did,
+			media,
+			metadata,
+			poster,
+			watchedAt,
+			always: true
+		});
+		return { uri, kind };
 	}
 
-	const addedToWatched = review.markAsWatched
-		? await addToWatchedList({ client, did, media, metadata, poster })
-		: false;
+	const record = buildReviewRecord({
+		existing: existing?.kind === 'review' ? existing.value : undefined,
+		media,
+		metadata,
+		poster,
+		log: {
+			createdAt: watchedAt,
+			rating: input.rating,
+			text: input.text,
+			containsSpoilers: input.containsSpoilers,
+			isRevisit: input.isRevisit
+		}
+	});
 
-	return { uri: response.data.uri, created: !existing, addedToWatched };
+	const response =
+		existing?.kind === 'review'
+			? await authenticated.post('com.atproto.repo.putRecord', {
+					input: {
+						repo: did,
+						collection: REVIEW_COLLECTION,
+						rkey: existing.rkey,
+						record,
+						swapRecord: existing.cid
+					}
+				})
+			: await authenticated.post('com.atproto.repo.createRecord', {
+					input: {
+						repo: did,
+						collection: REVIEW_COLLECTION,
+						rkey: createTID(),
+						record
+					}
+				});
+	if (!response.ok) {
+		error(response.status, responseMessage(response.data, 'Could not save this entry'));
+	}
+
+	if (existing?.kind === 'watched') {
+		// The unrated entry is now a review; remove it so the watch is listed once.
+		await deleteEntry(client, did, existing, 'Could not update this entry');
+	} else if (!existing) {
+		// A logged title counts as watched; this keeps popfeed's watched list in sync.
+		await addToWatchedList({ client, did, media, metadata, poster, watchedAt });
+	}
+
+	return { uri: response.data.uri, kind };
+});
+
+export const deleteLog = command(v.object({ entryUri: entryUriSchema }), async ({ entryUri }) => {
+	const { client, did } = requireSession();
+	const entry = await getOwnedEntry(client, did, entryUri);
+	await deleteEntry(client, did, entry, 'Could not delete this entry');
+	return { deleted: true };
 });

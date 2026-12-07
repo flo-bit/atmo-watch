@@ -1,0 +1,90 @@
+import { page } from 'vitest/browser';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { render } from 'vitest-browser-svelte';
+import { reviewDialog } from '../review.svelte';
+import ReviewDialog from './ReviewDialog.svelte';
+import '../../routes/layout.css';
+
+const remote = vi.hoisted(() => ({
+	loadLogDraft: vi.fn(),
+	saveLog: vi.fn(),
+	deleteLog: vi.fn()
+}));
+vi.mock('$lib/review-write.remote', () => remote);
+vi.mock('$app/navigation', () => ({ invalidateAll: vi.fn() }));
+
+const item = { title: 'Alien', creativeWorkType: 'movie' as const, tmdbId: 348, poster: null };
+
+beforeEach(() => {
+	remote.loadLogDraft.mockReset();
+	remote.saveLog.mockReset();
+	remote.deleteLog.mockReset();
+	document.body.className = 'atmo zinc fuchsia dark';
+	return page.viewport(420, 640);
+});
+afterEach(() => reviewDialog.hide());
+
+it('logs a new rewatch on a past date', async () => {
+	remote.loadLogDraft.mockResolvedValue({ previouslyLogged: true, entry: null });
+	remote.saveLog.mockResolvedValue({ uri: 'at://x', kind: 'review' });
+	render(ReviewDialog);
+	reviewDialog.show(item);
+
+	const rewatch = page.getByRole('checkbox', { name: 'rewatch' });
+	await expect.element(rewatch).toBeChecked();
+	const date = page.getByLabelText('watched on');
+	await date.fill('2026-03-14');
+	await page.getByRole('radio', { name: '3.5 out of 5 stars' }).click();
+	await page.screenshot({ path: 'review-dialog.png' });
+	await page.getByRole('button', { name: 'log', exact: true }).click();
+
+	await expect.poll(() => remote.saveLog.mock.calls.length).toBe(1);
+	expect(remote.saveLog.mock.calls[0][0]).toMatchObject({
+		watchedDate: '2026-03-14',
+		rating: 7,
+		isRevisit: true,
+		text: ''
+	});
+	expect(remote.saveLog.mock.calls[0][0].entryUri).toBeUndefined();
+});
+
+it('logs without a rating and starts with rewatch off for a first watch', async () => {
+	remote.loadLogDraft.mockResolvedValue({ previouslyLogged: false, entry: null });
+	remote.saveLog.mockResolvedValue({ uri: 'at://x', kind: 'watched' });
+	render(ReviewDialog);
+	reviewDialog.show(item);
+
+	await expect.element(page.getByRole('checkbox', { name: 'rewatch' })).not.toBeChecked();
+	await page.getByRole('button', { name: 'log', exact: true }).click();
+	await expect.poll(() => remote.saveLog.mock.calls.length).toBe(1);
+	expect(remote.saveLog.mock.calls[0][0]).toMatchObject({ rating: 0, isRevisit: false });
+});
+
+it('edits and deletes an existing entry', async () => {
+	const entryUri = 'at://did:plc:me/social.popfeed.feed.review/3abc';
+	remote.loadLogDraft.mockResolvedValue({
+		previouslyLogged: true,
+		entry: {
+			kind: 'review',
+			watchedDate: '2025-10-31',
+			rating: 8,
+			text: 'Still scary.',
+			containsSpoilers: false,
+			isRevisit: false
+		}
+	});
+	remote.deleteLog.mockResolvedValue({ deleted: true });
+	render(ReviewDialog);
+	reviewDialog.show(item, { entryUri });
+
+	await expect.element(page.getByLabelText('watched on')).toHaveValue('2025-10-31');
+	await expect.element(page.getByRole('checkbox', { name: 'rewatch' })).not.toBeChecked();
+	await expect.element(page.getByRole('textbox', { name: 'Review' })).toHaveValue('Still scary.');
+	await page.screenshot({ path: 'review-dialog-edit.png' });
+
+	const remove = page.getByRole('button', { name: 'delete', exact: true });
+	await remove.click();
+	await page.getByRole('button', { name: 'really delete?' }).click();
+	await expect.poll(() => remote.deleteLog.mock.calls.length).toBe(1);
+	expect(remote.deleteLog).toHaveBeenCalledWith({ entryUri });
+});

@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "query",
-      "description": "Return the twenty highest-rated TMDB movies and TV shows from reviews created in the last 30 days, ranked with three prior ratings of 5 out of 10.",
+      "description": "Return the twenty highest-rated TMDB movies and TV shows from reviews created in the last 30 days, counting each person once with their latest rating and ranking with three prior ratings of 5 out of 10.",
       "output": {
         "encoding": "application/json",
         "schema": {
