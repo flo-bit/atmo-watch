@@ -10,7 +10,7 @@ const _itemSchema = /*#__PURE__*/ v.object(
 		"did": /*#__PURE__*/ v.didString(),
 		"hasText": /*#__PURE__*/ v.boolean(),
 		"isRevisit": /*#__PURE__*/ v.boolean(),
-		"kind": /*#__PURE__*/ v.string<"review" | "watched" | (string & {})>(),
+		"kind": /*#__PURE__*/ v.string<"liked" | "review" | "watched" | "watchlist" | (string & {})>(),
 		/**
 		 * CID of the poster blob on the record, if any.
 		 */
@@ -33,6 +33,9 @@ const _itemSchema = /*#__PURE__*/ v.object(
 			[/*#__PURE__*/ v.integerRange(1)]
 		),
 		"uri": /*#__PURE__*/ v.resourceUriString(),
+		/**
+		 * When it happened: the watch date of a log, otherwise when the item was added.
+		 */
 		"watchedAt": /*#__PURE__*/ v.string(),
 	}
 );

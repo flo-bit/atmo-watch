@@ -9,6 +9,7 @@ import { latestFirst } from './ratings';
 import {
 	WATCHED_LIST_NAMES,
 	WATCHED_LIST_TYPES,
+	WATCHLIST_LIST_TYPES,
 	blobCid,
 	mediaColumns,
 	mediaConditions
@@ -24,11 +25,17 @@ export const MAX_ACTORS = 2_500;
 const MAX_LIMIT = 50;
 const DEFAULT_LIMIT = 12;
 const DID_PATTERN = /^did:[a-z]+:[a-zA-Z0-9._:%-]{1,2048}$/;
+/** Lists of liked films (popfeed likes can't point at a film). */
+export const LIKED_LIST_TYPES = ['liked'];
+/** Actions of one person on one title this close together count as one. */
+const SAME_MOMENT_DAYS = 1;
+
+export type ActivityKind = 'review' | 'watched' | 'liked' | 'watchlist';
 
 type ActivityRow = {
 	uri: string;
 	did: string;
-	kind: 'review' | 'watched';
+	kind: ActivityKind;
 	creative_work_type: 'movie' | 'tv_show';
 	tmdb_id: number;
 	title: string | null;
@@ -66,11 +73,13 @@ function hasTextSql(text: string) {
 }
 
 /**
- * `watch.atmo.review.listActivity`: the newest logs of the given people, one
- * entry per person and title (their latest log of it), newest watch first.
- * Logs are reviews (with or without stars or text) and items of their watched
- * lists. Plain "watched" markers of reviewed titles are skipped, as in the
- * diary and profile.
+ * `watch.atmo.review.listActivity`: the newest actions of the given people,
+ * one entry per person and title, newest first. Actions are reviews (with or
+ * without stars or text), items of their watched lists (`watched`), liked
+ * lists (`liked`) and watchlists (`watchlist`). Plain "watched" markers of
+ * reviewed titles are skipped, as in the diary and profile. Of one person's
+ * actions on a title, the latest wins; actions within a day of it count as
+ * the same moment, and then review > watched > liked > watchlist.
  */
 export async function activityResponse(
 	db: Database,
@@ -118,34 +127,54 @@ export async function queryActivity(db: Database, actors: string[], limit: numbe
 			     FROM ${recordsTableName('review')} r
 			    WHERE r.did IN (SELECT did FROM actors) AND ${mediaConditions(db, 'r')}
 			   UNION ALL
-			   SELECT li.uri, li.did, li.time_us, 'watched' AS kind, ${mediaColumns(db, 'li')},
-			          COALESCE(${completedAt}, ${addedAt}) AS watched_at,
+			   SELECT li.uri, li.did, li.time_us,
+			          CASE WHEN ${listType} IN (${placeholders(LIKED_LIST_TYPES)}) THEN 'liked'
+			               WHEN ${listType} IN (${placeholders(WATCHLIST_LIST_TYPES)}) THEN 'watchlist'
+			               ELSE 'watched' END AS kind,
+			          ${mediaColumns(db, 'li')},
+			          CASE WHEN ${listType} IN (${placeholders(LIKED_LIST_TYPES)})
+			                 OR ${listType} IN (${placeholders(WATCHLIST_LIST_TYPES)})
+			               THEN ${addedAt}
+			               ELSE COALESCE(${completedAt}, ${addedAt}) END AS watched_at,
 			          NULL AS rating, 0 AS is_revisit, 0 AS has_text
 			     FROM ${recordsTableName('listItem')} li
 			     JOIN ${recordsTableName('list')} l
 			       ON l.uri = ${field('li', 'listUri')} AND l.did = li.did AND l.record IS NOT NULL
 			    WHERE li.did IN (SELECT did FROM actors) AND ${mediaConditions(db, 'li')}
-			      AND (${listType} IN (${placeholders(WATCHED_LIST_TYPES)})
-			           OR (${listType} IS NULL AND ${listName} IN (${placeholders(WATCHED_LIST_NAMES)})))
-			      AND NOT (
-			        (${completedAt} IS NULL OR julianday(${completedAt}) IS julianday(${addedAt}))
-			        AND EXISTS (
-			          SELECT 1 FROM ${recordsTableName('review')} r2
-			           WHERE r2.did = li.did AND ${mediaConditions(db, 'r2')}
-			             AND ${field('r2', 'creativeWorkType')} = ${field('li', 'creativeWorkType')}
-			             AND ${field('r2', 'identifiers.tmdbId')} = ${field('li', 'identifiers.tmdbId')}
-			        )
-			      )
+			      AND (${listType} IN (${placeholders(LIKED_LIST_TYPES)})
+			           OR ${listType} IN (${placeholders(WATCHLIST_LIST_TYPES)})
+			           OR (${listType} IN (${placeholders(WATCHED_LIST_TYPES)})
+			               OR (${listType} IS NULL AND ${listName} IN (${placeholders(WATCHED_LIST_NAMES)})))
+			              AND NOT (
+			                (${completedAt} IS NULL OR julianday(${completedAt}) IS julianday(${addedAt}))
+			                AND EXISTS (
+			                  SELECT 1 FROM ${recordsTableName('review')} r2
+			                   WHERE r2.did = li.did AND ${mediaConditions(db, 'r2')}
+			                     AND ${field('r2', 'creativeWorkType')} = ${field('li', 'creativeWorkType')}
+			                     AND ${field('r2', 'identifiers.tmdbId')} = ${field('li', 'identifiers.tmdbId')}
+			                )
+			              ))
+			 ),
+			 dated AS (
+			   SELECT e.*, julianday(e.watched_at) AS day,
+			          CASE kind WHEN 'review' THEN 0 WHEN 'watched' THEN 1 WHEN 'liked' THEN 2 ELSE 3 END
+			            AS priority
+			     FROM events e
+			    WHERE julianday(watched_at) IS NOT NULL
+			      -- A date in the future is a mistake, not the newest action.
+			      AND julianday(watched_at) <= julianday('now', '+1 day')
+			 ),
+			 latest AS (
+			   SELECT d.*, MAX(day) OVER (PARTITION BY did, creative_work_type, tmdb_id) AS last_day
+			     FROM dated d
 			 ),
 			 ranked AS (
 			   SELECT e.*, ROW_NUMBER() OVER (
 			            PARTITION BY did, creative_work_type, tmdb_id
-			            ORDER BY ${latestFirst('e.watched_at', 'e')}
+			            ORDER BY e.day >= e.last_day - ${SAME_MOMENT_DAYS} DESC, e.priority,
+			                     ${latestFirst('e.watched_at', 'e')}
 			          ) AS film_rank
-			     FROM events e
-			    WHERE julianday(watched_at) IS NOT NULL
-			      -- A date in the future is a mistake, not the newest watch.
-			      AND julianday(watched_at) <= julianday('now', '+1 day')
+			     FROM latest e
 			 )
 			 SELECT uri, did, kind, creative_work_type, tmdb_id, title, poster_url, poster_blob,
 			        strftime('%Y-%m-%dT%H:%M:%fZ', watched_at) AS watched_at,
@@ -155,7 +184,18 @@ export async function queryActivity(db: Database, actors: string[], limit: numbe
 			  ORDER BY julianday(watched_at) DESC, time_us DESC, uri DESC
 			  LIMIT ?`
 		)
-		.bind(actorsJson, ...WATCHED_LIST_TYPES, ...WATCHED_LIST_NAMES, limit)
+		.bind(
+			actorsJson,
+			...LIKED_LIST_TYPES,
+			...WATCHLIST_LIST_TYPES,
+			...LIKED_LIST_TYPES,
+			...WATCHLIST_LIST_TYPES,
+			...LIKED_LIST_TYPES,
+			...WATCHLIST_LIST_TYPES,
+			...WATCHED_LIST_TYPES,
+			...WATCHED_LIST_NAMES,
+			limit
+		)
 		.all<ActivityRow>();
 
 	return result.results.map((row) => {
