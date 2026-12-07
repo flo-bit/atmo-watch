@@ -1,0 +1,190 @@
+import { DatabaseSync } from 'node:sqlite';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { recordsTableName, type Database } from '@atmo-dev/contrail';
+import { diaryResponse } from './diary';
+import { ratingSummaryResponse, topRatedResponse } from './ratings';
+
+let sqlite: DatabaseSync;
+let db: Database;
+let sequence = 0;
+
+const NOW = Date.parse('2026-12-07T15:00:00.000Z');
+
+beforeEach(() => {
+	sqlite = new DatabaseSync(':memory:');
+	sequence = 0;
+	const statement = (sql: string, bindings: unknown[] = []) => ({
+		bind: (...next: unknown[]) => statement(sql, next),
+		all: async () => ({
+			results: sqlite.prepare(sql).all(...(bindings as (string | number)[]))
+		}),
+		first: async () => sqlite.prepare(sql).get(...(bindings as (string | number)[]))
+	});
+	db = { prepare: (sql: string) => statement(sql) } as unknown as Database;
+	for (const collection of ['review', 'list', 'listItem']) {
+		sqlite.exec(
+			`CREATE TABLE ${recordsTableName(collection)} (uri TEXT PRIMARY KEY, did TEXT, rkey TEXT, cid TEXT, record TEXT, time_us INTEGER)`
+		);
+	}
+});
+
+afterEach(() => sqlite.close());
+
+function insert(collection: string, did: string, value: Record<string, unknown>, uri?: string) {
+	const rkey = `k${String(++sequence).padStart(4, '0')}`;
+	const createdAt = (value.createdAt ?? value.addedAt) as string | undefined;
+	const time = Math.min(createdAt ? Date.parse(createdAt) : NOW, NOW) * 1000;
+	const recordUri = uri ?? `at://${did}/${collection}/${rkey}`;
+	sqlite
+		.prepare(`INSERT INTO ${recordsTableName(collection)} VALUES (?, ?, ?, 'cid', ?, ?)`)
+		.run(recordUri, did, rkey, JSON.stringify(value), time);
+	return recordUri;
+}
+
+function review(did: string, tmdbId: string, rating: number, createdAt: string, extra = {}) {
+	return insert('review', did, {
+		creativeWorkType: 'movie',
+		identifiers: { tmdbId },
+		title: `Title ${tmdbId}`,
+		rating,
+		createdAt,
+		...extra
+	});
+}
+
+async function summary(tmdbId = '1') {
+	const response = await ratingSummaryResponse(
+		db,
+		new URLSearchParams({ creativeWorkType: 'movie', tmdbId })
+	);
+	return response.json();
+}
+
+describe('rating summary', () => {
+	it('counts each person once with their latest rated log', async () => {
+		review('did:plc:a', '1', 4, '2025-01-01T12:00:00.000Z');
+		review('did:plc:a', '1', 10, '2026-06-01T12:00:00.000Z', { isRevisit: true });
+		review('did:plc:b', '1', 6, '2026-01-01T12:00:00.000Z');
+		expect(await summary()).toEqual({ count: 2, score: '8' });
+	});
+
+	it('ignores rating 0 (written review without a rating) and keeps the earlier rating', async () => {
+		review('did:plc:a', '1', 8, '2025-01-01T12:00:00.000Z');
+		review('did:plc:a', '1', 0, '2026-01-01T12:00:00.000Z', { text: 'still great' });
+		review('did:plc:b', '1', 0, '2026-01-01T12:00:00.000Z', { text: 'no stars' });
+		expect(await summary()).toEqual({ count: 1, score: '8' });
+	});
+
+	it('orders by watched date, not by when it was indexed', async () => {
+		// Imported later, but watched earlier.
+		review('did:plc:a', '1', 9, '2026-05-01T12:00:00.000Z');
+		review('did:plc:a', '1', 3, '2020-05-01T12:00:00.000Z');
+		expect(await summary()).toEqual({ count: 1, score: '9' });
+	});
+});
+
+describe('top rated', () => {
+	it('does not let rewatches double-count', async () => {
+		const recent = new Date(NOW - 2 * 86_400_000).toISOString();
+		const older = new Date(NOW - 5 * 86_400_000).toISOString();
+		for (let index = 0; index < 4; index++) review('did:plc:fan', '1', 10, recent);
+		review('did:plc:a', '2', 8, recent);
+		review('did:plc:b', '2', 8, older);
+		const body = await (await topRatedResponse(db, NOW)).json();
+		const one = body.items.find((item: { tmdbId: number }) => item.tmdbId === 1);
+		const two = body.items.find((item: { tmdbId: number }) => item.tmdbId === 2);
+		expect(one).toMatchObject({ count: 1, score: '10' });
+		expect(two).toMatchObject({ count: 2, score: '8' });
+		// Four rewatches at 10 would weigh (40 + 15) / 7; one person counts once.
+		expect(Number(one.weightedScore)).toBe(6.25);
+	});
+
+	it('leaves out unrated logs and backdated logs', async () => {
+		review('did:plc:a', '3', 0, new Date(NOW - 86_400_000).toISOString(), { text: 'hm' });
+		review('did:plc:a', '4', 10, '2020-01-01T12:00:00.000Z');
+		const body = await (await topRatedResponse(db, NOW)).json();
+		expect(body.items).toEqual([]);
+	});
+});
+
+describe('diary', () => {
+	const did = 'did:plc:diary';
+
+	function watchedList(name = 'Watched Movies', listType: string | undefined = 'watched') {
+		return insert('list', did, { name, ...(listType ? { listType } : {}), createdAt: '2020' });
+	}
+
+	function watchedItem(listUri: string, tmdbId: string, completedAt: string) {
+		return insert('listItem', did, {
+			listUri,
+			creativeWorkType: 'movie',
+			identifiers: { tmdbId },
+			title: `Title ${tmdbId}`,
+			addedAt: completedAt,
+			completedAt
+		});
+	}
+
+	async function page(params: Record<string, string> = {}) {
+		const response = await diaryResponse(db, new URLSearchParams({ actor: did, ...params }));
+		return response.json() as Promise<{
+			entries: { uri: string; kind: string; watchedAt: string }[];
+			cursor?: string;
+		}>;
+	}
+
+	it('merges reviews and unrated watched items newest first', async () => {
+		const list = watchedList();
+		const first = review(did, '1', 8, '2026-03-01T12:00:00.000Z');
+		const rewatch = review(did, '1', 9, '2026-05-01T12:00:00.000Z', { isRevisit: true });
+		const unrated = watchedItem(list, '2', '2026-04-01T12:00:00.000Z');
+		review('did:plc:other', '1', 5, '2026-06-01T12:00:00.000Z');
+
+		const { entries } = await page();
+		expect(entries.map((entry) => [entry.uri, entry.kind])).toEqual([
+			[rewatch, 'review'],
+			[unrated, 'watched'],
+			[first, 'review']
+		]);
+		expect(entries[0].watchedAt).toBe('2026-05-01T12:00:00.000Z');
+	});
+
+	it('hides a watched item that duplicates a review on the same day', async () => {
+		const list = watchedList('Watched Movies', undefined);
+		review(did, '1', 8, '2026-03-01T09:00:00.000Z');
+		watchedItem(list, '1', '2026-03-01T09:00:05.000Z');
+		const kept = watchedItem(list, '1', '2026-02-01T12:00:00.000Z');
+		const { entries } = await page();
+		expect(entries).toHaveLength(2);
+		expect(entries[1].uri).toBe(kept);
+	});
+
+	it('ignores items from other lists', async () => {
+		const list = insert('list', did, { name: 'Faves', listType: 'favorites', createdAt: '2020' });
+		watchedItem(list, '1', '2026-03-01T12:00:00.000Z');
+		expect((await page()).entries).toEqual([]);
+	});
+
+	it('pages with a stable cursor', async () => {
+		for (let day = 1; day <= 5; day++) {
+			review(did, String(day), 6, `2026-01-0${day}T12:00:00.000Z`);
+		}
+		review(did, '9', 6, '2026-01-03T12:00:00.000Z');
+		const seen: string[] = [];
+		let cursor: string | undefined;
+		do {
+			const next = await page({ limit: '2', ...(cursor ? { cursor } : {}) });
+			seen.push(...next.entries.map((entry) => entry.uri));
+			cursor = next.cursor;
+		} while (cursor);
+		expect(seen).toHaveLength(6);
+		expect(new Set(seen).size).toBe(6);
+	});
+
+	it('rejects bad input', async () => {
+		expect((await diaryResponse(db, new URLSearchParams({ actor: 'alice.test' }))).status).toBe(
+			400
+		);
+		expect((await page({ cursor: 'nope' })) as unknown).toMatchObject({ error: 'InvalidRequest' });
+	});
+});
