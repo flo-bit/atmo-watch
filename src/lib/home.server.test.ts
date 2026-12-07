@@ -9,7 +9,8 @@ vi.mock('$lib/tmdb-request.server', () => ({ getTmdbJson }));
 vi.mock('$lib/reviews.server', () => ({ getRecentReviewsPage }));
 vi.mock('@svelte-atproto/oauth/server/stores/cloudflare', () => ({ cloudflareKV: vi.fn() }));
 
-import { toTrendingMedia } from './home.server';
+import type { ReviewCardModel } from '$lib/types';
+import { pickCommunityReviews, toTrendingMedia } from './home.server';
 
 // The public cache keeps a module-level memory layer; start each load test fresh.
 async function freshLoad() {
@@ -32,7 +33,7 @@ beforeEach(() => {
 describe('toTrendingMedia', () => {
 	it('keeps movies and shows with posters, capped at ten', () => {
 		const results = [
-			{ id: 1, media_type: 'movie', title: 'A', poster_path: '/a.jpg', backdrop_path: '/ab.jpg' },
+			{ id: 1, media_type: 'movie', title: 'A', poster_path: '/a.jpg' },
 			{ id: 2, media_type: 'tv', name: 'B', poster_path: '/b.jpg' },
 			{ id: 3, media_type: 'person', name: 'C', poster_path: '/c.jpg' },
 			{ id: 4, media_type: 'movie', title: 'D', poster_path: null },
@@ -50,10 +51,9 @@ describe('toTrendingMedia', () => {
 			tmdbId: 1,
 			creativeWorkType: 'movie',
 			title: 'A',
-			poster: { source: 'tmdb', path: '/a.jpg' },
-			backdrop: { source: 'tmdb', path: '/ab.jpg' }
+			poster: { source: 'tmdb', path: '/a.jpg' }
 		});
-		expect(items[1]).toMatchObject({ tmdbId: 2, creativeWorkType: 'tv_show', backdrop: null });
+		expect(items[1]).toMatchObject({ tmdbId: 2, creativeWorkType: 'tv_show' });
 		expect(items.map((item) => item.tmdbId)).not.toContain(3);
 		expect(items.map((item) => item.tmdbId)).not.toContain(4);
 		expect(items.map((item) => item.tmdbId)).not.toContain(5);
@@ -73,13 +73,13 @@ describe('home loaders', () => {
 
 		expect(first.popularThisWeek).toHaveLength(1);
 		expect(first.recentReviews).toEqual({ reviews: [], cursor: 'next' });
-		expect(getRecentReviewsPage).toHaveBeenCalledWith({ limit: 5, viewerDid: undefined });
+		expect(getRecentReviewsPage).toHaveBeenCalledWith({ limit: 50, viewerDid: undefined });
 		expect(getTmdbJson).toHaveBeenCalledTimes(1);
 		expect(getTmdbJson).toHaveBeenCalledWith('trending/all/week');
 
 		await loadHome('did:plc:viewer');
 		expect(getRecentReviewsPage).toHaveBeenLastCalledWith({
-			limit: 5,
+			limit: 50,
 			viewerDid: 'did:plc:viewer'
 		});
 		// Trending stays shared: the signed-in load reuses the same cached list.
@@ -99,5 +99,62 @@ describe('home loaders', () => {
 		});
 		await loadHome();
 		expect(getTmdbJson).toHaveBeenCalledTimes(2);
+	});
+});
+
+function review(n: number, author: string, containsSpoilers = false): ReviewCardModel {
+	return {
+		uri: `at://${author}/social.popfeed.feed.review/r${n}`,
+		createdAt: '2026-12-01T00:00:00.000Z',
+		author: { did: author, handle: `${author}.test` },
+		media: { tmdbId: n, creativeWorkType: 'movie', title: `Film ${n}`, poster: null },
+		rating: 8,
+		isRevisit: false,
+		text: `Review ${n}`,
+		containsSpoilers,
+		likeCount: 0,
+		commentCount: 0
+	};
+}
+
+describe('pickCommunityReviews', () => {
+	it('keeps the newest review per person, skips spoilers, and stops at five', () => {
+		const feed = [
+			review(1, 'did:plc:a'),
+			review(2, 'did:plc:a'),
+			review(3, 'did:plc:b', true),
+			review(4, 'did:plc:b'),
+			review(5, 'did:plc:c'),
+			review(6, 'did:plc:d'),
+			review(7, 'did:plc:e'),
+			review(8, 'did:plc:f')
+		];
+		expect(pickCommunityReviews(feed).map((r) => r.uri.match(/r(\d+)$/)?.[1])).toEqual([
+			'1',
+			'4',
+			'5',
+			'6',
+			'7'
+		]);
+	});
+
+	it('returns fewer when the window has fewer people', () => {
+		expect(pickCommunityReviews([review(1, 'did:plc:a'), review(2, 'did:plc:a')])).toHaveLength(1);
+	});
+
+	it('is what getCommunityReviews returns, with the scanned page cursor', async () => {
+		getRecentReviewsPage.mockResolvedValue({
+			reviews: [
+				review(1, 'did:plc:a'),
+				review(2, 'did:plc:a', false),
+				review(3, 'did:plc:b', true)
+			],
+			cursor: 'after-50'
+		});
+		vi.resetModules();
+		const { getCommunityReviews } = await import('./home.server');
+		const page = await getCommunityReviews();
+		expect(page.reviews.map((r) => r.uri)).toEqual([review(1, 'did:plc:a').uri]);
+		expect(page.cursor).toBe('after-50');
 	});
 });

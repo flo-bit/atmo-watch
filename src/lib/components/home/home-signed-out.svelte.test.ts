@@ -24,12 +24,11 @@ function review(n: number): ReviewCardModel {
 	};
 }
 
-const hero = {
-	tmdbId: 7,
+const trending = {
+	tmdbId: 8,
 	creativeWorkType: 'movie' as const,
-	title: 'Hero Film',
-	poster: null,
-	backdrop: { source: 'tmdb' as const, path: '/hero.jpg' }
+	title: 'Trending',
+	poster: null
 };
 
 beforeEach(() => {
@@ -37,11 +36,10 @@ beforeEach(() => {
 	vi.unstubAllGlobals();
 });
 
-it('shows the pitch, sign-in and import actions, and the hero title', async () => {
+it('shows the pitch, sign-in and import actions, and popular titles', async () => {
 	render(HomeSignedOut, {
 		data: {
-			topRated: [{ item: hero }],
-			popularThisWeek: [{ ...hero, tmdbId: 8, title: 'Trending', poster: null }],
+			popularThisWeek: [trending],
 			recentReviews: { reviews: [review(1)], cursor: null }
 		}
 	});
@@ -51,7 +49,7 @@ it('shows the pitch, sign-in and import actions, and the hero title', async () =
 	await expect
 		.element(page.getByRole('link', { name: 'Import from Letterboxd' }))
 		.toHaveAttribute('href', '/import');
-	await expect.element(page.getByRole('link', { name: 'Hero Film' })).toBeVisible();
+	expect(document.querySelector('main > section img')).toBeNull();
 	await expect.element(page.getByRole('heading', { name: 'Popular this week' })).toBeVisible();
 	await expect.element(page.getByText('Review 1')).toBeVisible();
 	await expect.element(page.getByRole('button', { name: 'More reviews' })).not.toBeInTheDocument();
@@ -60,9 +58,9 @@ it('shows the pitch, sign-in and import actions, and the hero title', async () =
 	expect(loginDialog.open).toBe(true);
 });
 
-it('shows empty states without a backdrop, trending titles or reviews', async () => {
+it('shows empty states without trending titles or reviews', async () => {
 	render(HomeSignedOut, {
-		data: { topRated: [], popularThisWeek: [], recentReviews: { reviews: [], cursor: null } }
+		data: { popularThisWeek: [], recentReviews: { reviews: [], cursor: null } }
 	});
 
 	await expect.element(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
@@ -80,7 +78,7 @@ it('loads more reviews on request and reports failures', async () => {
 	vi.stubGlobal('fetch', fetch);
 
 	render(HomeSignedOut, {
-		data: { topRated: [], recentReviews: { reviews: [review(1)], cursor: 'c1' } }
+		data: { recentReviews: { reviews: [review(1)], cursor: 'c1' } }
 	});
 
 	await page.getByRole('button', { name: 'More reviews' }).click();

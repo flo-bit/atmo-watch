@@ -4,34 +4,18 @@
 	import Container from '$lib/components/Container.svelte';
 	import MediaCollection from '$lib/components/MediaCollection.svelte';
 	import Review from '$lib/components/Review.svelte';
-	import { backdropUrl } from '$lib/images';
 	import { loginDialog } from '$lib/login.svelte';
-	import type { MediaImage, MediaSummary, ReviewFeedPage } from '$lib/types';
-	import { slugify, toMediaRouteKind } from '$lib/utils';
-
-	type HeroMedia = MediaSummary & { backdrop: MediaImage | null };
+	import type { MediaSummary, ReviewFeedPage } from '$lib/types';
 
 	let {
 		data
 	}: {
 		data: {
-			topRated: readonly { item: HeroMedia }[];
-			popularThisWeek?: readonly HeroMedia[];
+			popularThisWeek?: readonly MediaSummary[];
 			recentReviews: ReviewFeedPage;
 		};
 	} = $props();
 
-	let hero = $derived(
-		data.topRated.find((feature) => feature.item.backdrop)?.item ??
-			data.popularThisWeek?.find((item) => item.backdrop)
-	);
-	let heroUrl = $derived(
-		hero &&
-			resolve('/[kind]/[id]', {
-				kind: toMediaRouteKind(hero.creativeWorkType),
-				id: `${hero.tmdbId}-${slugify(hero.title)}`
-			})
-	);
 	let popular = $derived(data.popularThisWeek ?? []);
 
 	// Local snapshots, since "More reviews" appends pages in the browser.
@@ -64,34 +48,12 @@
 </script>
 
 <main class="min-h-dvh bg-base-950 pb-12 text-base-50">
-	<section
-		class={[
-			'relative isolate flex items-end overflow-hidden',
-			hero?.backdrop ? 'min-h-[60svh] lg:min-h-[75svh]' : 'pt-[14vh]'
-		]}
-	>
-		{#if hero?.backdrop}
-			<picture class="contents">
-				<source media="(min-width: 1024px)" srcset={backdropUrl(hero.backdrop, 'original')} />
-				<img
-					src={backdropUrl(hero.backdrop, 'w1280')}
-					alt=""
-					class="absolute inset-0 -z-10 size-full object-cover object-center"
-					fetchpriority="high"
-				/>
-			</picture>
-			<span class="absolute inset-0 -z-10 bg-black/25" aria-hidden="true"></span>
-			<span
-				class="absolute inset-x-0 bottom-0 -z-10 h-4/5 bg-linear-to-t from-base-950 via-base-950/70 to-transparent"
-				aria-hidden="true"
-			></span>
-		{/if}
-
-		<Container class="w-full px-4 pb-10 sm:pb-14">
-			<h1 class="text-3xl font-bold tracking-tight text-white drop-shadow-lg sm:text-5xl">
+	<section class="pt-16 sm:pt-28 lg:pt-36">
+		<Container class="px-4">
+			<h1 class="text-3xl font-bold tracking-tight text-white sm:text-5xl">
 				Log, rate and review what you watch.
 			</h1>
-			<p class="mt-3 max-w-xl text-base text-base-200 drop-shadow sm:text-lg">
+			<p class="mt-3 max-w-xl text-base text-base-300 sm:text-lg">
 				It all lives in your own Atmosphere account (your Bluesky account works), and your
 				Letterboxd history can come with you.
 			</p>
@@ -102,20 +64,11 @@
 				</Button>
 			</div>
 		</Container>
-
-		{#if hero && heroUrl && hero.backdrop}
-			<a
-				href={heroUrl}
-				class="absolute right-3 bottom-3 text-xs text-base-400 drop-shadow hover:text-white sm:right-4"
-			>
-				{hero.title}
-			</a>
-		{/if}
 	</section>
 
 	<Container class="px-4">
 		{#if popular.length > 0}
-			<MediaCollection title="Popular this week" items={popular} class="mt-10" />
+			<MediaCollection title="Popular this week" items={popular} class="mt-14 sm:mt-20" />
 		{/if}
 
 		<section

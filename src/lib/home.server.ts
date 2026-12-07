@@ -2,13 +2,11 @@ import type { Did } from '@atcute/lexicons';
 import { cachePublicData, getPublicDataCache } from '$lib/cache.server';
 import { getRecentReviewsPage } from '$lib/reviews.server';
 import { getTmdbJson } from '$lib/tmdb-request.server';
-import type { MediaImage, MediaSummary, ReviewFeedPage } from '$lib/types';
+import type { MediaSummary, ReviewCardModel, ReviewFeedPage } from '$lib/types';
 
 const TRENDING_TTL = 6 * 60 * 60;
 const TRENDING_LIMIT = 10;
 export const COMMUNITY_REVIEW_LIMIT = 5;
-
-export type TrendingMedia = MediaSummary & { backdrop: MediaImage | null };
 
 type TrendingResult = {
 	id: number;
@@ -16,13 +14,12 @@ type TrendingResult = {
 	title?: string;
 	name?: string;
 	poster_path?: string | null;
-	backdrop_path?: string | null;
 	adult?: boolean;
 };
 
-export function toTrendingMedia(results: readonly TrendingResult[]): TrendingMedia[] {
+export function toTrendingMedia(results: readonly TrendingResult[]): MediaSummary[] {
 	return results
-		.flatMap((result): TrendingMedia[] => {
+		.flatMap((result): MediaSummary[] => {
 			if (result.adult || !result.poster_path) return [];
 			if (result.media_type !== 'movie' && result.media_type !== 'tv') return [];
 			const title = result.title ?? result.name;
@@ -32,8 +29,7 @@ export function toTrendingMedia(results: readonly TrendingResult[]): TrendingMed
 					tmdbId: result.id,
 					creativeWorkType: result.media_type === 'tv' ? 'tv_show' : 'movie',
 					title,
-					poster: { source: 'tmdb', path: result.poster_path },
-					backdrop: result.backdrop_path ? { source: 'tmdb', path: result.backdrop_path } : null
+					poster: { source: 'tmdb', path: result.poster_path }
 				}
 			];
 		})
@@ -41,7 +37,7 @@ export function toTrendingMedia(results: readonly TrendingResult[]): TrendingMed
 }
 
 /** Movies and shows trending this week. Public, so it is cached for everyone. */
-export function getPopularThisWeek(): Promise<TrendingMedia[]> {
+export function getPopularThisWeek(): Promise<MediaSummary[]> {
 	return cachePublicData(
 		getPublicDataCache(TRENDING_TTL),
 		'tmdb:trending:week:v1',
@@ -59,13 +55,34 @@ export function getPopularThisWeek(): Promise<TrendingMedia[]> {
 	);
 }
 
+/** How many recent written reviews to scan to find a varied handful. */
+export const COMMUNITY_REVIEW_SCAN = 50;
+
+/** The newest reviews without spoilers, at most one per person. */
+export function pickCommunityReviews(
+	reviews: readonly ReviewCardModel[],
+	limit = COMMUNITY_REVIEW_LIMIT
+): ReviewCardModel[] {
+	const authors = new Set<string>();
+	const picked: ReviewCardModel[] = [];
+	for (const review of reviews) {
+		if (picked.length >= limit) break;
+		if (review.containsSpoilers || authors.has(review.author.did)) continue;
+		authors.add(review.author.did);
+		picked.push(review);
+	}
+	return picked;
+}
+
 /**
- * A few recent written reviews from everyone. Not cached; `viewerDid` only adds
- * the viewer's own like state.
+ * A few recent written reviews from different people, without spoilers. Not
+ * cached; `viewerDid` only adds the viewer's own like state. The cursor continues
+ * the unfiltered feed after the scanned window.
  */
 export async function getCommunityReviews(viewerDid?: Did | null): Promise<ReviewFeedPage> {
 	try {
-		return await getRecentReviewsPage({ limit: COMMUNITY_REVIEW_LIMIT, viewerDid });
+		const page = await getRecentReviewsPage({ limit: COMMUNITY_REVIEW_SCAN, viewerDid });
+		return { reviews: pickCommunityReviews(page.reviews), cursor: page.cursor };
 	} catch (cause) {
 		console.error('Could not load recent reviews from Contrail', cause);
 		return { reviews: [], cursor: null };
