@@ -86,3 +86,34 @@ it('edits and deletes an existing entry', async () => {
 	await expect.poll(() => remote.deleteLog.mock.calls.length).toBe(1);
 	expect(remote.deleteLog).toHaveBeenCalledWith({ entryUri });
 });
+
+it('saves an edit opened from the diary without sending its CDN poster', async () => {
+	const entryUri = 'at://did:plc:me/social.popfeed.feed.review/3abc';
+	remote.loadLogDraft.mockResolvedValue({
+		previouslyLogged: true,
+		entry: {
+			kind: 'review',
+			watchedDate: '2025-10-31',
+			rating: 8,
+			text: '',
+			containsSpoilers: false,
+			isRevisit: true
+		}
+	});
+	remote.saveLog.mockResolvedValue({ uri: entryUri, kind: 'review' });
+	render(ReviewDialog);
+	reviewDialog.show(
+		{
+			...item,
+			poster: { source: 'remote', url: 'https://cdn.bsky.app/img/feed_thumbnail/plain/x/y@webp' }
+		},
+		{ entryUri }
+	);
+
+	await expect.element(page.getByLabelText('watched on')).toHaveValue('2025-10-31');
+	await page.getByRole('radio', { name: '3.5 out of 5 stars' }).click();
+	await page.getByRole('button', { name: 'save', exact: true }).click();
+	await expect.poll(() => remote.saveLog.mock.calls.length).toBe(1);
+	expect(remote.saveLog.mock.calls[0][0]).toMatchObject({ entryUri, rating: 7 });
+	expect(remote.saveLog.mock.calls[0][0].media.posterUrl).toBeUndefined();
+});

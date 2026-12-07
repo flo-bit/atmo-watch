@@ -128,7 +128,10 @@
 		logError = '';
 
 		try {
-			const imageUrl = posterUrl(item.poster, 'w500');
+			// Entries opened from the diary or a review carry the record's own poster
+			// (a CDN URL); only TMDB posters are sent, the server keeps the stored one.
+			const tmdbUrl = posterUrl(item.poster, 'w500');
+			const imageUrl = tmdbUrl?.startsWith('https://image.tmdb.org/t/p/') ? tmdbUrl : undefined;
 			await saveLog({
 				media: {
 					creativeWorkType: item.creativeWorkType,
