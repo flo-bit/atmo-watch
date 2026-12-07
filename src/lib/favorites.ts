@@ -6,10 +6,9 @@ export const FAVORITE_SLOTS = 4;
 export const FAVORITES_LIST_TYPE = 'favorites';
 export const FAVORITES_LIST_NAME = 'Favorites';
 
-export function isFavoritesList(list: { name?: string; listType?: string }) {
-	return list.listType
-		? list.listType === FAVORITES_LIST_TYPE
-		: list.name?.trim().toLowerCase() === 'favorites';
+/** Only `listType: "favorites"` counts; a list merely named "Favorites" is the person's own. */
+export function isFavoritesList(list: { listType?: unknown }) {
+	return list.listType === FAVORITES_LIST_TYPE;
 }
 
 export type FavoriteItem = MediaIdentity & { uri: string };

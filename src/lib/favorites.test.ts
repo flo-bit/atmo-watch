@@ -7,7 +7,7 @@ const item = (tmdbId: number) => ({ ...movie(tmdbId), uri: `at://did:plc:a/item/
 describe('favourites', () => {
 	it('recognises favourites lists', () => {
 		expect(isFavoritesList({ name: 'Anything', listType: 'favorites' })).toBe(true);
-		expect(isFavoritesList({ name: 'Favorites' })).toBe(true);
+		expect(isFavoritesList({ name: 'Favorites' })).toBe(false);
 		expect(isFavoritesList({ name: 'Favorites', listType: 'watchlist' })).toBe(false);
 	});
 
