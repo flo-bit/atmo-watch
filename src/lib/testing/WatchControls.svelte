@@ -24,7 +24,7 @@
 	<output aria-label="Selected view">{view}</output>
 	<RatingInput bind:value={rating} />
 	<output aria-label="Selected rating">{rating}</output>
-	<MenuItem href="/videos" label="Videos" active>
+	<MenuItem href="/" label="Home" active>
 		<span aria-hidden="true">→</span>
 	</MenuItem>
 	<Button onclick={() => (open = true)}>Open dialog</Button>

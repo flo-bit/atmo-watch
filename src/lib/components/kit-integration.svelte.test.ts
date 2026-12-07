@@ -50,8 +50,8 @@ it('preserves half-star rating values and native radio keyboard behavior', async
 
 it('keeps navigation links native, named once, and marked current', async () => {
 	render(WatchControls);
-	const link = page.getByRole('link', { name: 'Videos', exact: true });
-	await expect.element(link).toHaveAttribute('href', '/videos');
+	const link = page.getByRole('link', { name: 'Home', exact: true });
+	await expect.element(link).toHaveAttribute('href', '/');
 	await expect.element(link).toHaveAttribute('aria-current', 'page');
 });
 
