@@ -109,10 +109,13 @@ export type ActorSummary = {
 
 export type ReviewCardModel = {
 	uri: string;
+	/** When it was watched. */
 	createdAt: string;
 	author: ActorSummary;
 	media: MediaSummary;
+	/** 1–10, or 0 for a written review without a rating. */
 	rating: number;
+	isRevisit: boolean;
 	text: string;
 	containsSpoilers: boolean;
 	likeCount: number;
@@ -180,4 +183,22 @@ export type PersonDetails = {
 	birthday: string | null;
 	deathday: string | null;
 	profile_path: string | null;
+};
+
+export type DiaryEntry = {
+	/** The review or watched-list item this entry comes from. */
+	uri: string;
+	kind: 'review' | 'watched';
+	/** `YYYY-MM-DD` */
+	watchedDate: string;
+	media: MediaSummary & { year: string | null };
+	/** 1–10, or 0 without a rating. */
+	rating: number;
+	isRevisit: boolean;
+	hasText: boolean;
+};
+
+export type DiaryPage = {
+	entries: DiaryEntry[];
+	cursor: string | null;
 };

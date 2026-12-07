@@ -1,22 +1,80 @@
-import { getProfileMediaLists } from '$lib/lists.server';
+import type { Did } from '@atcute/lexicons';
+import { getActorLists, getProfileMediaLists } from '$lib/lists.server';
+import {
+	getProfileFavorites,
+	getProfileFilms,
+	getProfileStats,
+	getProfileWatchlist
+} from '$lib/profile.server';
+import {
+	PROFILE_FILM_SORTS,
+	PROFILE_TABS,
+	type ProfileFilmSort,
+	type ProfileTab
+} from '$lib/profile';
 import { getProfileReviewsPage } from '$lib/reviews.server';
 import type { PageServerLoad } from './$types';
 
 const REVIEW_PAGE_SIZE = 30;
+const MAX_PAGE = 1_000;
 
-export const load: PageServerLoad = async ({ locals, parent }) => {
+function readPage(value: string | null) {
+	const page = Number(value ?? 1);
+	return Number.isInteger(page) && page >= 1 && page <= MAX_PAGE ? page : 1;
+}
+
+function logged<T>(label: string, fallback: T) {
+	return (cause: unknown) => {
+		console.error(`Could not load profile ${label}`, cause);
+		return fallback;
+	};
+}
+
+export const load: PageServerLoad = async ({ locals, parent, url }) => {
 	const { profile } = await parent();
-	const [reviewPage, lists] = await Promise.all([
-		getProfileReviewsPage({
-			actor: profile.did,
-			limit: REVIEW_PAGE_SIZE,
-			viewerDid: locals.did
-		}),
-		getProfileMediaLists(profile).catch((cause) => {
-			console.error('Could not load profile lists from Contrail', cause);
-			return [];
-		})
+	const did = profile.did as Did;
+	const rawTab = url.searchParams.get('tab');
+	const tab: ProfileTab =
+		PROFILE_TABS.includes(rawTab as ProfileTab) && rawTab !== 'diary'
+			? (rawTab as ProfileTab)
+			: 'films';
+	const rawSort = url.searchParams.get('sort');
+	const sort: ProfileFilmSort = PROFILE_FILM_SORTS.includes(rawSort as ProfileFilmSort)
+		? (rawSort as ProfileFilmSort)
+		: 'date';
+	const page = readPage(url.searchParams.get('page'));
+
+	const listRecords = await getActorLists(did).catch(logged('lists', []));
+	const [lists, favorites, stats, films, reviews, watchlist] = await Promise.all([
+		getProfileMediaLists(profile, listRecords),
+		getProfileFavorites(listRecords).catch(logged('favorites', [])),
+		getProfileStats(did).catch(logged('stats', null)),
+		tab === 'films'
+			? getProfileFilms(did, sort, page).catch(logged('films', null))
+			: Promise.resolve(null),
+		tab === 'reviews'
+			? getProfileReviewsPage({
+					actor: did,
+					limit: REVIEW_PAGE_SIZE,
+					viewerDid: locals.did,
+					written: true
+				}).catch(logged('reviews', null))
+			: Promise.resolve(null),
+		tab === 'watchlist'
+			? getProfileWatchlist(did, page).catch(logged('watchlist', null))
+			: Promise.resolve(null)
 	]);
 
-	return { reviews: reviewPage.reviews, reviewCursor: reviewPage.cursor, lists };
+	return {
+		tab,
+		sort,
+		page,
+		isOwnProfile: locals.did === did,
+		favorites,
+		stats: stats && { ...stats, lists: lists.length },
+		films,
+		reviews,
+		watchlist,
+		lists
+	};
 };

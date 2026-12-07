@@ -119,7 +119,7 @@ function template({
 			</div>
 		</div>
 
-		<div tw="mt-5 flex">${ratingStars(review.rating)}</div>
+		${review.rating > 0 ? `<div tw="mt-5 flex">${ratingStars(review.rating)}</div>` : ''}
 
 		${reviewExcerpt ? `<div tw="mt-5 flex max-w-[1000px] text-[27px] leading-[1.35]" style="color: #f4f4f5;">“${safeText(reviewExcerpt)}”</div>` : ''}
 

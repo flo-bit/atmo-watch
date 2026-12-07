@@ -1,0 +1,49 @@
+{
+  "lexicon": 1,
+  "id": "watch.atmo.review.listDiary",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "List one person's logged watches newest first: their reviews by createdAt and their watched-list items by completedAt. A watched item is left out when a review of the same title exists for the same UTC day.",
+      "parameters": {
+        "type": "params",
+        "required": ["actor"],
+        "properties": {
+          "actor": { "type": "string", "format": "did" },
+          "limit": { "type": "integer", "minimum": 1, "maximum": 100, "default": 50 },
+          "cursor": { "type": "string", "maxLength": 1000 }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["entries"],
+          "properties": {
+            "entries": {
+              "type": "array",
+              "items": { "type": "ref", "ref": "#entry" }
+            },
+            "cursor": { "type": "string" }
+          }
+        }
+      }
+    },
+    "entry": {
+      "type": "object",
+      "required": ["uri", "did", "kind", "watchedAt"],
+      "properties": {
+        "uri": { "type": "string", "format": "at-uri" },
+        "did": { "type": "string", "format": "did" },
+        "kind": { "type": "string", "knownValues": ["review", "watched"] },
+        "watchedAt": { "type": "string", "format": "datetime" },
+        "review": { "type": "ref", "ref": "social.popfeed.feed.review#main" },
+        "listItem": { "type": "ref", "ref": "social.popfeed.feed.listItem#main" },
+        "rewatch": {
+          "type": "boolean",
+          "description": "For watched items: the person logged the same title on an earlier day."
+        }
+      }
+    }
+  }
+}

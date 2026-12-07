@@ -231,7 +231,7 @@
 		class="inline-flex h-12 w-full max-w-lg items-center justify-center gap-2.5 rounded-full bg-base-50 px-6 text-sm font-bold text-base-950 shadow-xl shadow-black/30 transition hover:bg-base-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/80 active:scale-[0.99] lg:h-10 lg:w-auto lg:min-w-48 lg:px-5 lg:text-xs"
 	>
 		<Icon img={Star} class="size-5 lg:size-4 [&_path]:fill-current" />
-		Rate &amp; review
+		Review or log
 	</Button>
 {/snippet}
 

@@ -200,6 +200,18 @@ Signed-in viewers do not see titles from their watched lists or titles they have
 
 **Watch together** (`/tools/together?u=alice.example,bob.example`) takes two to six handles or DIDs and reads each person's public lists and ratings from the embedded index (`getActorLibrary`); it needs no sign-in. It first shows titles from their watchlists (`watchlist`, `movie_watchlist`, `tv_show_watchlist`, or an untyped list named like one), with titles on more watchlists first, and hides anything any of them has watched or rated. With fewer than 15 such titles it adds Mix-style suggestions: each person's titles rated 7/10 or higher are taken in turns up to the 20-pick limit (`chooseSeeds`), and `rankMix` puts titles that match more people first. People the local index knows nothing about still resolve but contribute nothing, so results depend on backfilled data in development.
 
+## Letterboxd import
+
+`/import` (signed-in) reads a Letterboxd export `.zip` in the browser (`src/lib/letterboxd/`: a small ZIP/CSV reader, no dependency). Films are matched to TMDB movies by title and year on the server (`findMovieByTitle`, cached for a week); unmatched films are listed and skipped. `planImport` turns the export into records:
+
+- each diary row is a `social.popfeed.feed.review` dated 12:00 UTC on its Watched Date (rating ×2, `isRevisit` from Rewatch, text from `reviews.csv`, tags). An unrated row with text is a review with rating 0; an unrated row without text only marks the film watched.
+- a rated film without a diary row is one review dated when it was rated; a watched film with neither is an item in the movie watched list (`completedAt` = watched date).
+- the watchlist goes into an existing movie watchlist, or a new `movie_watchlist` list. Liked films are not imported.
+
+Before writing, the page loads the person's reviews and list items from their PDS and skips a review for the same film and day, and films already in the list, so re-running adds nothing. Writes go through `com.atproto.repo.applyWrites` in batches of 25 with deterministic record keys (a retried batch drops records that already landed), followed by `watch.atmo.notifyOfUpdate` in chunks of 25 URIs; applyWrites is not covered by the Contrail client's automatic notify. A 429 returns the PDS wait time and the page waits before retrying. Progress and the plan are kept in `localStorage`, so leaving the page and coming back offers to continue.
+
+Records are built with the same helpers as the log dialog (`src/lib/server/log-records.ts`). Rating 0 means "no rating": rating summaries, top rated and the profile count only 1–10, and a person's rating for a title is their latest rated entry (`src/lib/server/contrail/ratings.ts`).
+
 ## Catalog crawling and indexing
 
 - [`static/robots.txt`](static/robots.txt) excludes cast filmographies, frontend API routes, artwork editors, and secondary catalog video/season pages. It does not block title pages, profiles, individual community reviews/lists, or individual submitted videos.

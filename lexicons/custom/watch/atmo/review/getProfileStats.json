@@ -1,0 +1,29 @@
+{
+  "lexicon": 1,
+  "id": "watch.atmo.review.getProfileStats",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "Count the distinct movies and shows one person watched, in total and in one year.",
+      "parameters": {
+        "type": "params",
+        "required": ["actor"],
+        "properties": {
+          "actor": { "type": "string", "format": "did" },
+          "year": { "type": "string", "description": "Four-digit UTC year; defaults to the current one." }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["watched", "watchedThisYear"],
+          "properties": {
+            "watched": { "type": "integer", "minimum": 0 },
+            "watchedThisYear": { "type": "integer", "minimum": 0 }
+          }
+        }
+      }
+    }
+  }
+}

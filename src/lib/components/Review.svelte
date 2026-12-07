@@ -2,7 +2,7 @@
 	import { resolve } from '$app/paths';
 	import { isCanonicalResourceUri, parseCanonicalResourceUri } from '@atcute/lexicons';
 	import { Icon } from '@atmo-dev/kit';
-	import { EyeOff, Heart, Image as ImageIcon, MessageCircle } from '@sketchyicons/svelte';
+	import { EyeOff, Heart, Image as ImageIcon, MessageCircle, Repeat } from '@sketchyicons/svelte';
 	import { formatDateTime, formatRelativeDateTime } from '$lib/dates';
 	import { posterUrl } from '$lib/images';
 	import { loginDialog } from '$lib/login.svelte';
@@ -192,22 +192,24 @@
 					</span>
 				</a>
 				{#if createdAtLabel}
-					<time
-						datetime={review.createdAt}
-						title={createdAtTitle ?? undefined}
-						class="mt-1 block text-xs text-base-500"
-					>
-						{createdAtLabel}
-					</time>
+					<span class="mt-1 flex items-center gap-1.5 text-xs text-base-500">
+						<time datetime={review.createdAt} title={createdAtTitle ?? undefined}>
+							{createdAtLabel}
+						</time>
+						{#if review.isRevisit}
+							<Icon img={Repeat} class="size-3" strokeWidth={1.8} aria-hidden="true" />
+							<span class="sr-only">rewatch</span>
+						{/if}
+					</span>
 				{/if}
-				{#if compact && text}
+				{#if compact && text && review.rating > 0}
 					<div class="mt-2">
 						<Rating rating={review.rating} size="size-4" />
 					</div>
 				{/if}
 			</div>
 
-			{#if text && !compact}
+			{#if text && !compact && review.rating > 0}
 				<Rating rating={review.rating} size="size-3.5" />
 			{/if}
 		</header>

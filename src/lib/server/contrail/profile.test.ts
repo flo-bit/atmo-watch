@@ -1,0 +1,230 @@
+import { DatabaseSync } from 'node:sqlite';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { recordsTableName, type Database } from '@atmo-dev/contrail';
+import { profileFilmsResponse, profileStatsResponse, profileWatchlistResponse } from './profile';
+
+const ALICE = 'did:plc:alice';
+const BOB = 'did:plc:bob';
+let sqlite: DatabaseSync;
+let db: Database;
+let sqls: string[];
+let counter = 0;
+
+beforeEach(() => {
+	sqlite = new DatabaseSync(':memory:');
+	sqls = [];
+	const statement = (sql: string, bindings: unknown[]) => ({
+		all: async () => {
+			sqls.push(sql);
+			return { results: sqlite.prepare(sql).all(...(bindings as string[])) };
+		},
+		first: async () => {
+			sqls.push(sql);
+			return sqlite.prepare(sql).get(...(bindings as string[]));
+		}
+	});
+	db = {
+		prepare: (sql: string) => ({ bind: (...bindings: unknown[]) => statement(sql, bindings) })
+	} as unknown as Database;
+	for (const collection of ['review', 'list', 'listItem']) {
+		sqlite.exec(`CREATE TABLE ${recordsTableName(collection)} (
+			uri TEXT PRIMARY KEY, did TEXT NOT NULL, rkey TEXT, cid TEXT, record TEXT,
+			time_us INTEGER, indexed_at INTEGER)`);
+		sqlite.exec(`CREATE INDEX idx_${collection}_did ON ${recordsTableName(collection)}(did)`);
+	}
+	sqlite.exec(`CREATE TABLE moderation_hidden (
+		subject TEXT NOT NULL, kind TEXT NOT NULL, cid TEXT NOT NULL DEFAULT '',
+		starts_at INTEGER, exp INTEGER)`);
+});
+
+afterEach(() => sqlite.close());
+
+function insert(collection: string, did: string, value: Record<string, unknown>) {
+	const rkey = `r${++counter}`;
+	const uri = `at://${did}/${collection}/${rkey}`;
+	sqlite
+		.prepare(
+			`INSERT INTO ${recordsTableName(collection)} (uri, did, rkey, cid, record, time_us, indexed_at)
+			 VALUES (?, ?, ?, 'cid', ?, 0, 0)`
+		)
+		.run(uri, did, rkey, JSON.stringify(value));
+	return uri;
+}
+
+function review(did: string, tmdbId: string, createdAt: string, rating: number, extra = {}) {
+	return insert('review', did, {
+		creativeWorkType: 'movie',
+		identifiers: { tmdbId },
+		title: `Film ${tmdbId}`,
+		posterUrl: `https://image.tmdb.org/t/p/w500/${tmdbId}.jpg`,
+		releaseDate: `20${tmdbId.padStart(2, '0')}-01-01T00:00:00.000Z`,
+		createdAt,
+		rating,
+		...extra
+	});
+}
+
+function listItem(did: string, listUri: string, tmdbId: string, extra = {}) {
+	return insert('listItem', did, {
+		listUri,
+		creativeWorkType: 'movie',
+		identifiers: { tmdbId },
+		title: `Film ${tmdbId}`,
+		addedAt: '2026-03-01T12:00:00.000Z',
+		...extra
+	});
+}
+
+async function call(
+	handler: (db: Database, params: URLSearchParams) => Promise<Response>,
+	params: Record<string, string>
+) {
+	const response = await handler(db, new URLSearchParams(params));
+	// eslint-disable-next-line @typescript-eslint/no-explicit-any
+	return { status: response.status, body: (await response.json()) as any };
+}
+
+describe('profile films', () => {
+	beforeEach(() => {
+		// A rewatch: the later review's rating wins.
+		review(ALICE, '10', '2025-01-01T12:00:00.000Z', 6);
+		review(ALICE, '10', '2026-05-01T12:00:00.000Z', 9, { isRevisit: true });
+		// Latest review is a written one without a rating: keep the previous rating.
+		review(ALICE, '11', '2025-06-01T12:00:00.000Z', 4);
+		review(ALICE, '11', '2026-06-01T12:00:00.000Z', 0, { text: 'Still thinking' });
+		const watched = insert('list', ALICE, { name: 'Watched Movies', listType: 'watched' });
+		listItem(ALICE, watched, '12', { completedAt: '2026-02-01T12:00:00.000Z' });
+		listItem(ALICE, watched, '10', { completedAt: '2024-02-01T12:00:00.000Z' });
+		const other = insert('list', ALICE, { name: 'Favorites', listType: 'favorites' });
+		listItem(ALICE, other, '13');
+		review(BOB, '14', '2026-01-01T12:00:00.000Z', 8);
+		review(ALICE, 'abc', '2026-01-01T12:00:00.000Z', 8);
+	});
+
+	it('shows each film once with its latest rating', async () => {
+		const { body } = await call(profileFilmsResponse, { actor: ALICE });
+		expect(body.items.map((item: { tmdbId: number }) => item.tmdbId)).toEqual([11, 10, 12]);
+		expect(body.items[0]).toMatchObject({ rating: 4, watchedAt: '2026-06-01T12:00:00.000Z' });
+		expect(body.items[1]).toMatchObject({ rating: 9, title: 'Film 10' });
+		expect(body.items[2].rating).toBeUndefined();
+		expect(body.cursor).toBeUndefined();
+	});
+
+	it('ignores plain watched markers of reviewed titles, like the diary', async () => {
+		const watched = insert('list', BOB, { name: 'Watched Movies', listType: 'watched' });
+		review(BOB, '21', '2025-11-03T12:00:00.000Z', 7);
+		listItem(BOB, watched, '21', {
+			addedAt: '2026-12-07T20:00:00.000Z',
+			completedAt: '2026-12-07T20:00:00.000Z'
+		});
+		const films = await call(profileFilmsResponse, { actor: BOB });
+		expect(films.body.items.find((item: { tmdbId: number }) => item.tmdbId === 21)).toMatchObject({
+			watchedAt: '2025-11-03T12:00:00.000Z',
+			rating: 7
+		});
+		const stats = await call(profileStatsResponse, { actor: BOB, year: '2026' });
+		expect(stats.body).toEqual({ watched: 2, watchedThisYear: 1 });
+	});
+
+	it('breaks same-day ties like rating summaries: the later record wins', async () => {
+		for (const [rkey, rating] of [
+			['3aaa', 5],
+			['3bbb', 7]
+		] as const) {
+			sqlite
+				.prepare(
+					`INSERT INTO ${recordsTableName('review')} (uri, did, rkey, cid, record, time_us, indexed_at)
+					 VALUES (?, ?, ?, 'cid', ?, 0, 0)`
+				)
+				.run(
+					`at://${BOB}/review/${rkey}`,
+					BOB,
+					rkey,
+					JSON.stringify({
+						creativeWorkType: 'movie',
+						identifiers: { tmdbId: '20' },
+						title: 'Film 20',
+						createdAt: '2026-04-01T12:00:00.000Z',
+						rating
+					})
+				);
+		}
+		const { body } = await call(profileFilmsResponse, { actor: BOB });
+		expect(body.items.find((item: { tmdbId: number }) => item.tmdbId === 20).rating).toBe(7);
+	});
+
+	it('sorts by rating and release year, and pages', async () => {
+		const byRating = await call(profileFilmsResponse, { actor: ALICE, sort: 'rating' });
+		expect(byRating.body.items.map((item: { tmdbId: number }) => item.tmdbId)).toEqual([
+			10, 11, 12
+		]);
+		const byYear = await call(profileFilmsResponse, { actor: ALICE, sort: 'year', limit: '2' });
+		expect(byYear.body.items.map((item: { tmdbId: number }) => item.tmdbId)).toEqual([11, 10]);
+		expect(byYear.body.cursor).toBe('2');
+		const next = await call(profileFilmsResponse, {
+			actor: ALICE,
+			sort: 'year',
+			limit: '2',
+			cursor: '2'
+		});
+		expect(next.body.items.map((item: { tmdbId: number }) => item.tmdbId)).toEqual([12]);
+		expect(next.body.cursor).toBeUndefined();
+	});
+
+	it('counts distinct films in total and this year', async () => {
+		const { body } = await call(profileStatsResponse, { actor: ALICE, year: '2026' });
+		expect(body).toEqual({ watched: 3, watchedThisYear: 3 });
+		const last = await call(profileStatsResponse, { actor: ALICE, year: '2025' });
+		expect(last.body).toEqual({ watched: 3, watchedThisYear: 2 });
+	});
+
+	it('rejects bad parameters', async () => {
+		expect((await call(profileFilmsResponse, { actor: 'alice.test' })).status).toBe(400);
+		expect((await call(profileFilmsResponse, { actor: ALICE, sort: 'title' })).status).toBe(400);
+		expect((await call(profileFilmsResponse, { actor: ALICE, limit: '500' })).status).toBe(400);
+		expect((await call(profileFilmsResponse, { actor: ALICE, cursor: '-1' })).status).toBe(400);
+	});
+
+	it('filters by the did index', async () => {
+		await call(profileFilmsResponse, { actor: ALICE });
+		const plan = sqlite
+			.prepare(`EXPLAIN QUERY PLAN ${sqls[0]}`)
+			.all(
+				...[
+					ALICE,
+					'watched',
+					'watched_movies',
+					'watched_tv_shows',
+					'Watched Movies',
+					'Watched Shows',
+					ALICE,
+					ALICE,
+					60,
+					0
+				]
+			)
+			.map((row) => String((row as { detail: string }).detail));
+		expect(plan.some((line) => line.includes('idx_review_did'))).toBe(true);
+		expect(plan.some((line) => line.includes('idx_listItem_did'))).toBe(true);
+		expect(plan.some((line) => /SCAN records_(review|listItem)\b(?! USING)/.test(line))).toBe(
+			false
+		);
+	});
+});
+
+describe('profile watchlist', () => {
+	it('returns watchlist titles once, newest first', async () => {
+		const watchlist = insert('list', ALICE, { name: 'Watchlist', listType: 'movie_watchlist' });
+		listItem(ALICE, watchlist, '20', { addedAt: '2026-01-01T12:00:00.000Z' });
+		listItem(ALICE, watchlist, '21', { addedAt: '2026-02-01T12:00:00.000Z' });
+		listItem(ALICE, watchlist, '20', { addedAt: '2026-03-01T12:00:00.000Z' });
+		const other = insert('list', ALICE, { name: 'Watchlist ideas', listType: 'favorites' });
+		listItem(ALICE, other, '22');
+
+		const { body } = await call(profileWatchlistResponse, { actor: ALICE, limit: '1' });
+		expect(body.items.map((item: { tmdbId: number }) => item.tmdbId)).toEqual([20]);
+		expect(body.cursor).toBe('1');
+		const next = await call(profileWatchlistResponse, { actor: ALICE, cursor: '1' });
+		expect(next.body.items.map((item: { tmdbId: number }) => item.tmdbId)).toEqual([21]);
+	});
+});

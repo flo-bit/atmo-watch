@@ -6,12 +6,14 @@
 	import Container from '$lib/components/Container.svelte';
 	import MediaHero from '$lib/components/MediaHero.svelte';
 	import Rating from '$lib/components/Rating.svelte';
-	import { formatDateTime, formatRelativeDateTime } from '$lib/dates';
+	import { createdAtToWatchedDate } from '$lib/diary';
+	import { formatCalendarDate } from '$lib/dates';
+	import { reviewDialog } from '$lib/review.svelte';
 	import { loginDialog } from '$lib/login.svelte';
 	import { likeReview, unlikeReview } from '$lib/review-interactions.remote';
 	import { slugify, toMediaRouteKind } from '$lib/utils';
 	import { Icon } from '@atmo-dev/kit';
-	import { Heart, MessageCircle } from '@sketchyicons/svelte';
+	import { Heart, MessageCircle, Repeat } from '@sketchyicons/svelte';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -44,8 +46,10 @@
 		].filter((fact): fact is string => fact !== null)
 	);
 	let reviewText = $derived(data.review.text.trim());
-	let createdAtLabel = $derived(formatRelativeDateTime(data.review.createdAt));
-	let createdAtTitle = $derived(formatDateTime(data.review.createdAt));
+	let watchedDate = $derived(createdAtToWatchedDate(data.review.createdAt));
+	let watchedLabel = $derived(formatCalendarDate(watchedDate, 'short'));
+	let isOwner = $derived(data.did === data.review.author.did);
+	let ratingText = $derived(data.review.rating > 0 ? `${data.review.rating}/10` : null);
 	let spoilerHidden = $derived(
 		data.review.containsSpoilers && Boolean(reviewText) && !spoilerRevealed
 	);
@@ -62,15 +66,32 @@
 		`${canonicalUrl.replace(/\/$/, '')}/og.jpg${data.mediaHeader?.artworkRevision ? `?v=${encodeURIComponent(data.mediaHeader.artworkRevision)}` : ''}`
 	);
 	let socialTitle = $derived(
-		reviewText
+		reviewText || !ratingText
 			? `${data.review.media.title} review by @${reviewerHandle}`
-			: `${data.review.media.title} rated ${data.review.rating}/10 by @${reviewerHandle}`
+			: `${data.review.media.title} rated ${ratingText} by @${reviewerHandle}`
 	);
 	let socialDescription = $derived(
-		reviewText
+		reviewText || !ratingText
 			? `Read @${reviewerHandle}'s review of ${data.review.media.title}.`
-			: `See @${reviewerHandle}'s ${data.review.rating}/10 rating of ${data.review.media.title}.`
+			: `See @${reviewerHandle}'s ${ratingText} rating of ${data.review.media.title}.`
 	);
+	let imageAlt = $derived(
+		ratingText
+			? `@${reviewerHandle}'s ${ratingText} rating of ${data.review.media.title}`
+			: `@${reviewerHandle}'s review of ${data.review.media.title}`
+	);
+
+	function editEntry() {
+		reviewDialog.show(
+			{
+				creativeWorkType: data.review.media.creativeWorkType,
+				tmdbId: data.review.media.tmdbId,
+				title: data.review.media.title,
+				poster: data.mediaHeader?.item.poster ?? data.review.media.poster
+			},
+			{ entryUri: data.review.uri }
+		);
+	}
 
 	function formatRuntime(runtime: number | null) {
 		if (!runtime) return null;
@@ -128,19 +149,13 @@
 	<meta property="og:image" content={ogImageUrl} />
 	<meta property="og:image:width" content="1200" />
 	<meta property="og:image:height" content="630" />
-	<meta
-		property="og:image:alt"
-		content={`@${reviewerHandle}'s ${data.review.rating}/10 rating of ${data.review.media.title}`}
-	/>
+	<meta property="og:image:alt" content={imageAlt} />
 
 	<meta name="twitter:card" content="summary_large_image" />
 	<meta name="twitter:title" content={socialTitle} />
 	<meta name="twitter:description" content={socialDescription} />
 	<meta name="twitter:image" content={ogImageUrl} />
-	<meta
-		name="twitter:image:alt"
-		content={`@${reviewerHandle}'s ${data.review.rating}/10 rating of ${data.review.media.title}`}
-	/>
+	<meta name="twitter:image:alt" content={imageAlt} />
 </svelte:head>
 
 <main class="min-h-dvh bg-base-950 pb-16 text-base-50">
@@ -189,19 +204,32 @@
 					</span>
 				</a>
 
-				{#if createdAtLabel}
-					<time
-						datetime={data.review.createdAt}
-						title={createdAtTitle ?? undefined}
-						class="mt-3 block text-xs text-base-500"
-					>
-						{createdAtLabel}
-					</time>
-				{/if}
-
-				<div class="mt-3">
-					<Rating rating={data.review.rating} size="size-6" />
+				<div class="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-base-500">
+					{#if watchedLabel}
+						<span>
+							{data.review.isRevisit ? 'rewatched' : 'watched'}
+							<time datetime={watchedDate}>{watchedLabel}</time>
+						</span>
+					{/if}
+					{#if data.review.isRevisit}
+						<Icon img={Repeat} class="-ml-1.5 size-3.5" strokeWidth={1.8} aria-hidden="true" />
+					{/if}
+					{#if isOwner}
+						<button
+							type="button"
+							onclick={editEntry}
+							class="text-base-400 underline-offset-2 transition-colors hover:text-white hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
+						>
+							edit
+						</button>
+					{/if}
 				</div>
+
+				{#if data.review.rating > 0}
+					<div class="mt-3">
+						<Rating rating={data.review.rating} size="size-6" />
+					</div>
+				{/if}
 			</div>
 
 			<div class="mt-6">

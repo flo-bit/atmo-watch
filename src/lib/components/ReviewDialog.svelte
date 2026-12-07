@@ -1,51 +1,82 @@
 <script lang="ts">
 	import { invalidateAll } from '$app/navigation';
-	import { Modal, Button, Textarea, Checkbox } from '@atmo-dev/kit';
+	import { Modal, Button, Textarea, Checkbox, Input } from '@atmo-dev/kit';
 	import { untrack } from 'svelte';
+	import { localToday } from '$lib/diary';
 	import { posterUrl } from '$lib/images';
 	import { reviewDialog } from '$lib/review.svelte';
-	import { loadReviewDraft, saveReviewRecord } from '$lib/review-write.remote';
+	import { deleteLog, loadLogDraft, saveLog } from '$lib/review-write.remote';
 	import RatingInput from './RatingInput.svelte';
 
+	let watchedDate = $state(localToday());
+	let maxDate = $state(localToday());
+	let isRevisit = $state(false);
 	let rating = $state(0);
 	let review = $state('');
 	let containsSpoilers = $state(false);
-	let markAsWatched = $state(true);
+	let editingKind = $state<'review' | 'watched' | null>(null);
 	let loading = $state(false);
 	let saving = $state(false);
+	let deleting = $state(false);
+	let confirmDelete = $state(false);
 	let saved = $state(false);
-	let reviewError = $state('');
+	let logError = $state('');
+	let busy = $derived(loading || saving || deleting);
+	let editing = $derived(editingKind !== null);
+	// An existing review needs a rating or text; to remove both, delete the entry.
+	let canSave = $derived(
+		!busy &&
+			!saved &&
+			Boolean(watchedDate) &&
+			watchedDate <= maxDate &&
+			(editingKind !== 'review' || rating > 0 || Boolean(review.trim()))
+	);
 
 	$effect(() => {
 		const item = reviewDialog.item;
+		const entryUri = reviewDialog.entryUri;
 		if (!reviewDialog.open || !item) return;
 
+		const today = localToday();
+		watchedDate = today;
+		maxDate = today;
+		isRevisit = false;
 		rating = 0;
 		review = '';
 		containsSpoilers = false;
-		markAsWatched = true;
+		editingKind = null;
 		loading = true;
 		saving = false;
+		deleting = false;
+		confirmDelete = false;
 		saved = false;
-		reviewError = '';
+		logError = '';
 
 		let cancelled = false;
 		const request = untrack(() =>
-			loadReviewDraft({
-				creativeWorkType: item.creativeWorkType,
-				tmdbId: item.tmdbId
+			loadLogDraft({
+				media: { creativeWorkType: item.creativeWorkType, tmdbId: item.tmdbId },
+				...(entryUri ? { entryUri } : {})
 			})
 		);
 		void request
 			.then((draft) => {
-				if (cancelled || !draft) return;
-				rating = draft.rating;
-				review = draft.text;
-				containsSpoilers = draft.containsSpoilers;
-			})
-			.catch((cause) => {
 				if (cancelled) return;
-				reviewError = cause instanceof Error ? cause.message : 'Could not load your review.';
+				if (draft.entry) {
+					editingKind = draft.entry.kind;
+					if (draft.entry.watchedDate) watchedDate = draft.entry.watchedDate;
+					if (watchedDate > maxDate) maxDate = watchedDate;
+					isRevisit = draft.entry.isRevisit;
+					rating = draft.entry.rating;
+					review = draft.entry.text;
+					containsSpoilers = draft.entry.containsSpoilers;
+				} else {
+					isRevisit = draft.previouslyLogged;
+				}
+			})
+			.catch((cause: unknown) => {
+				if (cancelled) return;
+				logError = cause instanceof Error ? cause.message : 'Could not load this entry.';
 			})
 			.finally(() => {
 				if (!cancelled) loading = false;
@@ -58,14 +89,15 @@
 
 	function markChanged() {
 		saved = false;
-		reviewError = '';
+		confirmDelete = false;
+		logError = '';
 	}
 
 	function handleRatingShortcut(event: KeyboardEvent) {
-		if (!reviewDialog.open || loading || saving || event.metaKey || event.ctrlKey || event.altKey) {
+		if (!reviewDialog.open || busy || event.metaKey || event.ctrlKey || event.altKey) {
 			return;
 		}
-		if (!/^[1-9]$/.test(event.key)) return;
+		if (!/^[0-9]$/.test(event.key)) return;
 
 		const target = event.target;
 		if (
@@ -81,35 +113,64 @@
 		markChanged();
 	}
 
-	async function saveReview() {
+	function finish() {
+		saved = true;
+		void invalidateAll();
+		window.setTimeout(() => reviewDialog.hide(), 500);
+	}
+
+	async function save() {
 		const item = reviewDialog.item;
-		if (!item || rating === 0 || loading || saving) return;
+		if (!item || !canSave) return;
 
 		saving = true;
 		saved = false;
-		reviewError = '';
+		logError = '';
 
 		try {
-			const imageUrl = posterUrl(item.poster, 'w500');
-			await saveReviewRecord({
+			// Entries opened from the diary or a review carry the record's own poster
+			// (a CDN URL); only TMDB posters are sent, the server keeps the stored one.
+			const tmdbUrl = posterUrl(item.poster, 'w500');
+			const imageUrl = tmdbUrl?.startsWith('https://image.tmdb.org/t/p/') ? tmdbUrl : undefined;
+			await saveLog({
 				media: {
 					creativeWorkType: item.creativeWorkType,
 					tmdbId: item.tmdbId,
 					title: item.title,
 					...(imageUrl ? { posterUrl: imageUrl } : {})
 				},
+				...(reviewDialog.entryUri ? { entryUri: reviewDialog.entryUri } : {}),
+				watchedDate,
 				rating,
 				text: review,
 				containsSpoilers,
-				markAsWatched
+				isRevisit
 			});
-			saved = true;
-			void invalidateAll();
-			window.setTimeout(() => reviewDialog.hide(), 500);
+			finish();
 		} catch (cause) {
-			reviewError = cause instanceof Error ? cause.message : 'Could not save review.';
+			logError = cause instanceof Error ? cause.message : 'Could not save.';
 		} finally {
 			saving = false;
+		}
+	}
+
+	async function remove() {
+		const entryUri = reviewDialog.entryUri;
+		if (!entryUri || busy) return;
+		if (!confirmDelete) {
+			confirmDelete = true;
+			return;
+		}
+
+		deleting = true;
+		logError = '';
+		try {
+			await deleteLog({ entryUri });
+			finish();
+		} catch (cause) {
+			logError = cause instanceof Error ? cause.message : 'Could not delete.';
+		} finally {
+			deleting = false;
 		}
 	}
 </script>
@@ -118,7 +179,7 @@
 
 <Modal
 	bind:open={reviewDialog.open}
-	title="rate & review"
+	title={editing ? 'edit entry' : 'log'}
 	class="max-w-sm bg-base-950 p-5 sm:p-5 [&_h2]:text-sm [&>header]:mb-4"
 >
 	{#if reviewDialog.item}
@@ -136,13 +197,47 @@
 				<div class="min-w-0">
 					<div class="truncate font-semibold">{reviewDialog.item.title}</div>
 					<div
-						class:pointer-events-none={loading || saving}
-						class="mt-2"
-						aria-disabled={loading || saving}
+						class:pointer-events-none={busy}
+						class="mt-2 flex items-center gap-2"
+						aria-disabled={busy}
 					>
 						<RatingInput bind:value={rating} onchange={markChanged} />
+						{#if rating > 0}
+							<button
+								type="button"
+								onclick={() => {
+									rating = 0;
+									markChanged();
+								}}
+								class="text-xs text-base-500 transition-colors hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
+								aria-label="Clear rating"
+							>
+								clear
+							</button>
+						{/if}
 					</div>
 				</div>
+			</div>
+
+			<div class="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2">
+				<label class="flex items-center gap-2 text-xs text-base-300">
+					watched on
+					<Input
+						type="date"
+						bind:value={watchedDate}
+						oninput={markChanged}
+						max={maxDate}
+						min="1870-01-01"
+						required
+						disabled={busy}
+						class="h-8 w-auto bg-base-900 px-2 text-xs [color-scheme:dark]"
+					/>
+				</label>
+
+				<label class="flex w-fit cursor-pointer items-center gap-2 text-xs text-base-300">
+					<Checkbox bind:checked={isRevisit} onchange={markChanged} disabled={busy} />
+					rewatch
+				</label>
 			</div>
 
 			<label for="review-text" class="sr-only">Review</label>
@@ -150,46 +245,39 @@
 				id="review-text"
 				bind:value={review}
 				oninput={markChanged}
-				disabled={loading || saving}
+				disabled={busy}
 				rows={4}
 				maxlength={1000}
 				placeholder="write a review (optional)"
 				class="mt-4 resize-none bg-base-900 text-sm"
 			></Textarea>
 
-			<div class="mt-3 flex flex-wrap gap-x-5 gap-y-2">
-				<label class="flex w-fit cursor-pointer items-center gap-2 text-xs text-base-300">
-					<Checkbox
-						bind:checked={markAsWatched}
-						onchange={markChanged}
-						disabled={loading || saving}
-					/>
-					mark as watched
-				</label>
-
-				<label class="flex w-fit cursor-pointer items-center gap-2 text-xs text-base-300">
-					<Checkbox
-						bind:checked={containsSpoilers}
-						onchange={markChanged}
-						disabled={loading || saving}
-					/>
-					contains spoilers
-				</label>
-			</div>
+			<label class="mt-3 flex w-fit cursor-pointer items-center gap-2 text-xs text-base-300">
+				<Checkbox bind:checked={containsSpoilers} onchange={markChanged} disabled={busy} />
+				contains spoilers
+			</label>
 		</div>
 
-		{#if reviewError}
-			<p class="mt-3 text-sm text-red-300" role="alert">{reviewError}</p>
+		{#if logError}
+			<p class="mt-3 text-sm text-red-300" role="alert">{logError}</p>
 		{/if}
 
-		<Button
-			type="button"
-			onclick={saveReview}
-			disabled={rating === 0 || loading || saving || saved}
-			size="sm"
-			class="mt-4 w-full"
-		>
-			{loading ? 'loading…' : saving ? 'saving…' : saved ? 'saved' : 'save review'}
-		</Button>
+		<div class="mt-4 flex gap-2">
+			{#if editing}
+				<Button
+					type="button"
+					variant="secondary"
+					onclick={remove}
+					disabled={busy || saved}
+					size="sm"
+					class={confirmDelete ? 'text-red-300' : ''}
+				>
+					{deleting ? 'deleting…' : confirmDelete ? 'really delete?' : 'delete'}
+				</Button>
+			{/if}
+			<Button type="button" onclick={save} disabled={!canSave} size="sm" class="flex-1">
+				{loading ? 'loading…' : saving ? 'saving…' : saved ? 'saved' : editing ? 'save' : 'log'}
+			</Button>
+		</div>
 	{/if}
 </Modal>
