@@ -8,8 +8,16 @@ import * as v from 'valibot';
 import { contrail } from '$lib/contrail-client.server';
 import type { Main as ListRecord } from '$lib/contrail/types/types/social/popfeed/feed/list';
 import type { Main as ListItemRecord } from '$lib/contrail/types/types/social/popfeed/feed/listItem';
+import type * as ListItemRecords from '$lib/contrail/types/types/watch/atmo/listItem/listRecords';
 import { backdropUrl } from '$lib/images';
-import { defaultWatchedListName, isWatchedList } from '$lib/lists.server';
+import {
+	FAVORITE_SLOTS,
+	FAVORITES_LIST_NAME,
+	FAVORITES_LIST_TYPE,
+	isFavoritesList,
+	planFavorites
+} from '$lib/favorites';
+import { defaultWatchedListName, isWatchedList, orderListItems } from '$lib/lists.server';
 import { getReviewRecordMetadata } from '$lib/tmdb.server';
 
 const LIST_COLLECTION = 'social.popfeed.feed.list';
@@ -62,6 +70,10 @@ const createListWithItemSchema = v.object({
 	media: mediaSchema,
 	name: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(100)),
 	description: v.pipe(v.string(), v.trim(), v.maxLength(500))
+});
+
+const saveFavoritesSchema = v.object({
+	items: v.pipe(v.array(mediaSchema), v.maxLength(FAVORITE_SLOTS))
 });
 
 const setWatchedSchema = v.object({
@@ -318,7 +330,8 @@ async function createList(
 	did: Did,
 	name: string,
 	description: string,
-	listType?: string
+	listType?: string,
+	ordered = false
 ): Promise<StoredList> {
 	const response = await contrail.authenticated(client).post('com.atproto.repo.createRecord', {
 		input: {
@@ -331,7 +344,7 @@ async function createList(
 				...(description ? { description } : {}),
 				...(listType ? { listType } : {}),
 				createdAt: new Date().toISOString(),
-				ordered: false,
+				ordered,
 				tags: []
 			} as ListRecord
 		}
@@ -498,4 +511,112 @@ export const setWatchedStatus = command(setWatchedSchema, async ({ media, watche
 	}
 
 	return { watched };
+});
+
+async function loadListItems(did: Did, listUri: CanonicalResourceUri) {
+	const records: ListItemRecords.Record[] = [];
+	let cursor: string | undefined;
+
+	do {
+		const response = await contrail.get('watch.atmo.listItem.listRecords', {
+			params: { actor: did, listUri, cursor, limit: 200 }
+		});
+		if (!response.ok) error(response.status, 'Could not load your favorites');
+
+		records.push(...response.data.records);
+		cursor = response.data.cursor;
+	} while (cursor);
+
+	return records;
+}
+
+/**
+ * Sets the first four items of the person's ordered favorites list
+ * (`listType: "favorites"`), creating the list when they have none.
+ */
+export const saveFavorites = command(saveFavoritesSchema, async ({ items }) => {
+	const { client, did } = requireSession();
+	const listRecords = await loadRepoRecords(client, did, LIST_COLLECTION);
+	const existing =
+		listRecords.find(
+			(record) => (record.value as StoredListValue).listType === FAVORITES_LIST_TYPE
+		) ?? listRecords.find((record) => isFavoritesList(record.value as { name?: string }));
+	let list: StoredList;
+	let listValue: StoredListValue;
+	let listCid: string | undefined;
+	if (existing && isOwnedRecordUri(existing.uri, did, LIST_COLLECTION)) {
+		listValue = existing.value as StoredListValue;
+		listCid = existing.cid;
+		list = {
+			uri: existing.uri,
+			name: typeof listValue.name === 'string' ? listValue.name : FAVORITES_LIST_NAME,
+			listType: typeof listValue.listType === 'string' ? listValue.listType : FAVORITES_LIST_TYPE
+		};
+	} else {
+		list = await createList(client, did, FAVORITES_LIST_NAME, '', FAVORITES_LIST_TYPE, true);
+		const created = await client.get('com.atproto.repo.getRecord', {
+			params: {
+				repo: did,
+				collection: LIST_COLLECTION,
+				rkey: parseCanonicalResourceUri(list.uri).rkey
+			}
+		});
+		if (!created.ok) error(created.status, 'Could not load your favorites');
+		listValue = created.data.value as StoredListValue;
+		listCid = created.data.cid;
+	}
+
+	const currentRecords = orderListItems(
+		await loadListItems(did, list.uri),
+		Array.isArray(listValue.itemOrder) ? (listValue.itemOrder as string[]) : undefined
+	);
+	const current = currentRecords.flatMap((record) => {
+		const tmdbId = Number(record.value.identifiers?.tmdbId);
+		const type = record.value.creativeWorkType;
+		return (type === 'movie' || type === 'tv_show') && Number.isSafeInteger(tmdbId) && tmdbId > 0
+			? [{ uri: record.uri, creativeWorkType: type, tmdbId }]
+			: [];
+	});
+	const plan = planFavorites(current, items);
+
+	// Only new titles need metadata and a poster upload.
+	const additions = plan.create.map((media) =>
+		items.find(
+			(item) => item.creativeWorkType === media.creativeWorkType && item.tmdbId === media.tmdbId
+		)!
+	);
+	const prepared = await Promise.all(additions.map((media) => prepareListItem(client, media)));
+	const created: string[] = [];
+	for (const [index, media] of additions.entries()) {
+		created.push(await createListItem(client, did, list, media, prepared[index]));
+	}
+	const itemOrder = plan.order.map((uri) => uri ?? created.shift() ?? '').filter(Boolean);
+
+	const putResponse = await contrail.authenticated(client).post('com.atproto.repo.putRecord', {
+		input: {
+			repo: did,
+			collection: LIST_COLLECTION,
+			rkey: parseCanonicalResourceUri(list.uri).rkey,
+			record: { ...listValue, $type: LIST_COLLECTION, ordered: true, itemOrder } as ListRecord,
+			...(listCid ? { swapRecord: listCid } : {})
+		}
+	});
+	if (!putResponse.ok) {
+		error(putResponse.status, responseMessage(putResponse.data, 'Could not save your favorites'));
+	}
+
+	const removed = new Set(plan.remove);
+	await deleteListItems(
+		client,
+		did,
+		currentRecords
+			.filter((record) => removed.has(record.uri))
+			.map((record) => ({
+				cid: record.cid,
+				rkey: parseCanonicalResourceUri(record.uri as CanonicalResourceUri).rkey,
+				value: record.value as StoredListItemValue
+			}))
+	);
+
+	return { uri: list.uri };
 });

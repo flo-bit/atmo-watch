@@ -202,14 +202,14 @@
 						{/if}
 					</span>
 				{/if}
-				{#if compact && text}
+				{#if compact && text && review.rating > 0}
 					<div class="mt-2">
 						<Rating rating={review.rating} size="size-4" />
 					</div>
 				{/if}
 			</div>
 
-			{#if text && !compact}
+			{#if text && !compact && review.rating > 0}
 				<Rating rating={review.rating} size="size-3.5" />
 			{/if}
 		</header>

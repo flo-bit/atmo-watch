@@ -1,6 +1,11 @@
 import { getDialect, recordsTableName, type ContrailConfig } from '@atmo-dev/contrail';
 import { communityPresenceResponse } from './server/contrail/community-presence';
 import { diaryResponse } from './server/contrail/diary';
+import {
+	profileFilmsResponse,
+	profileStatsResponse,
+	profileWatchlistResponse
+} from './server/contrail/profile';
 import { ratingSummaryResponse, topRatedResponse } from './server/contrail/ratings';
 
 type RandomVideoRow = {
@@ -100,6 +105,8 @@ export const config: ContrailConfig = {
 			},
 			queries: {
 				getCommunityPresence: communityPresenceResponse,
+				getProfileFilms: profileFilmsResponse,
+				getProfileStats: profileStatsResponse,
 				getTopRated: (db) => topRatedResponse(db),
 				getRatingSummary: ratingSummaryResponse,
 				listDiary: diaryResponse
@@ -155,6 +162,9 @@ export const config: ContrailConfig = {
 				'identifiers.tmdbTvSeriesId': {},
 				status: {},
 				addedAt: { type: 'range' }
+			},
+			queries: {
+				getProfileWatchlist: profileWatchlistResponse
 			},
 			references: {
 				list: {

@@ -309,14 +309,17 @@ export async function getProfileReviewsPage({
 	actor,
 	cursor,
 	limit,
-	viewerDid
+	viewerDid,
+	written = false
 }: {
 	actor: ActorIdentifier;
 	cursor?: string;
 	limit: number;
 	viewerDid?: Did | null;
+	/** Only reviews with text. */
+	written?: boolean;
 }): Promise<ReviewFeedPage> {
-	const response = await contrail.get(REVIEW_LIST_METHOD, {
+	const response = await contrail.get(written ? WRITTEN_REVIEW_LIST_METHOD : REVIEW_LIST_METHOD, {
 		params: {
 			actor,
 			cursor,
