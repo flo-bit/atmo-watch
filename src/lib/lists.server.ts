@@ -1,5 +1,6 @@
 import { getAtprotoCdnImageUrl } from '$lib/atproto/images';
 import { contrail } from '$lib/contrail-client.server';
+import { isLikedList } from '$lib/liked';
 import type * as ListRecords from '$lib/contrail/types/types/watch/atmo/list/listRecords';
 import type * as ListItemRecords from '$lib/contrail/types/types/watch/atmo/listItem/listRecords';
 import type {
@@ -161,9 +162,10 @@ export async function getProfileMediaLists(
 	records?: ListRecords.Record[]
 ): Promise<MediaListModel[]> {
 	const lists = records ?? (await getActorLists(author.did));
-	return lists.map(
-		(record) => buildList(record, record.items ?? [], author, record.itemsCount ?? 0).list
-	);
+	// Liked films are not a list people curate; they show apart from the Lists tab.
+	return lists
+		.filter((record) => !isLikedList(record.value))
+		.map((record) => buildList(record, record.items ?? [], author, record.itemsCount ?? 0).list);
 }
 
 export async function getMediaListPage({

@@ -18,6 +18,7 @@ import {
 	pickFavoritesList,
 	planFavorites
 } from '$lib/favorites';
+import { isLikedList, LIKED_LIST_NAME, LIKED_LIST_TYPE } from '$lib/liked';
 import { defaultWatchedListName, isWatchedList, orderListItems } from '$lib/lists.server';
 import { getReviewRecordMetadata } from '$lib/tmdb.server';
 
@@ -82,6 +83,11 @@ const setWatchedSchema = v.object({
 	watched: v.boolean()
 });
 
+const setLikedSchema = v.object({
+	media: mediaSchema,
+	liked: v.boolean()
+});
+
 type RepoRecord = {
 	uri: string;
 	cid: string;
@@ -116,8 +122,10 @@ type StoredListItem = {
 };
 
 export type MediaListState = {
+	/** The person's own lists, without the Liked list (that is `liked`). */
 	lists: Array<{ uri: string; name: string; selected: boolean }>;
 	watched: boolean;
+	liked: boolean;
 };
 
 type PreparedListItem = {
@@ -434,14 +442,18 @@ function toMediaListState(
 	const watchedListUris = new Set(
 		lists.filter((list) => isWatchedList(list, creativeWorkType)).map((list) => list.uri)
 	);
+	const likedListUris = new Set(lists.filter(isLikedList).map((list) => list.uri));
 
 	return {
-		lists: lists.map((list) => ({
-			uri: list.uri,
-			name: list.name,
-			selected: selectedUris.has(list.uri)
-		})),
-		watched: items.some((item) => watchedListUris.has(item.value.listUri as CanonicalResourceUri))
+		lists: lists
+			.filter((list) => !isLikedList(list))
+			.map((list) => ({
+				uri: list.uri,
+				name: list.name,
+				selected: selectedUris.has(list.uri)
+			})),
+		watched: items.some((item) => watchedListUris.has(item.value.listUri as CanonicalResourceUri)),
+		liked: items.some((item) => likedListUris.has(item.value.listUri as CanonicalResourceUri))
 	};
 }
 
@@ -512,6 +524,37 @@ export const setWatchedStatus = command(setWatchedSchema, async ({ media, watche
 	}
 
 	return { watched };
+});
+
+/** The person's Liked list (`listType: "liked"`), created on first use. */
+async function ensureLikedList(client: Client, did: Did, lists?: StoredList[]) {
+	const own = lists ?? toStoredLists(await loadRepoRecords(client, did, LIST_COLLECTION), did);
+	return (
+		own.find(isLikedList) ?? (await createList(client, did, LIKED_LIST_NAME, '', LIKED_LIST_TYPE))
+	);
+}
+
+/**
+ * Likes or unlikes a title: adds it to the Liked list (creating the list on
+ * first use) or removes it from every Liked list.
+ */
+export const setLikedStatus = command(setLikedSchema, async ({ media, liked }) => {
+	const { client, did } = requireSession();
+	const { lists, items } = await loadMediaListData(client, did, media);
+	const likedListUris = new Set(lists.filter(isLikedList).map((list) => list.uri));
+	const matchingItems = items.filter(
+		(item) =>
+			likedListUris.has(item.value.listUri as CanonicalResourceUri) && isMediaItem(item, media)
+	);
+
+	if (liked && matchingItems.length === 0) {
+		const list = await ensureLikedList(client, did, lists);
+		await createListItem(client, did, list, media, await prepareListItem(client, media));
+	} else if (!liked && matchingItems.length > 0) {
+		await deleteListItems(client, did, matchingItems);
+	}
+
+	return { liked };
 });
 
 async function loadListItems(did: Did, listUri: CanonicalResourceUri) {
