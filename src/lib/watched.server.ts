@@ -108,12 +108,13 @@ export async function getActorLibrary(did: Did) {
 	}
 
 	const ratings = reviews.status === 'fulfilled' ? reviews.value : [];
-	const rated = unique(ratings.map((entry) => entry.media));
+	// Rating 0 is a written review without a rating: watched, but not rated.
+	const rated = unique(ratings.filter((entry) => entry.rating > 0).map((entry) => entry.media));
 	const liked = unique(
 		ratings.filter((entry) => entry.rating >= LIKED_RATING).map((entry) => entry.media)
 	);
 	const listMedia = lists.status === 'fulfilled' ? lists.value : { watched: [], watchlist: [] };
-	const watched = new Set([...listMedia.watched, ...rated.map(mediaKey)]);
+	const watched = new Set([...listMedia.watched, ...ratings.map((entry) => mediaKey(entry.media))]);
 
 	return {
 		watched,

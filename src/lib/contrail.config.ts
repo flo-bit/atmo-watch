@@ -143,7 +143,7 @@ export const config: ContrailConfig = {
 							      AND CAST(${recordTmdbId} AS TEXT) NOT GLOB '*[^0-9]*'
 							      AND CAST(${recordTmdbId} AS INTEGER) BETWEEN 1 AND 2147483647
 							      AND TYPEOF(${rating}) IN ('integer', 'real')
-							      AND CAST(${rating} AS REAL) BETWEEN 0 AND 10
+							      AND CAST(${rating} AS REAL) BETWEEN 1 AND 10
 							 ), deduplicated AS (
 							   SELECT creative_work_type,
 							          tmdb_id,
@@ -220,7 +220,7 @@ export const config: ContrailConfig = {
 							   AND r.record IS NOT NULL
 							   AND ${workType} = ?
 							   AND ${recordTmdbId} = ?
-							   AND CAST(${rating} AS REAL) BETWEEN 0 AND 10`
+							   AND CAST(${rating} AS REAL) BETWEEN 1 AND 10`
 						)
 						.bind(creativeWorkType, String(tmdbId))
 						.all<RatingSummaryRow>();
