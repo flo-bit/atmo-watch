@@ -1,4 +1,4 @@
-import { parseCsvRecords } from './csv';
+import { parseCsv, parseCsvRecords } from './csv';
 import { readZipTextFiles } from './zip';
 
 /** A film as Letterboxd names it: title plus release year. */
@@ -17,12 +17,28 @@ export type LetterboxdLog = LetterboxdFilm & {
 export type LetterboxdDated = LetterboxdFilm & { date: string };
 export type LetterboxdRating = LetterboxdDated & { rating: number };
 
+export type LetterboxdListFilm = LetterboxdFilm & { position: number; note: string; uri: string };
+
+export type LetterboxdList = {
+	name: string;
+	description: string;
+	tags: string[];
+	/** YYYY-MM-DD the list was made. */
+	date: string;
+	films: LetterboxdListFilm[];
+};
+
 export type LetterboxdExport = {
 	logs: LetterboxdLog[];
 	ratings: LetterboxdRating[];
 	watched: LetterboxdDated[];
 	watchlist: LetterboxdDated[];
-	likes: number;
+	liked: LetterboxdDated[];
+	/** The profile's favourite films, in order, found by their URI elsewhere in the export. */
+	favorites: LetterboxdFilm[];
+	/** Favourite film URIs that appear nowhere else in the export. */
+	unresolvedFavorites: string[];
+	lists: LetterboxdList[];
 };
 
 const FILES = [
@@ -31,8 +47,21 @@ const FILES = [
 	'ratings.csv',
 	'watched.csv',
 	'watchlist.csv',
-	'likes/films.csv'
+	'likes/films.csv',
+	'profile.csv'
 ];
+
+/** Letterboxd's copies of deleted and orphaned entries; never imported. */
+const IGNORED_FOLDERS = new Set(['deleted', 'orphaned']);
+
+function isIgnored(path: string) {
+	return path.split('/').some((part) => IGNORED_FOLDERS.has(part));
+}
+
+/** `lists/<slug>.csv` at the root or inside one folder. */
+function isListFile(path: string) {
+	return !isIgnored(path) && /^(?:[^/]+\/)?lists\/[^/]+\.csv$/.test(path);
+}
 
 export class LetterboxdExportError extends Error {}
 
@@ -82,9 +111,58 @@ function dated(rows: Record<string, string>[]) {
 	});
 }
 
+function filmUri(row: Record<string, string>) {
+	return (row['Letterboxd URI'] ?? row['URL'] ?? '').trim();
+}
+
+/**
+ * One `lists/<slug>.csv`: a version line, the list's own header and row,
+ * then `Position,Name,Year,URL,Description` with one row per film.
+ */
+export function parseLetterboxdList(text: string): LetterboxdList | null {
+	const rows = parseCsv(text).map((cells) => cells.map((cell) => cell.trim()));
+	const listHeader = rows.findIndex((cells) => cells[0] === 'Date' && cells.includes('Name'));
+	const filmHeader = rows.findIndex((cells) => cells[0] === 'Position');
+	if (listHeader < 0 || filmHeader < 0) return null;
+
+	const record = (header: string[], cells: string[]) =>
+		Object.fromEntries(header.map((key, index) => [key, cells[index] ?? '']));
+	const meta = record(rows[listHeader], rows[listHeader + 1] ?? []);
+	const name = meta['Name']?.trim();
+	if (!name) return null;
+
+	const seen = new Set<string>();
+	const films = rows.slice(filmHeader + 1).flatMap((cells, index): LetterboxdListFilm[] => {
+		const row = record(rows[filmHeader], cells);
+		const base = film(row);
+		if (!base || seen.has(filmKey(base))) return [];
+		seen.add(filmKey(base));
+		const position = Number(row['Position']);
+		return [
+			{
+				...base,
+				position: Number.isFinite(position) ? position : index + 1,
+				note: row['Description']?.trim() ?? '',
+				uri: filmUri(row)
+			}
+		];
+	});
+	films.sort((left, right) => left.position - right.position);
+
+	return {
+		name,
+		description: meta['Description']?.trim() ?? '',
+		tags: parseTags(meta['Tags']),
+		date: parseDate(meta['Date']) ?? new Date().toISOString().slice(0, 10),
+		films
+	};
+}
+
 /** Finds files whether the zip has them at the root or inside one folder. */
 function pick(files: Map<string, string>, name: string) {
+	if (files.has(name)) return files.get(name);
 	for (const [path, content] of files) {
+		if (isIgnored(path)) continue;
 		if (path === name || path.endsWith(`/${name}`)) {
 			const depth = path.split('/').length - name.split('/').length;
 			if (depth <= 1) return content;
@@ -159,27 +237,62 @@ export function parseLetterboxdFiles(files: Map<string, string>): LetterboxdExpo
 		}
 	}
 
-	const ratings = read('ratings.csv').flatMap((row): LetterboxdRating[] => {
+	// Film URIs (boxd.it short links) from the files that use them; diary and
+	// reviews link to the diary entry instead.
+	const byFilmUri = new Map<string, LetterboxdFilm>();
+	const remember = (rows: Record<string, string>[]) => {
+		for (const row of rows) {
+			const base = film(row);
+			const uri = filmUri(row);
+			if (base && uri && !byFilmUri.has(uri)) byFilmUri.set(uri, base);
+		}
+		return rows;
+	};
+
+	const lists: LetterboxdList[] = [];
+	for (const [path, content] of [...files].sort(([left], [right]) => left.localeCompare(right))) {
+		if (!isListFile(path)) continue;
+		const list = parseLetterboxdList(content);
+		if (!list) continue;
+		for (const entry of list.films) {
+			if (entry.uri && !byFilmUri.has(entry.uri)) {
+				byFilmUri.set(entry.uri, { name: entry.name, year: entry.year });
+			}
+		}
+		lists.push(list);
+	}
+
+	const ratings = remember(read('ratings.csv')).flatMap((row): LetterboxdRating[] => {
 		const base = film(row);
 		const date = parseDate(row['Date']);
 		const rating = parseRating(row['Rating']);
 		return base && date && rating ? [{ ...base, date, rating }] : [];
 	});
 
-	return {
-		logs,
-		ratings,
-		watched: dated(read('watched.csv')),
-		watchlist: dated(read('watchlist.csv')),
-		likes: read('likes/films.csv').length
-	};
+	const watched = dated(remember(read('watched.csv')));
+	const watchlist = dated(remember(read('watchlist.csv')));
+	const liked = dated(remember(read('likes/films.csv')));
+
+	const favorites: LetterboxdFilm[] = [];
+	const unresolvedFavorites: string[] = [];
+	const favoriteUris = (read('profile.csv')[0]?.['Favorite Films'] ?? '')
+		.split(/[\s,]+/)
+		.filter(Boolean);
+	for (const uri of new Set(favoriteUris)) {
+		const match = byFilmUri.get(uri);
+		if (match) favorites.push(match);
+		else unresolvedFavorites.push(uri);
+	}
+
+	return { logs, ratings, watched, watchlist, liked, favorites, unresolvedFavorites, lists };
 }
 
 export async function readLetterboxdExport(data: ArrayBuffer | Uint8Array) {
 	let files: Map<string, string>;
 	try {
-		files = await readZipTextFiles(data, (path) =>
-			FILES.some((name) => path === name || path.endsWith(`/${name}`))
+		files = await readZipTextFiles(
+			data,
+			(path) => isListFile(path) || FILES.some((name) => path === name || path.endsWith(`/${name}`))
 		);
 	} catch {
 		throw new LetterboxdExportError('Could not open this file. Pick the .zip from Letterboxd.');

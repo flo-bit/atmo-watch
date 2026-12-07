@@ -21,7 +21,7 @@ it('sends the intended watched value without depending on a parent prop update',
 	const { rerender } = render(WatchedButton, {
 		item,
 		did: 'did:plc:viewer',
-		state: { lists: [], watched: false },
+		state: { lists: [], watched: false, liked: false },
 		onStateChange
 	});
 	const button = page.getByRole('button', { name: 'Mark as watched', exact: true });
@@ -34,7 +34,7 @@ it('sends the intended watched value without depending on a parent prop update',
 	expect(button.element().getAttribute('data-slot')).toBeNull();
 
 	request.mockResolvedValue({ watched: false });
-	await rerender({ state: { lists: [], watched: true } });
+	await rerender({ state: { lists: [], watched: true, liked: false } });
 	const undo = page.getByRole('button', { name: 'Mark as unwatched', exact: true });
 	await expect.element(undo).toHaveAttribute('aria-pressed', 'true');
 	await undo.click();
@@ -48,7 +48,7 @@ it('rolls back an optimistic update when saving fails', async () => {
 	render(WatchedButton, {
 		item,
 		did: 'did:plc:viewer',
-		state: { lists: [], watched: false },
+		state: { lists: [], watched: false, liked: false },
 		onStateChange
 	});
 	await page.getByRole('button', { name: 'Mark as watched', exact: true }).click();

@@ -32,6 +32,14 @@ const mediaEntries = {
 	date: dateSchema
 };
 
+const MAX_LIST_ITEMS = 10_000;
+const listRefSchema = v.object({
+	name: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(100)),
+	date: dateSchema,
+	listType: v.optional(v.literal('favorites')),
+	uri: v.optional(v.pipe(v.string(), v.maxLength(500)))
+});
+
 const itemSchema = v.variant('kind', [
 	v.object({
 		kind: v.literal('review'),
@@ -41,7 +49,28 @@ const itemSchema = v.variant('kind', [
 		text: v.pipe(v.string(), v.maxLength(100_000)),
 		tags: v.pipe(v.array(v.pipe(v.string(), v.maxLength(200))), v.maxLength(100))
 	}),
-	v.object({ kind: v.picklist(['watched', 'watchlist']), ...mediaEntries })
+	v.object({ kind: v.picklist(['watched', 'watchlist', 'liked']), ...mediaEntries }),
+	v.object({
+		kind: v.literal('list'),
+		list: listRefSchema,
+		description: v.pipe(v.string(), v.maxLength(500)),
+		tags: v.pipe(v.array(v.pipe(v.string(), v.maxLength(50))), v.maxLength(100)),
+		itemOrder: v.pipe(
+			v.array(
+				v.union([
+					v.pipe(v.number(), v.integer(), v.minValue(1)),
+					v.pipe(v.string(), v.startsWith('at://'), v.maxLength(500))
+				])
+			),
+			v.maxLength(MAX_LIST_ITEMS)
+		)
+	}),
+	v.object({
+		kind: v.literal('listItem'),
+		...mediaEntries,
+		list: listRefSchema,
+		note: v.pipe(v.string(), v.maxLength(5000))
+	})
 ]);
 
 export const matchLetterboxdFilms = command(

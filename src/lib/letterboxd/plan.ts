@@ -1,5 +1,7 @@
 import { filmKey, type LetterboxdExport, type LetterboxdFilm } from './export';
 
+export const FAVORITES_LIST = { name: 'Favorites', listType: 'favorites' } as const;
+
 export const MATCH_BATCH_SIZE = 20;
 /** applyWrites allows more, but small batches keep progress fine-grained and under PDS write limits. */
 export const IMPORT_BATCH_SIZE = 25;
@@ -26,7 +28,7 @@ export type ImportReview = {
 };
 
 export type ImportListItem = {
-	kind: 'watched' | 'watchlist';
+	kind: 'watched' | 'watchlist' | 'liked';
 	tmdbId: number;
 	title: string;
 	posterUrl?: string;
@@ -34,7 +36,52 @@ export type ImportListItem = {
 	date: string;
 };
 
-export type ImportItem = ImportReview | ImportListItem;
+/**
+ * Which list an imported list or its items belong to: an existing list
+ * (`uri`), or a new one whose record key comes from the name and date.
+ */
+export type ImportListRef = {
+	name: string;
+	/** YYYY-MM-DD the list was made. */
+	date: string;
+	/** Only the favourites list has a type; imported lists have none. */
+	listType?: typeof FAVORITES_LIST.listType;
+	uri?: string;
+};
+
+/** Creates a list, or sets the order of an existing one that gets new films. */
+export type ImportListRecord = {
+	kind: 'list';
+	list: ImportListRef;
+	description: string;
+	tags: string[];
+	/** Item URIs, or the TMDB id of an item this import creates. */
+	itemOrder: Array<string | number>;
+};
+
+/** A film in an imported list (or the favourites). */
+export type ImportListEntry = {
+	kind: 'listItem';
+	list: ImportListRef;
+	tmdbId: number;
+	title: string;
+	posterUrl?: string;
+	/** The list's date. */
+	date: string;
+	note: string;
+};
+
+export type ImportItem = ImportReview | ImportListItem | ImportListRecord | ImportListEntry;
+
+/** A list the person already has, with its movies by TMDB id. */
+export type ExistingList = {
+	uri: string;
+	name: string;
+	listType?: string;
+	itemOrder?: string[];
+	/** tmdbId → item URI */
+	items: Record<string, string>;
+};
 
 /** What the person already has, so a re-run skips it. */
 export type ExistingState = {
@@ -44,7 +91,13 @@ export type ExistingState = {
 	watched: string[];
 	/** tmdbIds already in the watchlist. */
 	watchlist: string[];
+	/** tmdbIds already in the Liked list. */
+	liked?: string[];
+	/** The favourites list and lists without a list type. */
+	lists?: ExistingList[];
 };
+
+export type ListSummary = { name: string; added: number; total: number; existing: boolean };
 
 export type ImportPlan = {
 	items: ImportItem[];
@@ -54,10 +107,16 @@ export type ImportPlan = {
 		reviews: number;
 		watched: number;
 		watchlist: number;
+		liked: number;
 		existing: number;
 	};
+	/** Favourites to add, or `skipped` when the person already has some. */
+	favorites: { added: number; skipped: boolean };
+	/** Favourite film links that appear nowhere else in the export. */
+	unresolvedFavorites: string[];
+	/** Lists that get new films. */
+	lists: ListSummary[];
 	unmatched: LetterboxdFilm[];
-	likes: number;
 };
 
 export function reviewKey(tmdbId: number | string, date: string) {
@@ -67,7 +126,15 @@ export function reviewKey(tmdbId: number | string, date: string) {
 /** Every distinct film in the export, for matching. */
 export function exportFilms(data: LetterboxdExport): LetterboxdFilm[] {
 	const films = new Map<string, LetterboxdFilm>();
-	for (const film of [...data.logs, ...data.ratings, ...data.watched, ...data.watchlist]) {
+	for (const film of [
+		...data.logs,
+		...data.ratings,
+		...data.watched,
+		...data.watchlist,
+		...data.liked,
+		...data.favorites,
+		...data.lists.flatMap((list) => list.films)
+	]) {
 		const key = filmKey(film);
 		if (!films.has(key)) films.set(key, { name: film.name, year: film.year });
 	}
@@ -86,22 +153,37 @@ export function toTenPointRating(stars: number | null) {
  *   row without text only marks the film as watched
  * - a rated film without a diary row is one review dated when it was rated
  * - a watched film without a diary row or rating is a watched list item
- * - the watchlist becomes watchlist items
+ * - the watchlist becomes watchlist items, liked films items in the Liked list
+ * - the profile's favourite films fill the favourites list, if it is empty
+ * - each list becomes an ordered list; one with the same name gets only the
+ *   films it is missing
  * Films in `skip`, unmatched films, and anything in `existing` are left out.
  */
 export function planImport(
 	data: LetterboxdExport,
 	matches: Record<string, FilmMatch | null>,
 	existing: ExistingState = { reviews: [], watched: [], watchlist: [] },
-	skip: ReadonlySet<string> = new Set()
+	skip: ReadonlySet<string> = new Set(),
+	today = new Date().toISOString().slice(0, 10)
 ): ImportPlan {
 	const items: ImportItem[] = [];
 	const unmatched = new Map<string, LetterboxdFilm>();
 	const reviews = new Set(existing.reviews);
-	const watched = new Set(existing.watched);
-	const watchlist = new Set(existing.watchlist);
+	const seenIn = {
+		watched: new Set(existing.watched),
+		watchlist: new Set(existing.watchlist),
+		liked: new Set(existing.liked ?? [])
+	};
 	const logged = new Set<string>();
-	const counts = { diary: 0, ratings: 0, reviews: 0, watched: 0, watchlist: 0, existing: 0 };
+	const counts = {
+		diary: 0,
+		ratings: 0,
+		reviews: 0,
+		watched: 0,
+		watchlist: 0,
+		liked: 0,
+		existing: 0
+	};
 
 	function resolve(film: LetterboxdFilm) {
 		const key = filmKey(film);
@@ -127,7 +209,7 @@ export function planImport(
 	}
 
 	function addListItem(item: ImportListItem) {
-		const seen = item.kind === 'watched' ? watched : watchlist;
+		const seen = seenIn[item.kind];
 		const id = String(item.tmdbId);
 		if (seen.has(id)) {
 			counts.existing++;
@@ -206,5 +288,118 @@ export function planImport(
 		});
 	}
 
-	return { items, counts, unmatched: [...unmatched.values()], likes: data.likes };
+	for (const entry of data.liked) {
+		const match = resolve(entry);
+		if (!match) continue;
+		addListItem({
+			kind: 'liked',
+			tmdbId: match.tmdbId,
+			title: match.title,
+			posterUrl: match.posterUrl,
+			date: entry.date
+		});
+	}
+
+	/**
+	 * Adds the films a list is missing. A new list gets the films in order;
+	 * an existing one keeps its order and gets the new films at the end.
+	 */
+	function addList(
+		ref: ImportListRef,
+		films: (LetterboxdFilm & { note?: string })[],
+		current: ExistingList | undefined,
+		meta: { description: string; tags: string[] }
+	) {
+		const list: ImportListRef = current ? { ...ref, uri: current.uri } : ref;
+		const entries: ImportListEntry[] = [];
+		const order: Array<string | number> = [];
+		const ids = new Set<string>();
+		for (const film of films) {
+			const match = resolve(film);
+			if (!match || ids.has(String(match.tmdbId))) continue;
+			ids.add(String(match.tmdbId));
+			const have = current?.items[String(match.tmdbId)];
+			if (have) {
+				order.push(have);
+				continue;
+			}
+			order.push(match.tmdbId);
+			entries.push({
+				kind: 'listItem',
+				list,
+				tmdbId: match.tmdbId,
+				title: match.title,
+				...(match.posterUrl ? { posterUrl: match.posterUrl } : {}),
+				date: list.date,
+				note: film.note ?? ''
+			});
+		}
+		counts.existing += ids.size - entries.length;
+		if (entries.length === 0) return 0;
+
+		if (!current) {
+			items.push({ kind: 'list', list, ...meta, itemOrder: order });
+		} else if (current.itemOrder?.length) {
+			const itemOrder = [...current.itemOrder, ...entries.map((entry) => entry.tmdbId)];
+			items.push({ kind: 'list', list, ...meta, itemOrder });
+		} else if (Object.keys(current.items).length === 0) {
+			items.push({ kind: 'list', list, ...meta, itemOrder: order });
+		}
+		// An existing list without an order keeps having none.
+		items.push(...entries);
+		return entries.length;
+	}
+
+	const favorites = { added: 0, skipped: false };
+	if (data.favorites.length > 0) {
+		const current = existing.lists?.find((list) => list.listType === FAVORITES_LIST.listType);
+		const have = Object.keys(current?.items ?? {});
+		if (have.length > 0) {
+			// Already the same films (a re-run): nothing to say. Otherwise keep theirs.
+			const same = data.favorites.every((film) => {
+				const match = matches[filmKey(film)];
+				return !match || have.includes(String(match.tmdbId));
+			});
+			if (same) counts.existing += data.favorites.length;
+			else favorites.skipped = true;
+		} else {
+			favorites.added = addList({ ...FAVORITES_LIST, date: today }, data.favorites, current, {
+				description: '',
+				tags: []
+			});
+		}
+	}
+
+	// Two Letterboxd lists with the same name become one list here.
+	const byName = new Map<string, (typeof data.lists)[number]>();
+	for (const list of data.lists) {
+		const key = list.name.trim().slice(0, 100);
+		const same = byName.get(key);
+		if (same) byName.set(key, { ...same, films: [...same.films, ...list.films] });
+		else byName.set(key, list);
+	}
+
+	const lists: ListSummary[] = [];
+	for (const list of byName.values()) {
+		const name = list.name.slice(0, 100);
+		const current = existing.lists?.find(
+			(candidate) => !candidate.listType && candidate.name.trim() === name.trim()
+		);
+		const added = addList({ name, date: list.date }, list.films, current, {
+			description: list.description.slice(0, 500),
+			tags: list.tags
+		});
+		if (added > 0) {
+			lists.push({ name, added, total: list.films.length, existing: Boolean(current) });
+		}
+	}
+
+	return {
+		items,
+		counts,
+		favorites,
+		unresolvedFavorites: data.unresolvedFavorites,
+		lists,
+		unmatched: [...unmatched.values()]
+	};
 }

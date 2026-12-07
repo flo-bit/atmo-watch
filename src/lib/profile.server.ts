@@ -2,6 +2,7 @@ import type { Did } from '@atcute/lexicons';
 import { getAtprotoCdnImageUrl } from '$lib/atproto/images';
 import { contrail } from '$lib/contrail-client.server';
 import { FAVORITE_SLOTS, pickFavoritesList } from '$lib/favorites';
+import { isLikedList } from '$lib/liked';
 import { getActorLists, getListItems, listItemToMedia, orderListItems } from '$lib/lists.server';
 import type { MediaSummary } from '$lib/types';
 import type { ProfileFilmSort } from '$lib/profile';
@@ -80,4 +81,22 @@ export async function getProfileFavorites(
 
 	const items = orderListItems(await getListItems(list.uri), list.value.itemOrder);
 	return items.flatMap((item) => listItemToMedia(item) ?? []).slice(0, FAVORITE_SLOTS);
+}
+
+/** One page of the person's liked films, newest first. */
+export async function getProfileLiked(
+	lists: Awaited<ReturnType<typeof getActorLists>>,
+	page: number
+) {
+	const list = lists.find((record) => isLikedList(record.value));
+	if (!list) return { items: [], hasMore: false };
+
+	const items = orderListItems(await getListItems(list.uri), undefined).flatMap(
+		(item) => listItemToMedia(item) ?? []
+	);
+	const start = (page - 1) * PROFILE_PAGE_SIZE;
+	return {
+		items: items.slice(start, start + PROFILE_PAGE_SIZE),
+		hasMore: items.length > start + PROFILE_PAGE_SIZE
+	};
 }

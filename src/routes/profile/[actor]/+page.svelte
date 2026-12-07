@@ -20,6 +20,7 @@
 		{ value: 'diary', label: 'Diary' },
 		{ value: 'reviews', label: 'Reviews' },
 		{ value: 'watchlist', label: 'Watchlist' },
+		{ value: 'liked', label: 'Liked' },
 		{ value: 'lists', label: 'Lists' }
 	];
 	const sorts: Array<{ value: ProfileFilmSort; label: string }> = [
@@ -263,6 +264,19 @@
 					<p class="mt-6 text-sm text-base-400">Nothing on the watchlist yet.</p>
 				{:else}
 					<p class="mt-6 text-sm text-red-300">Could not load the watchlist.</p>
+				{/if}
+			{:else if data.tab === 'liked'}
+				{#if data.liked && (data.liked.items.length > 0 || data.page > 1)}
+					<div class="mt-6 grid grid-cols-3 gap-x-3 gap-y-5 sm:grid-cols-5 sm:gap-x-4">
+						{#each data.liked.items as item (mediaKey(item))}
+							<ItemCard {item} showTitle={false} />
+						{/each}
+					</div>
+					{@render pager(data.liked.hasMore)}
+				{:else if data.liked}
+					<p class="mt-6 text-sm text-base-400">No liked films yet.</p>
+				{:else}
+					<p class="mt-6 text-sm text-red-300">Could not load liked films.</p>
 				{/if}
 			{:else if data.tab === 'lists'}
 				{#if data.lists.length > 0}

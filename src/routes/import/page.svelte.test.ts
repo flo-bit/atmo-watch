@@ -67,11 +67,14 @@ it('summarizes the export, then imports it in batches', async () => {
 	await expect.element(page.getByText('2 films marked as watched')).toBeVisible();
 	await expect.element(page.getByText('2 watchlist films')).toBeVisible();
 	await expect.element(page.getByText('1 film not found, will be skipped')).toBeVisible();
-	await expect.element(page.getByText('Liked films are not imported yet.')).toBeVisible();
+	await expect.element(page.getByText('2 liked films')).toBeVisible();
+	await expect.element(page.getByText('3 favourite films')).toBeVisible();
+	await expect.element(page.getByText('List “Comfort films” with 3 films')).toBeVisible();
+	await expect.element(page.getByText(/1 favourite film not in the export/)).toBeVisible();
 
 	await page.getByRole('button', { name: 'Import' }).click();
-	await expect.element(page.getByText('Done. 10 entries imported.')).toBeVisible();
-	expect(written).toHaveLength(10);
+	await expect.element(page.getByText('Done. 20 entries imported.')).toBeVisible();
+	expect(written).toHaveLength(20);
 	expect(mocks.batch).toHaveBeenCalledTimes(2);
 	expect(localStorage.getItem('atmo-watch:letterboxd-import')).toBeNull();
 });
@@ -81,7 +84,7 @@ it('offers to continue an import that stopped', async () => {
 	render(ImportPage, { data });
 	await pickFixture();
 	await page.getByRole('button', { name: 'Import' }).click();
-	await expect.element(page.getByText(/An import stopped at 0 of\s+10\./)).toBeVisible();
+	await expect.element(page.getByText(/An import stopped at 0 of\s+20\./)).toBeVisible();
 
 	mocks.batch.mockImplementation(async (items: ImportItem[]) => ({
 		ok: true,
@@ -90,5 +93,5 @@ it('offers to continue an import that stopped', async () => {
 		failed: 0
 	}));
 	await page.getByRole('button', { name: 'Continue' }).click();
-	await expect.element(page.getByText('Done. 10 entries imported.')).toBeVisible();
+	await expect.element(page.getByText('Done. 20 entries imported.')).toBeVisible();
 });

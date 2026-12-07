@@ -2,8 +2,16 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { parseCsv } from './csv';
 import { filmKey, LetterboxdExportError, readLetterboxdExport } from './export';
-import { exportFilms, planImport, type FilmMatch } from './plan';
-import { buildImportListItem, buildImportReview, importRkey, watchedAt } from './records';
+import { exportFilms, planImport, type ExistingState, type FilmMatch } from './plan';
+import {
+	buildImportList,
+	buildImportListEntry,
+	buildImportListItem,
+	buildImportReview,
+	importListItemUri,
+	importRkey,
+	watchedAt
+} from './records';
 
 const fixture = readFileSync(new URL('./fixtures/letterboxd-export.zip', import.meta.url));
 
@@ -16,7 +24,8 @@ const TMDB: Record<string, number> = {
 	'Paddington 2|2017': 346648,
 	'Spirited Away|2001': 129,
 	'Seven Samurai|1954': 346,
-	'Dune: Part Two|2024': 693134
+	'Dune: Part Two|2024': 693134,
+	'Hancock|2008': 8960
 };
 
 async function load() {
@@ -60,7 +69,37 @@ describe('letterboxd export', () => {
 		expect(data.ratings).toHaveLength(4);
 		expect(data.watched).toHaveLength(7);
 		expect(data.watchlist).toHaveLength(2);
-		expect(data.likes).toBe(1);
+		expect(data.liked.map((film) => film.name)).toEqual(['Past Lives', 'Spirited Away']);
+		// deleted/ copies are ignored
+		expect(data.logs.some((log) => log.name === 'Deleted Film')).toBe(false);
+	});
+
+	it('resolves favourite films by their URI elsewhere in the export', async () => {
+		const { data } = await load();
+		expect(data.favorites).toEqual([
+			{ name: 'Past Lives', year: 2023 },
+			{ name: 'Dune: Part Two', year: 2024 },
+			{ name: 'Hancock', year: 2008 } // only in a list
+		]);
+		expect(data.unresolvedFavorites).toEqual(['https://boxd.it/zzzz']);
+	});
+
+	it('reads lists in position order with notes', async () => {
+		const { data } = await load();
+		expect(data.lists).toHaveLength(1);
+		const [list] = data.lists;
+		expect(list).toMatchObject({
+			name: 'Comfort films',
+			description: 'For a slow Sunday.',
+			tags: ['cozy', 'rainy day'],
+			date: '2024-07-01'
+		});
+		expect(list.films.map((film) => [film.position, film.name, film.note])).toEqual([
+			[1, 'Paddington 2', 'Every time, "Aunt Lucy" gets me.'],
+			[2, 'Spirited Away', ''],
+			[3, 'Hancock', ''],
+			[4, 'Zzyzx Unmatchable Film', '']
+		]);
 	});
 
 	it('rejects files that are not a Letterboxd export', async () => {
@@ -76,15 +115,18 @@ describe('import plan', () => {
 		const plan = planImport(data, matches);
 
 		expect(plan.unmatched).toEqual([{ name: 'Zzyzx Unmatchable Film', year: 1888 }]);
-		expect(plan.likes).toBe(1);
 		expect(plan.counts).toEqual({
 			diary: 5, // 6 matched diary rows minus Aftersun (unrated, no text)
 			ratings: 1, // Paddington 2 has a rating but no diary row
 			reviews: 2,
 			watched: 2, // Aftersun (diary, unrated) and Spirited Away (watched only)
 			watchlist: 2,
+			liked: 2,
 			existing: 0
 		});
+		expect(plan.favorites).toEqual({ added: 3, skipped: false });
+		expect(plan.unresolvedFavorites).toEqual(['https://boxd.it/zzzz']);
+		expect(plan.lists).toEqual([{ name: 'Comfort films', added: 3, total: 4, existing: false }]);
 
 		const reviews = plan.items.filter((item) => item.kind === 'review');
 		expect(reviews.map((item) => [item.tmdbId, item.date, item.rating])).toEqual([
@@ -115,11 +157,100 @@ describe('import plan', () => {
 			),
 			watchlist: first.items.flatMap((item) =>
 				item.kind === 'watchlist' ? [String(item.tmdbId)] : []
-			)
+			),
+			liked: first.items.flatMap((item) => (item.kind === 'liked' ? [String(item.tmdbId)] : [])),
+			lists: first.items.flatMap((item) => {
+				if (item.kind !== 'list') return [];
+				const entries = first.items.filter(
+					(entry) => entry.kind === 'listItem' && entry.list === item.list
+				);
+				return [
+					{
+						uri: `at://did:plc:a/social.popfeed.feed.list/${item.list.name}`,
+						name: item.list.name,
+						...(item.list.listType ? { listType: item.list.listType } : {}),
+						items: Object.fromEntries(
+							entries.map((entry) => [
+								String((entry as { tmdbId: number }).tmdbId),
+								`at://item/${(entry as { tmdbId: number }).tmdbId}`
+							])
+						)
+					}
+				];
+			})
 		};
 		const second = planImport(data, matches, existing);
 		expect(second.items).toEqual([]);
-		expect(second.counts.existing).toBe(first.items.length);
+		expect(second.lists).toEqual([]);
+		expect(second.favorites).toEqual({ added: 0, skipped: false });
+		expect(second.counts.existing).toBe(first.items.filter((item) => item.kind !== 'list').length);
+	});
+
+	it('creates new lists ordered by position with notes', async () => {
+		const { data, matches } = await load();
+		const plan = planImport(data, matches, undefined, undefined, '2026-12-07');
+		const list = plan.items.find(
+			(item) => item.kind === 'list' && item.list.name === 'Comfort films'
+		);
+		expect(list).toEqual({
+			kind: 'list',
+			list: { name: 'Comfort films', date: '2024-07-01' },
+			description: 'For a slow Sunday.',
+			tags: ['cozy', 'rainy day'],
+			itemOrder: [346648, 129, 8960]
+		});
+		const favorites = plan.items.find(
+			(item) => item.kind === 'list' && item.list.listType === 'favorites'
+		);
+		expect(favorites).toMatchObject({
+			list: { name: 'Favorites', listType: 'favorites', date: '2026-12-07' },
+			itemOrder: [666277, 693134, 8960]
+		});
+		const paddington = plan.items.find(
+			(item) => item.kind === 'listItem' && item.tmdbId === 346648
+		);
+		expect(paddington).toMatchObject({ note: 'Every time, "Aunt Lucy" gets me.' });
+	});
+
+	it('adds only missing films to a list with the same name, after its own order', async () => {
+		const { data, matches } = await load();
+		const uri = 'at://did:plc:a/social.popfeed.feed.list/comfort';
+		const existing: ExistingState = {
+			reviews: [],
+			watched: [],
+			watchlist: [],
+			lists: [
+				{
+					uri,
+					name: 'Comfort films',
+					itemOrder: ['at://item/129'],
+					items: { '129': 'at://item/129' }
+				},
+				// Same name but a type: not the imported list.
+				{ uri: 'at://x/fav', name: 'Comfort films', listType: 'favorites', items: {} }
+			]
+		};
+		const plan = planImport(data, matches, existing);
+		const entries = plan.items.filter((item) => item.kind === 'listItem' && item.list.uri === uri);
+		expect(entries.map((entry) => (entry as { tmdbId: number }).tmdbId)).toEqual([346648, 8960]);
+		expect(plan.items.find((item) => item.kind === 'list' && item.list.uri === uri)).toMatchObject({
+			itemOrder: ['at://item/129', 346648, 8960]
+		});
+		expect(plan.lists).toEqual([{ name: 'Comfort films', added: 2, total: 4, existing: true }]);
+	});
+
+	it('keeps existing favourites and says so', async () => {
+		const { data, matches } = await load();
+		const plan = planImport(data, matches, {
+			reviews: [],
+			watched: [],
+			watchlist: [],
+			lists: [{ uri: 'at://x/fav', name: 'Favs', listType: 'favorites', items: { '1': 'at://i' } }]
+		});
+		expect(plan.favorites).toEqual({ added: 0, skipped: true });
+		expect(plan.items.some((item) => 'list' in item && item.list.listType === 'favorites')).toBe(
+			false
+		);
 	});
 
 	it('leaves out skipped films without reporting them as unmatched', async () => {
@@ -186,6 +317,36 @@ describe('records', () => {
 		);
 		expect(watchlist).not.toHaveProperty('completedAt');
 		expect(watchlist.listType).toBe('movie_watchlist');
+	});
+
+	it('builds lists and their items with deterministic URIs', () => {
+		const did = 'did:plc:a';
+		const list = { name: 'Comfort films', date: '2024-07-01' };
+		const record = buildImportList(
+			{ kind: 'list', list, description: 'Slow', tags: ['cozy'], itemOrder: [129, 'at://kept'] },
+			did
+		);
+		expect(record).toEqual({
+			$type: 'social.popfeed.feed.list',
+			name: 'Comfort films',
+			description: 'Slow',
+			createdAt: '2024-07-01T12:00:00.000Z',
+			tags: ['cozy'],
+			ordered: true,
+			itemOrder: [importListItemUri(did, { list, tmdbId: 129 }), 'at://kept']
+		});
+		const entry = buildImportListEntry(
+			{ kind: 'listItem', list, tmdbId: 129, title: 'Spirited Away', date: list.date, note: 'Hi' },
+			did,
+			metadata
+		);
+		expect(entry).toMatchObject({
+			listUri: `at://${did}/social.popfeed.feed.list/${importRkey({ kind: 'list', list })}`,
+			description: 'Hi',
+			addedAt: '2024-07-01T12:00:00.000Z'
+		});
+		expect(entry).not.toHaveProperty('listType');
+		expect(entry).not.toHaveProperty('completedAt');
 	});
 
 	it('derives stable, valid record keys per item', () => {
