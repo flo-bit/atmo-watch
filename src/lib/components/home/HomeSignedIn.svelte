@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
-	import { Button } from '@atmo-dev/kit';
+	import { Button, Icon } from '@atmo-dev/kit';
+	import { ChevronRight } from '@sketchyicons/svelte';
 	import Container from '$lib/components/Container.svelte';
 	import HorizontalScroller from '$lib/components/HorizontalScroller.svelte';
 	import MediaCollection from '$lib/components/MediaCollection.svelte';
@@ -135,6 +136,15 @@
 									<Review {review} viewerDid={data.did} class="px-0 sm:px-0" />
 								{/each}
 							</div>
+							{#if friends.moreReviews}
+								<a
+									href={resolve('/friends/reviews')}
+									class="mt-5 inline-flex h-8 items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.07] px-3 text-xs font-semibold text-white transition-colors hover:bg-white/[0.12] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70"
+								>
+									show more
+									<Icon img={ChevronRight} class="size-3.5" />
+								</a>
+							{/if}
 						</section>
 					{/if}
 				{:else if friends?.error}

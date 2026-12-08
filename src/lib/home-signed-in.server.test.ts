@@ -6,11 +6,16 @@ vi.mock('$lib/contrail-client.server', () => ({ contrail: { get: mocks.contrailG
 import type { Client } from '@atcute/client';
 import type { Did } from '@atcute/lexicons';
 import {
+	FRIEND_REVIEWS_PAGE_SIZE,
 	MAX_FOLLOWS,
 	clearFollowsCache,
 	getFollowedDids,
 	getFriendActivity,
-	loadFriends
+	getFriendReviews,
+	getFriendReviewsPage,
+	loadFriendReviewsPage,
+	loadFriends,
+	loadMoreFriendReviews
 } from './home-signed-in.server';
 
 const VIEWER = 'did:plc:viewer' as Did;
@@ -141,8 +146,150 @@ describe('loadFriends', () => {
 		expect(await loadFriends(VIEWER, client)).toEqual({
 			activity: [],
 			reviews: [],
+			moreReviews: false,
 			followsCount: 0,
 			error: false
 		});
+	});
+});
+
+function writtenRecord(n: number, did = 'did:plc:a') {
+	return {
+		uri: `at://${did}/social.popfeed.feed.review/r${n}`,
+		did,
+		collection: 'social.popfeed.feed.review',
+		rkey: `r${n}`,
+		cid: 'cid',
+		time_us: n,
+		value: {
+			$type: 'social.popfeed.feed.review',
+			creativeWorkType: 'movie',
+			identifiers: { tmdbId: String(n) },
+			title: `Film ${n}`,
+			text: `Review ${n}`,
+			rating: 8,
+			createdAt: '2026-12-01T00:00:00.000Z'
+		},
+		likes: n === 1 ? [{ did: VIEWER, uri: 'at://like/1' }] : []
+	};
+}
+
+function writtenPage(numbers: number[], cursor?: string) {
+	return {
+		ok: true,
+		status: 200,
+		data: {
+			records: numbers.map((n) => writtenRecord(n)),
+			profiles: [
+				{ did: 'did:plc:a', handle: 'a.test', collection: 'app.bsky.actor.profile', value: {} }
+			],
+			...(cursor ? { cursor } : {})
+		}
+	};
+}
+
+describe('getFriendReviewsPage', () => {
+	it('passes the cursor through and maps reviews with the viewer like', async () => {
+		mocks.contrailGet.mockResolvedValue(writtenPage([1, 2], 'next'));
+		const page = await getFriendReviewsPage(['did:plc:a' as Did], VIEWER, {
+			limit: 2,
+			cursor: 'prev'
+		});
+		expect(page.cursor).toBe('next');
+		expect(page.reviews.map((review) => review.text)).toEqual(['Review 1', 'Review 2']);
+		expect(page.reviews[0]).toMatchObject({
+			author: { handle: 'a.test' },
+			viewerLikeUri: 'at://like/1'
+		});
+		expect(mocks.contrailGet.mock.calls[0]).toEqual([
+			'watch.atmo.review.listWrittenByActors',
+			{
+				params: {
+					actors: ['did:plc:a'],
+					limit: 2,
+					order: 'desc',
+					profiles: true,
+					hydrateLikes: 50,
+					cursor: 'prev'
+				}
+			}
+		]);
+	});
+
+	it('ends when the cursor is missing or repeats, and skips the query without follows', async () => {
+		mocks.contrailGet.mockResolvedValueOnce(writtenPage([3]));
+		expect((await getFriendReviewsPage(['did:plc:a' as Did], VIEWER, { limit: 2 })).cursor).toBe(
+			null
+		);
+		mocks.contrailGet.mockResolvedValueOnce(writtenPage([3], 'same'));
+		expect(
+			(await getFriendReviewsPage(['did:plc:a' as Did], VIEWER, { limit: 2, cursor: 'same' }))
+				.cursor
+		).toBe(null);
+		expect(await getFriendReviewsPage([], VIEWER, { limit: 2 })).toEqual({
+			reviews: [],
+			cursor: null
+		});
+		expect(mocks.contrailGet).toHaveBeenCalledTimes(2);
+	});
+});
+
+describe('getFriendReviews', () => {
+	it('shows three and says there are more when a fourth exists', async () => {
+		mocks.contrailGet.mockResolvedValue(writtenPage([1, 2, 3, 4], 'next'));
+		const result = await getFriendReviews(['did:plc:a' as Did], VIEWER);
+		expect(result.reviews).toHaveLength(3);
+		expect(result.more).toBe(true);
+		expect(mocks.contrailGet.mock.calls[0][1].params.limit).toBe(4);
+	});
+
+	it('has no more when everything fits', async () => {
+		mocks.contrailGet.mockResolvedValue(writtenPage([1, 2]));
+		expect((await getFriendReviews(['did:plc:a' as Did], VIEWER)).more).toBe(false);
+	});
+});
+
+describe('friends reviews page', () => {
+	it('loads the first page for the viewer follows', async () => {
+		const { client } = followClient([['did:plc:a', 'did:plc:b']]);
+		mocks.contrailGet.mockResolvedValue(writtenPage([1], 'next'));
+		expect(await loadFriendReviewsPage(VIEWER, client)).toMatchObject({
+			cursor: 'next',
+			followsCount: 2,
+			error: false
+		});
+		expect(mocks.contrailGet.mock.calls[0][1].params).toMatchObject({
+			actors: ['did:plc:a', 'did:plc:b'],
+			limit: FRIEND_REVIEWS_PAGE_SIZE
+		});
+	});
+
+	it('reports an error when follows or reviews fail, and without a session', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		expect(await loadFriendReviewsPage(VIEWER, null)).toMatchObject({ error: true, reviews: [] });
+		const { client } = followClient([[]], { fail: true });
+		expect(await loadFriendReviewsPage(VIEWER, client)).toMatchObject({ error: true });
+		clearFollowsCache();
+		const ok = followClient([['did:plc:a']]);
+		mocks.contrailGet.mockResolvedValue({ ok: false, status: 500, data: {} });
+		expect(await loadFriendReviewsPage(VIEWER, ok.client)).toMatchObject({ error: true });
+	});
+
+	it('is empty without error when the viewer follows nobody', async () => {
+		const { client } = followClient([[]]);
+		expect(await loadFriendReviewsPage(VIEWER, client)).toEqual({
+			reviews: [],
+			cursor: null,
+			followsCount: 0,
+			error: false
+		});
+		expect(mocks.contrailGet).not.toHaveBeenCalled();
+	});
+
+	it('loads later pages from a cursor', async () => {
+		const { client } = followClient([['did:plc:a']]);
+		mocks.contrailGet.mockResolvedValue(writtenPage([5]));
+		expect(await loadMoreFriendReviews(VIEWER, client, 'c1')).toMatchObject({ cursor: null });
+		expect(mocks.contrailGet.mock.calls[0][1].params).toMatchObject({ cursor: 'c1' });
 	});
 });
