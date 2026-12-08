@@ -43,7 +43,7 @@ describe('catalog community gating', () => {
 		expect(await getMediaCommunity({ ...query, creativeWorkType: type })).toEqual({
 			reviews: [],
 			reviewCursor: null,
-			ratingSummary: { score: null, count: 0 },
+			ratingSummary: { score: null, count: 0, histogram: null },
 			submittedVideos: [],
 			hasCommunityContent: false
 		});
@@ -54,7 +54,7 @@ describe('catalog community gating', () => {
 		flags = { ...empty, hasReviews: true };
 		const { getMediaCommunity } = await import('./community.server');
 		const data = await getMediaCommunity(query);
-		expect(methods()).toEqual([PRESENCE, REVIEWS, RATINGS]);
+		expect(methods()).toEqual([PRESENCE, REVIEWS, REVIEWS, RATINGS]);
 		expect(data.hasCommunityContent).toBe(true);
 	});
 
@@ -102,7 +102,7 @@ describe('catalog community gating', () => {
 		vi.advanceTimersByTime(1_000);
 		flags = { ...empty, hasReviews: true };
 		expect((await getMediaCommunity(query)).hasCommunityContent).toBe(true);
-		expect(methods()).toEqual([PRESENCE, PRESENCE, REVIEWS, RATINGS]);
+		expect(methods()).toEqual([PRESENCE, PRESENCE, REVIEWS, REVIEWS, RATINGS]);
 	});
 
 	it('bypasses cached negatives for signed-in reads and never caches viewer likes', async () => {
@@ -110,12 +110,22 @@ describe('catalog community gating', () => {
 		await getMediaCommunity(query);
 		await getMediaCommunity({ ...query, viewerDid: 'did:plc:alice' });
 		await getMediaCommunity({ ...query, viewerDid: 'did:plc:bob' });
-		expect(methods()).toEqual([PRESENCE, REVIEWS, RATINGS, VIDEOS, REVIEWS, RATINGS, VIDEOS]);
+		expect(methods()).toEqual([
+			PRESENCE,
+			REVIEWS,
+			REVIEWS,
+			RATINGS,
+			VIDEOS,
+			REVIEWS,
+			REVIEWS,
+			RATINGS,
+			VIDEOS
+		]);
 		for (const call of get.mock.calls.filter(([method]) => method === REVIEWS)) {
 			expect(call[1].params.hydrateLikes).toBe(50);
 		}
 		expect((await getMediaCommunity(query)).hasCommunityContent).toBe(false);
-		expect(get).toHaveBeenCalledTimes(7);
+		expect(get).toHaveBeenCalledTimes(9);
 	});
 
 	it('shows new ratings/videos to signed-in users even when all public caches contain negatives', async () => {
@@ -152,11 +162,15 @@ describe('catalog community gating', () => {
 							: { records: [] }
 		}));
 		const signedIn = await getMediaCommunity({ ...query, viewerDid: 'did:plc:alice' });
-		expect(signedIn.ratingSummary).toEqual({ count: 1, score: 8 });
+		expect(signedIn.ratingSummary).toEqual({ count: 1, score: 8, histogram: null });
 		expect(signedIn.submittedVideos).toHaveLength(1);
 		expect(signedIn.hasCommunityContent).toBe(true);
 		// Fresh signed-in results do not populate or overwrite the anonymous caches.
-		expect(await getMediaRatingSummary(123, 'movie')).toEqual({ count: 0, score: null });
+		expect(await getMediaRatingSummary(123, 'movie')).toEqual({
+			count: 0,
+			score: null,
+			histogram: null
+		});
 		expect(await getSubmittedVideos(query)).toEqual([]);
 		expect((await getMediaCommunity(query)).hasCommunityContent).toBe(false);
 	});
@@ -165,9 +179,9 @@ describe('catalog community gating', () => {
 		get.mockResolvedValueOnce({ ok: false, status: 503 });
 		const { getMediaCommunity } = await import('./community.server');
 		expect((await getMediaCommunity(query)).hasCommunityContent).toBeNull();
-		expect(methods()).toEqual([PRESENCE, REVIEWS, RATINGS, VIDEOS]);
+		expect(methods()).toEqual([PRESENCE, REVIEWS, REVIEWS, RATINGS, VIDEOS]);
 		expect((await getMediaCommunity(query)).hasCommunityContent).toBe(false);
-		expect(methods()).toEqual([PRESENCE, REVIEWS, RATINGS, VIDEOS, PRESENCE]);
+		expect(methods()).toEqual([PRESENCE, REVIEWS, REVIEWS, RATINGS, VIDEOS, PRESENCE]);
 	});
 
 	it('treats malformed presence as unknown and retries instead of caching it', async () => {

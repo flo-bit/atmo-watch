@@ -1,7 +1,11 @@
 import { getDialect, recordsTableName, type ContrailConfig } from '@atmo-dev/contrail';
 import { communityPresenceResponse } from './server/contrail/community-presence';
 import { diaryResponse } from './server/contrail/diary';
-import { activityResponse, writtenByActorsSource } from './server/contrail/friends';
+import {
+	activityResponse,
+	mediaFriendsResponse,
+	writtenByActorsSource
+} from './server/contrail/friends';
 import {
 	profileFilmsResponse,
 	profileStatsResponse,
@@ -113,7 +117,8 @@ export const config: ContrailConfig = {
 				getTopRated: (db) => topRatedResponse(db),
 				getRatingSummary: ratingSummaryResponse,
 				listDiary: diaryResponse,
-				listActivity: activityResponse
+				listActivity: activityResponse,
+				listMediaFriends: mediaFriendsResponse
 			},
 			relations: {
 				likes: {

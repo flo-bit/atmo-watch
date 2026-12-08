@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { recordsTableName, type Database } from '@atmo-dev/contrail';
 import { diaryResponse } from './diary';
-import { ratingSummaryResponse, topRatedResponse } from './ratings';
+import { ratingSummaryResponse, summarizeRatings, topRatedResponse } from './ratings';
 
 let sqlite: DatabaseSync;
 let db: Database;
@@ -65,21 +65,62 @@ describe('rating summary', () => {
 		review('did:plc:a', '1', 4, '2025-01-01T12:00:00.000Z');
 		review('did:plc:a', '1', 10, '2026-06-01T12:00:00.000Z', { isRevisit: true });
 		review('did:plc:b', '1', 6, '2026-01-01T12:00:00.000Z');
-		expect(await summary()).toEqual({ count: 2, score: '8' });
+		expect(await summary()).toEqual({
+			count: 2,
+			score: '8',
+			histogram: [0, 0, 0, 0, 0, 1, 0, 0, 0, 1]
+		});
 	});
 
 	it('ignores rating 0 (written review without a rating) and keeps the earlier rating', async () => {
 		review('did:plc:a', '1', 8, '2025-01-01T12:00:00.000Z');
 		review('did:plc:a', '1', 0, '2026-01-01T12:00:00.000Z', { text: 'still great' });
 		review('did:plc:b', '1', 0, '2026-01-01T12:00:00.000Z', { text: 'no stars' });
-		expect(await summary()).toEqual({ count: 1, score: '8' });
+		expect(await summary()).toEqual({
+			count: 1,
+			score: '8',
+			histogram: [0, 0, 0, 0, 0, 0, 0, 1, 0, 0]
+		});
 	});
 
 	it('orders by watched date, not by when it was indexed', async () => {
 		// Imported later, but watched earlier.
 		review('did:plc:a', '1', 9, '2026-05-01T12:00:00.000Z');
 		review('did:plc:a', '1', 3, '2020-05-01T12:00:00.000Z');
-		expect(await summary()).toEqual({ count: 1, score: '9' });
+		expect(await summary()).toEqual({
+			count: 1,
+			score: '9',
+			histogram: [0, 0, 0, 0, 0, 0, 0, 0, 1, 0]
+		});
+	});
+});
+
+describe('rating histogram', () => {
+	it('buckets half stars from 1 to 10 and averages the same people', async () => {
+		review('did:plc:a', '1', 1, '2026-01-01T12:00:00.000Z');
+		review('did:plc:b', '1', 7, '2026-01-01T12:00:00.000Z');
+		review('did:plc:c', '1', 7, '2026-01-01T12:00:00.000Z');
+		review('did:plc:d', '1', 10, '2026-01-01T12:00:00.000Z');
+		review('did:plc:e', '2', 3, '2026-01-01T12:00:00.000Z');
+		expect(await summary()).toEqual({
+			count: 4,
+			score: '6.25',
+			histogram: [1, 0, 0, 0, 0, 0, 2, 0, 0, 1]
+		});
+	});
+
+	it('has no histogram without ratings', async () => {
+		review('did:plc:a', '1', 0, '2026-01-01T12:00:00.000Z', { text: 'no stars' });
+		expect(await summary()).toEqual({ count: 0 });
+	});
+
+	it('skips out-of-range buckets in the summary helper', () => {
+		expect(
+			summarizeRatings([
+				{ bucket: 0, rating_count: 3, rating_sum: 0 },
+				{ bucket: 4, rating_count: 2, rating_sum: 8 }
+			])
+		).toEqual({ count: 2, score: '4', histogram: [0, 0, 0, 2, 0, 0, 0, 0, 0, 0] });
 	});
 });
 

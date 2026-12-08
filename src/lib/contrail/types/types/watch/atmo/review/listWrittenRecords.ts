@@ -31,6 +31,10 @@ const _mainSchema = /*#__PURE__*/ v.query(
 				 */
 				"identifiersTmdbId": /*#__PURE__*/ v.optional(/*#__PURE__*/ v.string()),
 				/**
+				 * Minimum total likes count
+				 */
+				"likesCountMin": /*#__PURE__*/ v.optional(/*#__PURE__*/ v.integer()),
+				/**
 				 * @minimum 1
 				 * @maximum 200
 				 * @default 50
@@ -50,6 +54,10 @@ const _mainSchema = /*#__PURE__*/ v.query(
 				 * Include indexed profile and identity information
 				 */
 				"profiles": /*#__PURE__*/ v.optional(/*#__PURE__*/ v.boolean()),
+				/**
+				 * Field to sort by (default: time_us)
+				 */
+				"sort": /*#__PURE__*/ v.optional(/*#__PURE__*/ v.string<"likesCount" | (string & {})>()),
 			}
 		),
 		"output": {

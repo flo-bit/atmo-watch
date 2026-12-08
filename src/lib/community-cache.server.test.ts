@@ -53,7 +53,11 @@ describe('public ratings and reviews', () => {
 	it('caches a zero-rating summary, including across isolate resets, then expires it', async () => {
 		get.mockResolvedValue({ ok: true, data: { count: 0 } });
 		let { getMediaRatingSummary } = await import('./reviews.server');
-		expect(await getMediaRatingSummary(123, 'movie')).toEqual({ count: 0, score: null });
+		expect(await getMediaRatingSummary(123, 'movie')).toEqual({
+			count: 0,
+			score: null,
+			histogram: null
+		});
 		await getMediaRatingSummary(123, 'movie');
 		vi.resetModules();
 		({ getMediaRatingSummary } = await import('./reviews.server'));
@@ -62,7 +66,11 @@ describe('public ratings and reviews', () => {
 
 		vi.advanceTimersByTime(60_000);
 		get.mockResolvedValue({ ok: true, data: { count: 1, score: '8.5' } });
-		expect(await getMediaRatingSummary(123, 'movie')).toEqual({ count: 1, score: 8.5 });
+		expect(await getMediaRatingSummary(123, 'movie')).toEqual({
+			count: 1,
+			score: 8.5,
+			histogram: null
+		});
 		expect(get).toHaveBeenCalledTimes(2);
 	});
 
@@ -95,7 +103,11 @@ describe('public ratings and reviews', () => {
 		get.mockResolvedValueOnce({ ok: true, data: { count: 0 } });
 		const { getMediaRatingSummary } = await import('./reviews.server');
 		await expect(getMediaRatingSummary(123, 'movie')).rejects.toThrow('503');
-		expect(await getMediaRatingSummary(123, 'movie')).toEqual({ count: 0, score: null });
+		expect(await getMediaRatingSummary(123, 'movie')).toEqual({
+			count: 0,
+			score: null,
+			histogram: null
+		});
 		expect(get).toHaveBeenCalledTimes(2);
 	});
 
@@ -104,10 +116,11 @@ describe('public ratings and reviews', () => {
 		const { getMediaReviewsPage } = await import('./reviews.server');
 		expect(await getMediaReviewsPage(reviewQuery)).toEqual({ reviews: [], cursor: null });
 		await getMediaReviewsPage({ ...reviewQuery, viewerDid: null });
-		expect(get).toHaveBeenCalledTimes(1);
+		// The first page reads the most liked and the newest reviews.
+		expect(get).toHaveBeenCalledTimes(2);
 		vi.advanceTimersByTime(60_000);
 		await getMediaReviewsPage(reviewQuery);
-		expect(get).toHaveBeenCalledTimes(2);
+		expect(get).toHaveBeenCalledTimes(4);
 	});
 
 	it('separates review cursors, page sizes, title IDs and media types', async () => {
@@ -123,7 +136,8 @@ describe('public ratings and reviews', () => {
 			await getMediaReviewsPage(query);
 		}
 		await getMediaReviewsPage(reviewQuery);
-		expect(get).toHaveBeenCalledTimes(5);
+		// First pages read popular and newest reviews; the cursor page only the newest.
+		expect(get).toHaveBeenCalledTimes(9);
 	});
 
 	it('never caches authenticated reviews or leaks viewer likes into public/other-user responses', async () => {
@@ -131,29 +145,79 @@ describe('public ratings and reviews', () => {
 		const { getMediaReviewsPage } = await import('./reviews.server');
 		const firstAlice = await getMediaReviewsPage({ ...reviewQuery, viewerDid: alice });
 		expect(firstAlice.reviews[0].viewerLikeUri).toBe('at://alice/like/1');
+		// The same review is both popular and new; it is shown once.
+		expect(firstAlice.reviews).toHaveLength(1);
 		expect(get.mock.calls[0][1].params.hydrateLikes).toBe(50);
+		expect(get.mock.calls[1][1].params.hydrateLikes).toBe(50);
 
 		const anonymous = await getMediaReviewsPage(reviewQuery);
 		expect(anonymous.reviews[0].viewerLikeUri).toBeNull();
-		expect(get.mock.calls[1][1].params).not.toHaveProperty('hydrateLikes');
+		expect(get.mock.calls[2][1].params).not.toHaveProperty('hydrateLikes');
+		expect(get.mock.calls[3][1].params).not.toHaveProperty('hydrateLikes');
 		await getMediaReviewsPage(reviewQuery);
-		expect(get).toHaveBeenCalledTimes(2);
+		expect(get).toHaveBeenCalledTimes(4);
 
 		const bobPage = await getMediaReviewsPage({ ...reviewQuery, viewerDid: bob });
 		expect(bobPage.reviews[0].viewerLikeUri).toBe('at://bob/like/2');
 		await getMediaReviewsPage({ ...reviewQuery, viewerDid: alice });
-		expect(get).toHaveBeenCalledTimes(4);
+		expect(get).toHaveBeenCalledTimes(8);
 		expect((await getMediaReviewsPage(reviewQuery)).reviews[0].viewerLikeUri).toBeNull();
-		expect(get).toHaveBeenCalledTimes(4);
+		expect(get).toHaveBeenCalledTimes(8);
 	});
 
 	it('does not cache a failed anonymous review request as an empty page', async () => {
 		get.mockResolvedValueOnce({ ok: false, status: 503 });
-		get.mockResolvedValueOnce({ ok: true, data: { records: [] } });
+		get.mockResolvedValue({ ok: true, data: { records: [] } });
 		const { getMediaReviewsPage } = await import('./reviews.server');
 		await expect(getMediaReviewsPage(reviewQuery)).rejects.toThrow('503');
 		expect(await getMediaReviewsPage(reviewQuery)).toEqual({ reviews: [], cursor: null });
-		expect(get).toHaveBeenCalledTimes(2);
+		expect(get).toHaveBeenCalledTimes(4);
+	});
+});
+
+describe('media review order', () => {
+	function record(rkey: string, likesCount = 0) {
+		return {
+			uri: `at://did:plc:author/social.popfeed.feed.review/${rkey}`,
+			did: 'did:plc:author',
+			likesCount,
+			value: {
+				creativeWorkType: 'movie',
+				identifiers: { tmdbId: '123' },
+				title: 'Example',
+				createdAt: '2026-09-18T00:00:00Z',
+				rating: 8,
+				text: `Review ${rkey}`
+			}
+		};
+	}
+
+	it('puts the most liked reviews first, then the newest, without duplicates', async () => {
+		get.mockImplementation(async (_method: string, { params }: { params: { sort?: string } }) => ({
+			ok: true,
+			data: params.sort
+				? { records: [record('liked', 5), record('new', 1)], profiles: [] }
+				: { records: [record('new', 1), record('newer')], profiles: [], cursor: 'next' }
+		}));
+		const { getMediaReviewsPage } = await import('./reviews.server');
+		const page = await getMediaReviewsPage(reviewQuery);
+		expect(page.reviews.map((review) => review.uri.split('/').pop())).toEqual([
+			'liked',
+			'new',
+			'newer'
+		]);
+		expect(page.cursor).toBe('next');
+		const popular = get.mock.calls.find(([, { params }]) => params.sort)?.[1].params;
+		expect(popular).toMatchObject({ sort: 'likesCount', order: 'desc', likesCountMin: 1 });
+	});
+
+	it('continues later pages with the newest reviews only', async () => {
+		get.mockResolvedValue({ ok: true, data: { records: [record('older')], profiles: [] } });
+		const { getMediaReviewsPage } = await import('./reviews.server');
+		await getMediaReviewsPage({ ...reviewQuery, cursor: 'next' });
+		expect(get).toHaveBeenCalledTimes(1);
+		expect(get.mock.calls[0][1].params).not.toHaveProperty('sort');
+		expect(get.mock.calls[0][1].params.cursor).toBe('next');
 	});
 });
 

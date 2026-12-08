@@ -1,7 +1,13 @@
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { recordsTableName, type Database } from '@atmo-dev/contrail';
-import { queryActivity, readActors, writtenByActorsSource } from './friends';
+import {
+	mediaFriendsResponse,
+	queryActivity,
+	queryMediaFriends,
+	readActors,
+	writtenByActorsSource
+} from './friends';
 
 const ALICE = 'did:plc:alice';
 const BOB = 'did:plc:bob';
@@ -238,5 +244,73 @@ describe('friends written reviews source', () => {
 		await expect(
 			writtenByActorsSource(db, new URLSearchParams({ actors: 'alice.test' }))
 		).rejects.toThrow();
+	});
+});
+
+describe('friends who logged a title', () => {
+	const friendsOf = (actors: string[], tmdbId = 1) =>
+		queryMediaFriends(db, actors, 'movie', tmdbId);
+
+	it('gives each friend once with their latest watch, current rating and latest written review', async () => {
+		review(ALICE, '1', '2026-01-01T12:00:00.000Z', 6, { text: 'First take' });
+		const latestText = review(ALICE, '1', '2026-03-01T12:00:00.000Z', 0, { text: 'Rewatch' });
+		review(ALICE, '1', '2026-02-01T12:00:00.000Z', 9);
+		review(BOB, '1', '2026-04-01T12:00:00.000Z', 4);
+		review(CAROL, '1', '2026-05-01T12:00:00.000Z', 10);
+		review(ALICE, '2', '2026-06-01T12:00:00.000Z', 2);
+		expect(await friendsOf([ALICE, BOB])).toEqual([
+			{ did: BOB, watchedAt: '2026-04-01T12:00:00.000Z', rating: 4 },
+			// Rating 0 on the latest log never replaces the earlier rating.
+			{ did: ALICE, watchedAt: '2026-03-01T12:00:00.000Z', rating: 9, reviewUri: latestText }
+		]);
+	});
+
+	it('includes friends who only marked it watched', async () => {
+		const watched = insert('list', BOB, { name: 'Watched Movies', listType: 'watched_movies' });
+		const watchlist = insert('list', ALICE, { name: 'Watchlist', listType: 'movie_watchlist' });
+		watchedItem(BOB, watched, '1', { completedAt: '2026-11-05T12:00:00.000Z' });
+		watchedItem(ALICE, watchlist, '1');
+		expect(await friendsOf([ALICE, BOB])).toEqual([
+			{ did: BOB, watchedAt: '2026-11-05T12:00:00.000Z' }
+		]);
+	});
+
+	it('keeps movies and shows with the same TMDB id apart and hides hidden accounts', async () => {
+		review(ALICE, '1', '2026-11-01T12:00:00.000Z', 8, { creativeWorkType: 'tv_show' });
+		review(BOB, '1', '2026-11-01T12:00:00.000Z', 8);
+		sqlite.exec(`INSERT INTO moderation_hidden (subject, kind) VALUES ('${BOB}', 'takedown')`);
+		expect(await friendsOf([ALICE, BOB])).toEqual([]);
+		expect(await queryMediaFriends(db, [ALICE, BOB], 'tv_show', 1)).toHaveLength(1);
+	});
+
+	it('filters through the did index with one bound parameter for all DIDs', async () => {
+		const actors = Array.from({ length: 2500 }, (_, index) => `did:plc:f${index}`);
+		await friendsOf(actors);
+		const { sql, bindings } = sqls[0];
+		expect(bindings.length).toBeLessThan(20);
+		const plan = sqlite
+			.prepare(`EXPLAIN QUERY PLAN ${sql}`)
+			.all(...(bindings as string[]))
+			.map((row) => String((row as { detail: string }).detail));
+		expect(plan.some((line) => line.includes('idx_review_did'))).toBe(true);
+		expect(plan.some((line) => /SCAN records_(review|listItem)\b(?! USING)/.test(line))).toBe(
+			false
+		);
+	});
+
+	it('validates the request', async () => {
+		const config = { collections: {} } as never;
+		const call = (params: Record<string, string>) =>
+			mediaFriendsResponse(db, new URLSearchParams(params), config);
+		expect(
+			(await call({ actors: 'alice.test', creativeWorkType: 'movie', tmdbId: '1' })).status
+		).toBe(400);
+		expect((await call({ actors: ALICE, creativeWorkType: 'episode', tmdbId: '1' })).status).toBe(
+			400
+		);
+		expect(await (await call({ creativeWorkType: 'movie', tmdbId: '1' })).json()).toEqual({
+			items: [],
+			profiles: []
+		});
 	});
 });

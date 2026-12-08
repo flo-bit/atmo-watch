@@ -23,6 +23,7 @@ import {
 	type MovieDetailsWithAppends,
 	type MovieResultItem,
 	type PersonCombinedCastCredit,
+	type PersonCombinedCrewCredit,
 	type PersonDetails as TmdbPersonDetails,
 	type TVDetailsWithAppends,
 	type TVEpisodeItem,
@@ -36,6 +37,7 @@ import {
 import type { MixSource } from './mix';
 import type {
 	CastMember,
+	CrewCredit,
 	ExternalRating,
 	MediaCredit,
 	MediaDetails,
@@ -206,10 +208,10 @@ function toMediaDetails(
 	};
 }
 
-function toMediaCredit(source: PersonCombinedCastCredit): MediaCredit {
+function toMediaCredit(source: PersonCombinedCastCredit | PersonCombinedCrewCredit): MediaCredit {
 	return {
 		...toMediaSummary(source, fromTmdbMediaType(source.media_type)),
-		order: source.media_type === 'movie' ? source.order : 0,
+		order: source.media_type === 'movie' && 'order' in source ? source.order : 0,
 		episodeCount: source.media_type === 'tv' ? source.episode_count : null,
 		popularity: source.popularity,
 		voteCount: source.vote_count
@@ -224,6 +226,20 @@ function toCastMember(person: Cast): CastMember {
 		character: person.character,
 		profile_path: person.profile_path ?? null
 	};
+}
+
+/** Directors of a film or creators of a show, in TMDB's order, without duplicates. */
+function toMainCrew(details: MediaDetailsSource): CrewCredit[] {
+	const people =
+		'release_date' in details
+			? details.credits.crew.filter((credit) => credit.job === 'Director')
+			: (details.created_by ?? []);
+	const seen = new Set<number>();
+	return people.flatMap((person) => {
+		if (seen.has(person.id)) return [];
+		seen.add(person.id);
+		return [{ id: person.id, name: person.name }];
+	});
 }
 
 function toTvEpisode(source: TVEpisodeItem | null | undefined): TvEpisodeSummary | null {
@@ -563,6 +579,8 @@ export async function getMediaPage(
 			toMediaSummary(item, creativeWorkType)
 		),
 		cast: details.credits.cast.map(toCastMember),
+		mainCrew: toMainCrew(details),
+		mainCrewRole: creativeWorkType === 'movie' ? ('director' as const) : ('creator' as const),
 		backdrops: toBackdropGallery(details),
 		logo: artwork.logo,
 		artworkRevision: artwork.artworkRevision,
@@ -661,7 +679,7 @@ async function loadHomePage(
 								`Could not load homepage rating for ${creativeWorkType} ${tmdbId}`,
 								cause
 							);
-							return { score: null, count: 0 };
+							return { score: null, count: 0, histogram: null };
 						})
 					]);
 					const artwork = resolveMediaArtwork(details, override);
@@ -892,7 +910,7 @@ export async function getMediaOpenGraph(
 		imdbId ? getRatings(imdbId) : Promise.resolve(EMPTY_OMDB_DATA),
 		getMediaRatingSummary(tmdbId, creativeWorkType).catch((cause) => {
 			console.error(`Could not load Open Graph rating for ${creativeWorkType} ${tmdbId}`, cause);
-			return { score: null, count: 0 };
+			return { score: null, count: 0, histogram: null };
 		})
 	]);
 
@@ -1066,7 +1084,7 @@ export async function getMixSources(picks: readonly MediaIdentity[]) {
 
 export function getPersonPage(personId: number) {
 	const cache = getPublicDataCache(MEDIA_DATA_TTL);
-	return cachePublicData(cache, `tmdb:person:v3:${personId}`, async () => {
+	return cachePublicData(cache, `tmdb:person:v4:${personId}`, async () => {
 		const person = await getClient().people.details({
 			person_id: personId,
 			append_to_response: PERSON_APPENDS
@@ -1074,7 +1092,13 @@ export function getPersonPage(personId: number) {
 
 		return {
 			personDetails: toPersonDetails(person),
-			combinedCredits: person.combined_credits.cast.map(toMediaCredit)
+			// Directors and creators get their films too, so the film page can link them here.
+			combinedCredits: [
+				...person.combined_credits.cast,
+				...person.combined_credits.crew.filter(
+					(credit) => credit.job === 'Director' || credit.job === 'Creator'
+				)
+			].map(toMediaCredit)
 		};
 	});
 }

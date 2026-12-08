@@ -42,8 +42,22 @@
           },
           "order": {
             "type": "string",
-            "knownValues": ["asc", "desc"],
+            "knownValues": [
+              "asc",
+              "desc"
+            ],
             "description": "Sort direction"
+          },
+          "likesCountMin": {
+            "type": "integer",
+            "description": "Minimum total likes count"
+          },
+          "sort": {
+            "type": "string",
+            "knownValues": [
+              "likesCount"
+            ],
+            "description": "Field to sort by (default: time_us)"
           }
         }
       },
@@ -51,7 +65,9 @@
         "encoding": "application/json",
         "schema": {
           "type": "object",
-          "required": ["records"],
+          "required": [
+            "records"
+          ],
           "properties": {
             "records": {
               "type": "array",

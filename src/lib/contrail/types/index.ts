@@ -30,6 +30,7 @@ export * as WatchAtmoReviewGetRecord from "./types/watch/atmo/review/getRecord.j
 export * as WatchAtmoReviewGetTopRated from "./types/watch/atmo/review/getTopRated.js";
 export * as WatchAtmoReviewListActivity from "./types/watch/atmo/review/listActivity.js";
 export * as WatchAtmoReviewListDiary from "./types/watch/atmo/review/listDiary.js";
+export * as WatchAtmoReviewListMediaFriends from "./types/watch/atmo/review/listMediaFriends.js";
 export * as WatchAtmoReviewListRecords from "./types/watch/atmo/review/listRecords.js";
 export * as WatchAtmoReviewListWrittenByActors from "./types/watch/atmo/review/listWrittenByActors.js";
 export * as WatchAtmoReviewListWrittenRecords from "./types/watch/atmo/review/listWrittenRecords.js";

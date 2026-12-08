@@ -1,0 +1,51 @@
+{
+  "lexicon": 1,
+  "id": "watch.atmo.review.listMediaFriends",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "Which of a set of people logged a movie or TV show: one entry per person with their latest watch, current rating (latest review with stars) and latest written review. Newest watch first.",
+      "parameters": {
+        "type": "params",
+        "required": ["actors", "creativeWorkType", "tmdbId"],
+        "properties": {
+          "actors": {
+            "type": "array",
+            "items": { "type": "string", "format": "did" },
+            "maxLength": 2500
+          },
+          "creativeWorkType": { "type": "string", "knownValues": ["movie", "tv_show"] },
+          "tmdbId": { "type": "integer", "minimum": 1 }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["items", "profiles"],
+          "properties": {
+            "items": { "type": "array", "items": { "type": "ref", "ref": "#item" } },
+            "profiles": {
+              "type": "array",
+              "items": { "type": "ref", "ref": "watch.atmo.review.listRecords#profileEntry" }
+            }
+          }
+        }
+      }
+    },
+    "item": {
+      "type": "object",
+      "required": ["did"],
+      "properties": {
+        "did": { "type": "string", "format": "did" },
+        "watchedAt": { "type": "string" },
+        "rating": { "type": "integer", "minimum": 1, "maximum": 10 },
+        "reviewUri": {
+          "type": "string",
+          "format": "at-uri",
+          "description": "The person's latest review of the title with text, if any."
+        }
+      }
+    }
+  }
+}

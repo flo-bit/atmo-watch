@@ -231,3 +231,132 @@ export async function writtenByActorsSource(db: Database, params: URLSearchParam
 		params: [JSON.stringify(actors)]
 	};
 }
+
+type MediaFriendRow = {
+	did: string;
+	watched_at: string;
+	rating: number | null;
+	review_uri: string | null;
+};
+
+/**
+ * `watch.atmo.review.listMediaFriends`: which of the given people logged one
+ * title. One entry per person: their latest watch date, their current rating
+ * (the latest review with stars; rating 0 never counts) and their latest
+ * written review, if any. Newest watch first.
+ */
+export async function mediaFriendsResponse(
+	db: Database,
+	params: URLSearchParams,
+	config: ContrailConfig
+) {
+	const actors = readActors(params);
+	if (!actors) return invalid('actors must be DIDs');
+	if (actors.length > MAX_ACTORS) return invalid(`At most ${MAX_ACTORS} actors`);
+	const creativeWorkType = params.get('creativeWorkType');
+	const tmdbId = Number(params.get('tmdbId'));
+	if (
+		(creativeWorkType !== 'movie' && creativeWorkType !== 'tv_show') ||
+		!Number.isSafeInteger(tmdbId) ||
+		tmdbId < 1
+	) {
+		return invalid('Invalid media identity');
+	}
+	if (actors.length === 0) return Response.json({ items: [], profiles: [] });
+
+	const items = await queryMediaFriends(db, actors, creativeWorkType, tmdbId);
+	const profiles = await resolveProfiles(db, config, [...new Set(items.map((item) => item.did))]);
+	return Response.json({ items, profiles: Object.values(profiles).flat() });
+}
+
+/** The rows behind `listMediaFriends`, without profiles. */
+export async function queryMediaFriends(
+	db: Database,
+	actors: string[],
+	creativeWorkType: 'movie' | 'tv_show',
+	tmdbId: number
+) {
+	const dialect = getDialect(db);
+	const field = (alias: string, path: string) => dialect.jsonExtract(`${alias}.record`, path);
+	const rating = field('r', 'rating');
+	const createdAt = field('r', 'createdAt');
+	const completedAt = field('li', 'completedAt');
+	const addedAt = field('li', 'addedAt');
+	const listType = field('l', 'listType');
+	const listName = field('l', 'name');
+	const placeholders = (values: unknown[]) => values.map(() => '?').join(', ');
+	const sameTitle = (alias: string) =>
+		`${field(alias, 'creativeWorkType')} = ? AND CAST(${field(alias, 'identifiers.tmdbId')} AS TEXT) = ?`;
+
+	const result = await db
+		.prepare(
+			`WITH actors AS (SELECT value AS did FROM json_each(?)),
+			 reviews AS (
+			   SELECT r.uri, r.did, r.time_us, ${createdAt} AS watched_at,
+			          CASE WHEN TYPEOF(${rating}) = 'integer' AND ${rating} BETWEEN 1 AND 10
+			               THEN ${rating} END AS rating,
+			          CASE WHEN ${hasTextSql(field('r', 'text'))} THEN 1 ELSE 0 END AS has_text
+			     FROM ${recordsTableName('review')} r
+			    WHERE r.did IN (SELECT did FROM actors) AND ${mediaConditions(db, 'r')}
+			      AND ${sameTitle('r')}
+			 ),
+			 events AS (
+			   SELECT uri, did, time_us, watched_at FROM reviews
+			   UNION ALL
+			   SELECT li.uri, li.did, li.time_us, COALESCE(${completedAt}, ${addedAt}) AS watched_at
+			     FROM ${recordsTableName('listItem')} li
+			     JOIN ${recordsTableName('list')} l
+			       ON l.uri = ${field('li', 'listUri')} AND l.did = li.did AND l.record IS NOT NULL
+			    WHERE li.did IN (SELECT did FROM actors) AND ${mediaConditions(db, 'li')}
+			      AND ${sameTitle('li')}
+			      AND (${listType} IN (${placeholders(WATCHED_LIST_TYPES)})
+			           OR (${listType} IS NULL AND ${listName} IN (${placeholders(WATCHED_LIST_NAMES)})))
+			 ),
+			 latest AS (
+			   SELECT did, watched_at, ROW_NUMBER() OVER (
+			            PARTITION BY did ORDER BY ${latestFirst('e.watched_at', 'e')}
+			          ) AS rank
+			     FROM events e
+			 ),
+			 rated AS (
+			   SELECT did, rating, ROW_NUMBER() OVER (
+			            PARTITION BY did ORDER BY ${latestFirst('r.watched_at')}
+			          ) AS rank
+			     FROM reviews r
+			    WHERE rating IS NOT NULL
+			 ),
+			 written AS (
+			   SELECT did, uri, ROW_NUMBER() OVER (
+			            PARTITION BY did ORDER BY ${latestFirst('r.watched_at')}
+			          ) AS rank
+			     FROM reviews r
+			    WHERE has_text = 1
+			 )
+			 SELECT l.did,
+			        strftime('%Y-%m-%dT%H:%M:%fZ', l.watched_at) AS watched_at,
+			        rated.rating,
+			        written.uri AS review_uri
+			   FROM latest l
+			   LEFT JOIN rated ON rated.did = l.did AND rated.rank = 1
+			   LEFT JOIN written ON written.did = l.did AND written.rank = 1
+			  WHERE l.rank = 1
+			  ORDER BY COALESCE(julianday(l.watched_at), 0) DESC, l.did ASC`
+		)
+		.bind(
+			JSON.stringify(actors),
+			creativeWorkType,
+			String(tmdbId),
+			creativeWorkType,
+			String(tmdbId),
+			...WATCHED_LIST_TYPES,
+			...WATCHED_LIST_NAMES
+		)
+		.all<MediaFriendRow>();
+
+	return result.results.map((row) => ({
+		did: row.did,
+		...(row.watched_at ? { watchedAt: row.watched_at } : {}),
+		...(row.rating !== null ? { rating: row.rating } : {}),
+		...(row.review_uri ? { reviewUri: row.review_uri } : {})
+	}));
+}
