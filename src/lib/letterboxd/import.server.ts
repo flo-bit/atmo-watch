@@ -314,16 +314,10 @@ async function indexedListItems(did: Did, listUri: string) {
 }
 
 /** `uris` without the person's own list items that no longer exist on their PDS. */
-async function withoutMissingItems(
-	client: Client,
-	did: Did,
-	listUri: string,
-	uris: string[],
-	keep: Set<string>
-) {
+async function withoutMissingItems(client: Client, did: Did, listUri: string, uris: string[]) {
 	const indexed = new Set((await indexedListItems(did, listUri)).map((item) => item.uri));
 	const unknown = uris.filter((uri) => {
-		if (keep.has(uri) || indexed.has(uri) || !isCanonicalResourceUri(uri)) return false;
+		if (indexed.has(uri) || !isCanonicalResourceUri(uri)) return false;
 		const parsed = parseCanonicalResourceUri(uri);
 		return parsed.repo === did && parsed.collection === LIST_ITEM_COLLECTION;
 	});
@@ -368,21 +362,18 @@ export function insertByPosition(order: string[], planned: string[], added: stri
 const MAX_SWAP_ATTEMPTS = 3;
 
 /**
- * Adds the films this import creates to an existing list's current order.
+ * Adds the films this import created to an existing list's current order.
  * The plan may be days old, so the order is read again here and saved with a
- * compare-and-swap. A list an earlier import made keeps Letterboxd's order;
- * any other list gets the new films at the end.
+ * compare-and-swap; it comes after the list's films in the plan, so they are
+ * saved by now. Entries whose record doesn't exist are dropped. A list an
+ * earlier import made keeps Letterboxd's order; any other list gets the new
+ * films at the end.
  */
 async function updateListOrder(client: Client, did: Did, item: ImportListRecord) {
 	const uri = item.list.uri!;
 	const { rkey } = parseCanonicalResourceUri(uri as CanonicalResourceUri);
 	const planned = item.itemOrder.map((entry) =>
 		typeof entry === 'number' ? importListItemUri(did, { list: item.list, tmdbId: entry }) : entry
-	);
-	// The films this import creates; later batches may write some of them, as
-	// they do for a new list, and a re-run gives them the same keys.
-	const created = item.itemOrder.flatMap((entry) =>
-		typeof entry === 'number' ? [importListItemUri(did, { list: item.list, tmdbId: entry })] : []
 	);
 	const madeByImport = importedList(item.list) !== undefined;
 
@@ -391,13 +382,14 @@ async function updateListOrder(client: Client, did: Did, item: ImportListRecord)
 		const current = Array.isArray(value.itemOrder)
 			? value.itemOrder.filter((entry): entry is string => typeof entry === 'string')
 			: [];
-		const kept = await withoutMissingItems(
-			client,
-			did,
-			uri,
-			[...new Set(current)],
-			new Set(created)
+		const candidates = item.itemOrder.flatMap((entry) =>
+			typeof entry === 'number' ? [importListItemUri(did, { list: item.list, tmdbId: entry })] : []
 		);
+		const present = new Set(
+			await withoutMissingItems(client, did, uri, [...new Set([...current, ...candidates])])
+		);
+		const kept = [...new Set(current)].filter((entry) => present.has(entry));
+		const created = candidates.filter((entry) => present.has(entry));
 		const added = created.filter((entry) => !kept.includes(entry));
 		const itemOrder = madeByImport ? insertByPosition(kept, planned, added) : [...kept, ...added];
 		if (value.ordered === true && itemOrder.join() === current.join()) return;
@@ -429,18 +421,17 @@ async function updateListOrder(client: Client, did: Did, item: ImportListRecord)
 }
 
 /**
- * Whether the favourites step must be left out: the person's favourites list
- * has films an import didn't put there (they picked some after planning), or
- * it is another list than the one this import fills.
+ * Whether the favourites step must be left out because the person's
+ * favourites list has films an import didn't put there: they picked some
+ * after this import was planned.
  */
 async function favoritesTaken(did: Did, own: StoredList[], target: ImportListRef) {
 	const current = pickFavoritesList(own.map((list) => ({ ...list, value: list })));
 	if (!current) return false;
 	const items = await indexedListItems(did, current.uri);
 	if (items.length === 0) return false;
+	// Films whose key isn't the one an import gives them here are the person's own.
 	const list = { ...target, uri: current.uri };
-	// Films in a favourites list an import didn't make are the person's own.
-	if (!importedList(list)) return true;
 	return items.some(
 		(item) =>
 			item.creativeWorkType !== 'movie' ||

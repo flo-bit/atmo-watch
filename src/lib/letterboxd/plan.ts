@@ -340,13 +340,17 @@ export function planImport(
 		counts.existing += ids.size - entries.length;
 		if (entries.length === 0) return 0;
 
-		// The import reads an existing list's order again when it writes, and
-		// adds the new films to it then; an existing list without an order keeps
-		// having none.
-		if (!current || current.itemOrder?.length || Object.keys(current.items).length === 0) {
-			items.push({ kind: 'list', list, ...meta, itemOrder: order });
+		const record: ImportListRecord = { kind: 'list', list, ...meta, itemOrder: order };
+		if (!current) {
+			items.push(record, ...entries);
+		} else if (current.itemOrder?.length || Object.keys(current.items).length === 0) {
+			// After its films: the import reads the list's order again then and
+			// adds the films that were saved.
+			items.push(...entries, record);
+		} else {
+			// An existing list without an order keeps having none.
+			items.push(...entries);
 		}
-		items.push(...entries);
 		return entries.length;
 	}
 

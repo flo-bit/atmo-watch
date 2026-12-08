@@ -238,6 +238,11 @@ describe('import plan', () => {
 			itemOrder: [346648, 'at://item/129', 8960]
 		});
 		expect(plan.lists).toEqual([{ name: 'Comfort films', added: 2, total: 4, existing: true }]);
+		// The order step comes after the films, so it sees which of them were saved.
+		const kinds = plan.items.flatMap((item) =>
+			'list' in item && item.list.uri === uri ? [item.kind] : []
+		);
+		expect(kinds).toEqual(['listItem', 'listItem', 'list']);
 	});
 
 	it('keeps existing favourites and says so', async () => {
