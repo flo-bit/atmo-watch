@@ -1,4 +1,5 @@
 import type { ResourceUri } from '@atcute/lexicons';
+import { accountHandle } from '$lib/handles';
 import { cachePublicData, getPublicDataCache } from '$lib/cache.server';
 import { contrail } from '$lib/contrail-client.server';
 import { getCommunityPresence, type CommunityPresence } from '$lib/community-presence.server';
@@ -87,14 +88,17 @@ function toSubmittedVideos(
 	return records.map((record) => {
 		const value = record.value;
 		const videoType = videoTypeLabel(value.videoType);
-		const handle = profiles.find((profile) => profile.did === record.did)?.handle;
+		const handle = accountHandle(
+			profiles.find((profile) => profile.did === record.did)?.handle,
+			record.did
+		);
 		const targetTitle = value.title?.trim();
 		const videoTitle = value.videoTitle?.trim();
 		const channelName = value.channelName?.trim();
 		const byline = [
 			videoTitle ? targetTitle : null,
 			channelName,
-			handle ? `@${handle.replace(/^@/, '')}` : null
+			handle !== record.did ? `@${handle}` : null
 		]
 			.filter((part): part is string => Boolean(part))
 			.join(' · ');

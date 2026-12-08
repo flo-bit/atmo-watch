@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { handleLabel } from '$lib/handles';
 	import { resolve } from '$app/paths';
 	import { isCanonicalResourceUri, parseCanonicalResourceUri } from '@atcute/lexicons';
 	import { Icon } from '@atmo-dev/kit';
@@ -37,7 +38,7 @@
 			id: `${review.media.tmdbId}-${slugify(review.media.title)}`
 		})
 	);
-	let handle = $derived(review.author.handle.replace(/^@/, ''));
+	let handle = $derived(handleLabel(review.author.handle));
 	let reviewUrl = $derived.by(() => {
 		if (!isCanonicalResourceUri(review.uri)) return undefined;
 		const parsed = parseCanonicalResourceUri(review.uri);
@@ -126,7 +127,7 @@
 	onclick={openReview}
 	onkeydown={handleOpenKeydown}
 	role={onOpen ? 'button' : undefined}
-	aria-label={onOpen ? `Read the full review by @${handle}` : undefined}
+	aria-label={onOpen ? `Read the full review by ${handle}` : undefined}
 	class={cn(
 		'flex gap-3 sm:gap-4',
 		compact ? 'p-4' : showItem ? 'p-3 sm:p-4' : 'py-3 sm:py-4',
@@ -187,7 +188,7 @@
 								review.author.displayName ? 'ml-1.5 text-base-400' : 'font-semibold text-white'
 							)}
 						>
-							@{handle}
+							{handle}
 						</span>
 					</span>
 				</a>
@@ -216,7 +217,10 @@
 
 		{#if text}
 			<div
-				class={cn('relative mt-3', spoilerHidden && 'h-18 overflow-hidden rounded-lg bg-base-900/60')}
+				class={cn(
+					'relative mt-3',
+					spoilerHidden && 'h-18 overflow-hidden rounded-lg bg-base-900/60'
+				)}
 			>
 				<p
 					class={cn(
@@ -236,7 +240,12 @@
 						class="absolute inset-0 flex size-full flex-col items-center justify-center gap-0.5 rounded-lg bg-base-950/65 px-4 text-center backdrop-blur-[2px] transition-colors hover:bg-base-950/55 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
 					>
 						<span class="flex items-center gap-1.5 text-xs font-semibold text-white">
-							<Icon img={EyeOff} class="size-4 text-base-300" strokeWidth={1.5} aria-hidden="true" />
+							<Icon
+								img={EyeOff}
+								class="size-4 text-base-300"
+								strokeWidth={1.5}
+								aria-hidden="true"
+							/>
 							This review may contain spoilers
 						</span>
 						<span class="text-xs text-base-400">

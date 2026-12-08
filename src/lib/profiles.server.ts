@@ -1,4 +1,5 @@
 import type { ActorIdentifier, Did } from '@atcute/lexicons';
+import { accountHandle } from '$lib/handles';
 import { getAtprotoCdnImageUrl } from '$lib/atproto/images';
 import { contrail, resolveAccount } from '$lib/contrail-client.server';
 
@@ -51,7 +52,7 @@ export async function getActorProfile(actor: ActorIdentifier): Promise<ActorProf
 
 	return {
 		did,
-		handle: profileEntry.handle ?? did,
+		handle: accountHandle(profileEntry.handle, did),
 		displayName: popfeedProfile?.value?.displayName ?? bskyProfile?.value?.displayName,
 		avatarUrl: avatar ? getAtprotoCdnImageUrl({ did, blob: avatar, preset: 'avatar' }) : undefined,
 		bannerUrl,

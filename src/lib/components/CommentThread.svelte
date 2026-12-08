@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { handleLabel } from '$lib/handles';
 	import { resolve } from '$app/paths';
 	import { loginDialog } from '$lib/login.svelte';
 	import type { ReviewCommentModel } from '$lib/types';
@@ -88,12 +89,12 @@
 	}
 
 	function handle(comment: ReviewCommentModel) {
-		return comment.author.handle.replace(/^@/, '');
+		return handleLabel(comment.author.handle);
 	}
 
 	function authorLabel(comment: ReviewCommentModel) {
 		if (comment.author.did === viewerDid) return 'You';
-		return comment.author.displayName || `@${handle(comment)}`;
+		return comment.author.displayName || handle(comment);
 	}
 
 	function startReply(comment: ReviewCommentModel) {
@@ -142,7 +143,7 @@
 								src={comment.author.did === viewerDid
 									? (viewerAvatarUrl ?? comment.author.avatarUrl)
 									: comment.author.avatarUrl}
-								alt={`@${handle(comment)}'s avatar`}
+								alt={`${handle(comment)}'s avatar`}
 								class="size-8"
 							/>
 						</a>
@@ -155,7 +156,7 @@
 									{authorLabel(comment)}
 								</a>
 								{#if comment.author.did !== viewerDid && comment.author.displayName}
-									<span class="max-w-full truncate text-xs text-base-500">@{handle(comment)}</span>
+									<span class="max-w-full truncate text-xs text-base-500">{handle(comment)}</span>
 								{/if}
 								<span class="text-base-700" aria-hidden="true">·</span>
 								<time datetime={comment.createdAt} class="text-xs text-base-500">
@@ -165,7 +166,7 @@
 
 							{#if parent && entry.depth > 1}
 								<p class="mt-1 text-xs text-base-500">
-									Replying to {parent.author.did === viewerDid ? 'you' : `@${handle(parent)}`}
+									Replying to {parent.author.did === viewerDid ? 'you' : handle(parent)}
 								</p>
 							{/if}
 

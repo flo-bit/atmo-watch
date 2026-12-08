@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { handleLabel } from '$lib/handles';
 	import { resolve } from '$app/paths';
 	import { isCanonicalResourceUri, parseCanonicalResourceUri } from '@atcute/lexicons';
 	import { Icon } from '@atmo-dev/kit';
@@ -11,7 +12,7 @@
 
 	let { entry }: { entry: FriendActivity } = $props();
 
-	let name = $derived(entry.author.displayName || `@${entry.author.handle.replace(/^@/, '')}`);
+	let name = $derived(entry.author.displayName || handleLabel(entry.author.handle));
 	// A written review opens the review; anything else opens the title.
 	let href = $derived.by(() => {
 		if (entry.hasText && isCanonicalResourceUri(entry.uri)) {

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { handleLabel } from '$lib/handles';
 	import { resolve } from '$app/paths';
 	import { Modal, Icon } from '@atmo-dev/kit';
 	import { Plus, ChevronDown } from '@sketchyicons/svelte';
@@ -588,7 +589,7 @@
 {#if selectedReview}
 	<Modal
 		bind:open={() => reviewPopupOpen, handleReviewPopupOpenChange}
-		title={`Full review by @${selectedReview.author.handle.replace(/^@/, '')}`}
+		title={`Full review by ${handleLabel(selectedReview.author.handle)}`}
 		class="max-w-lg bg-base-950 p-5 sm:p-5 [&_h2]:text-sm"
 	>
 		<div class="pr-7">

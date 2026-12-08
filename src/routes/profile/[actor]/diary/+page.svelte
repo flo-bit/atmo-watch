@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { handleLabel } from '$lib/handles';
 	import { resolve } from '$app/paths';
 	import { Icon } from '@atmo-dev/kit';
 	import { AlignLeft, Image as ImageIcon, Pencil, Repeat } from '@sketchyicons/svelte';
@@ -41,8 +42,11 @@
 </script>
 
 <svelte:head>
-	<title>Diary of @{data.profile.handle} | atmo.watch</title>
-	<meta name="description" content={`Everything @${data.profile.handle} watched, by date.`} />
+	<title>Diary of {handleLabel(data.profile.handle)} | atmo.watch</title>
+	<meta
+		name="description"
+		content={`Everything ${handleLabel(data.profile.handle)} watched, by date.`}
+	/>
 	{#if !data.firstPage}
 		<meta name="robots" content="noindex" />
 	{/if}
@@ -55,7 +59,7 @@
 		<div class="mx-auto max-w-2xl">
 			<h1 class="text-lg font-semibold tracking-tight">
 				<a href={profileUrl} class="text-base-400 transition-colors hover:text-white">
-					{data.profile.displayName || `@${data.profile.handle}`}
+					{data.profile.displayName || handleLabel(data.profile.handle)}
 				</a>
 				<span class="text-base-600" aria-hidden="true">/</span>
 				diary

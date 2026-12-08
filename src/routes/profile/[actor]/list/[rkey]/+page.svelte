@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { handleLabel } from '$lib/handles';
 	import { resolve } from '$app/paths';
 	import Avatar from '$lib/components/Avatar.svelte';
 	import Container from '$lib/components/Container.svelte';
@@ -8,7 +9,7 @@
 
 	let { data }: { data: PageData } = $props();
 	let profileUrl = $derived(resolve('/profile/[actor]', { actor: data.list.author.did }));
-	let handle = $derived(data.list.author.handle.replace(/^@/, ''));
+	let handle = $derived(handleLabel(data.list.author.handle));
 
 	const dateFormatter = new Intl.DateTimeFormat('en', {
 		dateStyle: 'medium',
@@ -22,10 +23,10 @@
 </script>
 
 <svelte:head>
-	<title>{data.list.name} by @{handle} | atmo.watch</title>
+	<title>{data.list.name} by {handle} | atmo.watch</title>
 	<meta
 		name="description"
-		content={data.list.description || `${data.list.name}, a movie and TV list by @${handle}.`}
+		content={data.list.description || `${data.list.name}, a movie and TV list by ${handle}.`}
 	/>
 </svelte:head>
 
@@ -49,10 +50,10 @@
 				>
 					<Avatar
 						src={data.list.author.avatarUrl}
-						alt={`@${handle}'s avatar`}
+						alt={`${handle}'s avatar`}
 						class="size-8 shrink-0"
 					/>
-					<span class="font-semibold text-base-200">@{handle}</span>
+					<span class="font-semibold text-base-200">{handle}</span>
 				</a>
 				<span>{data.list.itemCount} {data.list.itemCount === 1 ? 'item' : 'items'}</span>
 				<time datetime={data.list.createdAt}>{formatDate(data.list.createdAt)}</time>

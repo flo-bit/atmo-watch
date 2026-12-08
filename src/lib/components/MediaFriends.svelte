@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { handleLabel } from '$lib/handles';
 	import { resolve } from '$app/paths';
 	import { isCanonicalResourceUri, parseCanonicalResourceUri } from '@atcute/lexicons';
 	import type { MediaFriend } from '$lib/media-friends.server';
@@ -9,7 +10,7 @@
 	let { friends }: { friends: MediaFriend[] } = $props();
 
 	function nameOf(friend: MediaFriend) {
-		return friend.author.displayName || `@${friend.author.handle.replace(/^@/, '')}`;
+		return friend.author.displayName || handleLabel(friend.author.handle);
 	}
 
 	// A written review opens the review; otherwise the friend's profile.

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { handleLabel } from '$lib/handles';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import Avatar from '$lib/components/Avatar.svelte';
@@ -53,7 +54,7 @@
 	let spoilerHidden = $derived(
 		data.review.containsSpoilers && Boolean(reviewText) && !spoilerRevealed
 	);
-	let reviewerHandle = $derived(data.review.author.handle.replace(/^@/, ''));
+	let reviewerHandle = $derived(handleLabel(data.review.author.handle));
 	let itemUrl = $derived(
 		resolve('/[kind]/[id]', {
 			kind: toMediaRouteKind(data.review.media.creativeWorkType),
@@ -67,18 +68,18 @@
 	);
 	let socialTitle = $derived(
 		reviewText || !ratingText
-			? `${data.review.media.title} review by @${reviewerHandle}`
-			: `${data.review.media.title} rated ${ratingText} by @${reviewerHandle}`
+			? `${data.review.media.title} review by ${reviewerHandle}`
+			: `${data.review.media.title} rated ${ratingText} by ${reviewerHandle}`
 	);
 	let socialDescription = $derived(
 		reviewText || !ratingText
-			? `Read @${reviewerHandle}'s review of ${data.review.media.title}.`
-			: `See @${reviewerHandle}'s ${ratingText} rating of ${data.review.media.title}.`
+			? `Read ${reviewerHandle}'s review of ${data.review.media.title}.`
+			: `See ${reviewerHandle}'s ${ratingText} rating of ${data.review.media.title}.`
 	);
 	let imageAlt = $derived(
 		ratingText
-			? `@${reviewerHandle}'s ${ratingText} rating of ${data.review.media.title}`
-			: `@${reviewerHandle}'s review of ${data.review.media.title}`
+			? `${reviewerHandle}'s ${ratingText} rating of ${data.review.media.title}`
+			: `${reviewerHandle}'s review of ${data.review.media.title}`
 	);
 
 	function editEntry() {
@@ -191,7 +192,7 @@
 				>
 					<Avatar
 						src={data.review.author.avatarUrl}
-						alt={`@${reviewerHandle}'s avatar`}
+						alt={`${reviewerHandle}'s avatar`}
 						class="size-10 shrink-0"
 					/>
 					<span class="min-w-0">
@@ -200,7 +201,7 @@
 								{data.review.author.displayName}
 							</span>
 						{/if}
-						<span class="block truncate text-xs text-base-400">@{reviewerHandle}</span>
+						<span class="block truncate text-xs text-base-400">{reviewerHandle}</span>
 					</span>
 				</a>
 

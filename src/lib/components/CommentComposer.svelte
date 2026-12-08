@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { handleLabel } from '$lib/handles';
 	import { invalidateAll } from '$app/navigation';
 	import { Button, Textarea, Icon } from '@atmo-dev/kit';
 	import { Send } from '@sketchyicons/svelte';
@@ -29,8 +30,8 @@
 	let posting = $state(false);
 	let commentError = $state('');
 	let textarea = $state<HTMLTextAreaElement | null>(null);
-	let parentHandle = $derived(parent?.author.handle.replace(/^@/, '') ?? '');
-	let placeholder = $derived(parent ? `Reply to @${parentHandle}…` : 'Add a comment…');
+	let parentHandle = $derived(parent ? handleLabel(parent.author.handle) : '');
+	let placeholder = $derived(parent ? `Reply to ${parentHandle}…` : 'Add a comment…');
 
 	$effect(() => {
 		if (!autofocus || !textarea) return;
@@ -108,7 +109,7 @@
 			class="overflow-hidden rounded-xl border border-white/10 bg-white/[0.04] transition-colors focus-within:border-accent-500/50 focus-within:bg-white/[0.06]"
 		>
 			<label for={parent ? `reply-${parent.uri}` : `comment-${reviewUri}`} class="sr-only">
-				{parent ? `Reply to @${parentHandle}` : 'Add a comment'}
+				{parent ? `Reply to ${parentHandle}` : 'Add a comment'}
 			</label>
 			<Textarea
 				bind:ref={textarea}
