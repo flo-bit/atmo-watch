@@ -1,7 +1,5 @@
 import { SvelteMap } from 'svelte/reactivity';
 import { posterUrl } from '$lib/images';
-import { setLikedStatus, setWatchedStatus, setWatchlistStatus } from '$lib/list-write.remote';
-import { loadPosterStatesFor } from '$lib/poster-state.remote';
 import type { MediaIdentity, MediaSummary, PosterState } from '$lib/types';
 import { mediaKey } from '$lib/utils';
 
@@ -34,14 +32,14 @@ function mediaInput(item: MediaSummary) {
 	};
 }
 
-const writers: Record<
-	PosterToggle,
-	(media: ReturnType<typeof mediaInput>, selected: boolean) => Promise<unknown>
-> = {
-	watched: (media, watched) => setWatchedStatus({ media, watched }),
-	liked: (media, liked) => setLikedStatus({ media, liked }),
-	watchlisted: (media, selected) => setWatchlistStatus({ media, selected })
-};
+// Loaded on first use, so posters for signed-out visitors don't pull in the commands.
+async function write(toggle: PosterToggle, media: ReturnType<typeof mediaInput>, on: boolean) {
+	const { setLikedStatus, setWatchedStatus, setWatchlistStatus } =
+		await import('$lib/list-write.remote');
+	if (toggle === 'watched') return setWatchedStatus({ media, watched: on });
+	if (toggle === 'liked') return setLikedStatus({ media, liked: on });
+	return setWatchlistStatus({ media, selected: on });
+}
 
 /**
  * The signed-in viewer's watched/liked/watchlist state for posters, keyed by
@@ -156,6 +154,7 @@ class PosterStates {
 		if (!did || batch.length === 0) return;
 
 		try {
+			const { loadPosterStatesFor } = await import('$lib/poster-state.remote');
 			const states = await loadPosterStatesFor(batch.map(([, media]) => media));
 			if (did !== this.did) return;
 			for (const [key] of batch) {
@@ -202,7 +201,7 @@ class PosterStates {
 		this.#pending.set(key, [...pending, toggle]);
 		const did = this.did;
 		try {
-			await writers[toggle](mediaInput(item), next);
+			await write(toggle, mediaInput(item), next);
 		} catch (cause) {
 			if (did !== this.did) return;
 			const current = this.#states.get(key);
