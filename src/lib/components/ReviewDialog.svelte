@@ -7,6 +7,7 @@
 	import { posterUrl } from '$lib/images';
 	import { reviewDialog } from '$lib/review.svelte';
 	import { setLikedStatus } from '$lib/list-write.remote';
+	import { posterStates } from '$lib/poster-state.svelte';
 	import { deleteLog, loadLogDraft, saveLog } from '$lib/review-write.remote';
 	import RatingInput from './RatingInput.svelte';
 
@@ -132,6 +133,8 @@
 
 	function finish() {
 		saved = true;
+		// A log or a deleted entry changes the title's watched state and diary count.
+		if (reviewDialog.item) posterStates.reload(reviewDialog.item);
 		void invalidateAll();
 		closeTimer = setTimeout(() => reviewDialog.hide(), 500);
 	}

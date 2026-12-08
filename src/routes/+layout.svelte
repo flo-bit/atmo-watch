@@ -7,8 +7,13 @@
 	import ReviewDialog from '$lib/components/ReviewDialog.svelte';
 	import VideoDialog from '$lib/components/VideoDialog.svelte';
 	import CreateListDialog from '$lib/components/CreateListDialog.svelte';
+	import PosterSheet from '$lib/components/PosterSheet.svelte';
+	import { posterStates } from '$lib/poster-state.svelte';
 
 	let { data, children } = $props();
+
+	// Per viewer, in the browser only: posters show quick actions once hydrated.
+	$effect(() => posterStates.setViewer(data.did ?? null));
 
 	onNavigate((navigation) => {
 		if (
@@ -40,3 +45,6 @@
 <ReviewDialog />
 <VideoDialog />
 <CreateListDialog />
+{#if data.did}
+	<PosterSheet />
+{/if}
