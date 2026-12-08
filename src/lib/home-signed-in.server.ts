@@ -4,6 +4,7 @@ import { contrail } from '$lib/contrail-client.server';
 import { getActorProfile } from '$lib/profiles.server';
 import { getProfileStats, getProfileWatchlist, toMedia } from '$lib/profile.server';
 import { getReviewAuthor, toReview } from '$lib/reviews.server';
+import { fillMissingPosters } from '$lib/tmdb-posters.server';
 import type { ActorSummary, MediaSummary, ReviewCardModel, ReviewFeedPage } from '$lib/types';
 
 /** Newest follows first; enough for anyone but very large accounts. */
@@ -92,7 +93,7 @@ export async function getFriendActivity(actors: Did[]): Promise<FriendActivity[]
 	});
 	if (!response.ok) throw new Error(`Could not load friends' activity (${response.status})`);
 
-	return response.data.items.flatMap((item): FriendActivity[] => {
+	const activity = response.data.items.flatMap((item): FriendActivity[] => {
 		const media = toMedia(item.did, item);
 		if (!media || !ACTIVITY_KINDS.has(item.kind)) return [];
 		return [
@@ -108,6 +109,8 @@ export async function getFriendActivity(actors: Did[]): Promise<FriendActivity[]
 			}
 		];
 	});
+	await fillMissingPosters(activity.map((entry) => entry.media));
+	return activity;
 }
 
 /**
@@ -145,6 +148,7 @@ export async function getFriendReviewsPage(
 			}
 		];
 	});
+	await fillMissingPosters(reviews.map((review) => review.media));
 	const next = response.data.cursor;
 	return { reviews, cursor: next && next !== cursor ? next : null };
 }

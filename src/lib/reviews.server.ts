@@ -3,6 +3,8 @@ import { accountHandle } from '$lib/handles';
 import { getAtprotoCdnImageUrl } from '$lib/atproto/images';
 import { cachePublicData, getPublicDataCache } from '$lib/cache.server';
 import { contrail } from '$lib/contrail-client.server';
+import { fillMissingPosters } from '$lib/tmdb-posters.server';
+import { yearOf } from '$lib/utils';
 import type * as CommentListRecords from '$lib/contrail/types/types/watch/atmo/comment/listRecords';
 import type * as ReviewListRecords from '$lib/contrail/types/types/watch/atmo/review/listRecords';
 import type {
@@ -50,7 +52,8 @@ export function toReview(
 ): ReviewCardModel | undefined {
 	const creativeWorkType = getCreativeWorkType(record.value.creativeWorkType);
 	const rawTmdbId = record.value.identifiers.tmdbId;
-	if (!creativeWorkType || !rawTmdbId || !record.value.title) return undefined;
+	// Records popfeed writes may carry only the TMDB id; the title then comes from TMDB.
+	if (!creativeWorkType || !rawTmdbId) return undefined;
 
 	const tmdbId = Number(rawTmdbId);
 	if (!Number.isSafeInteger(tmdbId) || tmdbId <= 0) return undefined;
@@ -65,8 +68,9 @@ export function toReview(
 		media: {
 			creativeWorkType,
 			tmdbId,
-			title: record.value.title,
-			poster: getPoster(record)
+			title: record.value.title ?? '',
+			poster: getPoster(record),
+			year: yearOf(record.value.releaseDate)
 		},
 		rating: record.value.rating,
 		isRevisit: record.value.isRevisit === true,
@@ -243,6 +247,7 @@ export async function getRecentReviewsPage({
 		];
 	});
 
+	await fillMissingPosters(reviews.map((review) => review.media));
 	return { reviews, cursor: response.data.cursor ?? null };
 }
 
@@ -372,6 +377,7 @@ export async function getProfileReviewsPage({
 			: [];
 	});
 
+	await fillMissingPosters(reviews.map((review) => review.media));
 	return { reviews, cursor: response.data.cursor ?? null };
 }
 

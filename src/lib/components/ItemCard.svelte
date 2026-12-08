@@ -6,6 +6,7 @@
 	import { posterSheet, posterStates, type PosterToggle } from '$lib/poster-state.svelte';
 	import type { MediaSummary } from '$lib/types';
 	import { slugify, toMediaRouteKind } from '$lib/utils';
+	import PosterPlaceholder from './PosterPlaceholder.svelte';
 	import Rating from './Rating.svelte';
 
 	const LONG_PRESS_MS = 450;
@@ -123,6 +124,8 @@
 				loading="lazy"
 				draggable="false"
 			/>
+		{:else}
+			<PosterPlaceholder title={item.title} year={item.year} />
 		{/if}
 		{#if rating !== undefined}
 			<div class="absolute inset-0 bg-linear-to-b from-transparent via-black/10 to-black/70"></div>

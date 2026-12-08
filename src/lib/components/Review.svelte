@@ -3,7 +3,7 @@
 	import { resolve } from '$app/paths';
 	import { isCanonicalResourceUri, parseCanonicalResourceUri } from '@atcute/lexicons';
 	import { Icon } from '@atmo-dev/kit';
-	import { EyeOff, Heart, Image as ImageIcon, MessageCircle, Repeat } from '@sketchyicons/svelte';
+	import { EyeOff, Heart, MessageCircle, Repeat } from '@sketchyicons/svelte';
 	import { formatDateTime, formatRelativeDateTime } from '$lib/dates';
 	import { posterUrl } from '$lib/images';
 	import { loginDialog } from '$lib/login.svelte';
@@ -11,6 +11,7 @@
 	import type { ReviewCardModel } from '$lib/types';
 	import { cn, slugify, toMediaRouteKind } from '$lib/utils';
 	import Avatar from './Avatar.svelte';
+	import PosterPlaceholder from './PosterPlaceholder.svelte';
 	import Rating from './Rating.svelte';
 
 	let {
@@ -150,9 +151,11 @@
 					loading="lazy"
 				/>
 			{:else}
-				<span class="flex size-full items-center justify-center text-base-600">
-					<Icon img={ImageIcon} class="size-8" strokeWidth={1.5} aria-hidden="true" />
-				</span>
+				<PosterPlaceholder
+					title={review.media.title}
+					year={review.media.year}
+					class="p-1 text-[10px] leading-tight"
+				/>
 			{/if}
 		</a>
 	{/if}

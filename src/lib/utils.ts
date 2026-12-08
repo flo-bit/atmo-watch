@@ -46,3 +46,8 @@ export function slugify(value: string) {
 			.slice(0, 100) || 'item'
 	);
 }
+
+/** The year of an ISO-ish date (`2024-05-01`, `2024`), or null. */
+export function yearOf(date: string | null | undefined) {
+	return date && /^\d{4}/.test(date) ? date.slice(0, 4) : null;
+}

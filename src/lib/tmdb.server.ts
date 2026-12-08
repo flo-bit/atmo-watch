@@ -816,7 +816,7 @@ function normalizeTitle(value: string) {
 export async function findMovieByTitle(
 	title: string,
 	year: number | null
-): Promise<(MediaSummary & { year: number | null; exact: boolean }) | null> {
+): Promise<(Omit<MediaSummary, 'year'> & { year: number | null; exact: boolean }) | null> {
 	const query = title.trim();
 	if (!query) return null;
 	const cache = getPublicDataCache(WEEK);

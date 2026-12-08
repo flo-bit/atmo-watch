@@ -10,6 +10,8 @@ import type {
 	MediaSummary,
 	SupportedCreativeWorkType
 } from '$lib/types';
+import { fillMissingPosters } from '$lib/tmdb-posters.server';
+import { yearOf } from '$lib/utils';
 import type { ActorIdentifier, ResourceUri } from '@atcute/lexicons';
 
 type ListItemRecord = Pick<ListItemRecords.Record, 'uri' | 'did' | 'value'>;
@@ -52,7 +54,8 @@ function getPoster(record: ListItemRecord): MediaImage | null {
 export function listItemToMedia(record: ListItemRecord): MediaSummary | undefined {
 	const creativeWorkType = record.value.creativeWorkType;
 	if (creativeWorkType !== 'movie' && creativeWorkType !== 'tv_show') return undefined;
-	if (!record.value.title || !record.value.identifiers.tmdbId) return undefined;
+	// popfeed's own list items may carry only the TMDB id; the title comes from TMDB then.
+	if (!record.value.identifiers.tmdbId) return undefined;
 
 	const tmdbId = Number(record.value.identifiers.tmdbId);
 	if (!Number.isSafeInteger(tmdbId) || tmdbId <= 0) return undefined;
@@ -60,8 +63,9 @@ export function listItemToMedia(record: ListItemRecord): MediaSummary | undefine
 	return {
 		creativeWorkType,
 		tmdbId,
-		title: record.value.title,
-		poster: getPoster(record)
+		title: record.value.title ?? '',
+		poster: getPoster(record),
+		year: yearOf(record.value.releaseDate)
 	};
 }
 
@@ -157,15 +161,19 @@ export async function getListItems(listUri: ResourceUri) {
 	return records;
 }
 
+/** `posters`: look up missing preview posters (only needed where the previews show). */
 export async function getProfileMediaLists(
 	author: ActorSummary,
-	records?: ListRecords.Record[]
+	records?: ListRecords.Record[],
+	{ posters = true }: { posters?: boolean } = {}
 ): Promise<MediaListModel[]> {
 	const lists = records ?? (await getActorLists(author.did));
 	// Liked films are not a list people curate; they show apart from the Lists tab.
-	return lists
+	const models = lists
 		.filter((record) => !isLikedList(record.value))
 		.map((record) => buildList(record, record.items ?? [], author, record.itemsCount ?? 0).list);
+	if (posters) await fillMissingPosters(models.flatMap((list) => list.previewItems));
+	return models;
 }
 
 export async function getMediaListPage({
@@ -189,11 +197,13 @@ export async function getMediaListPage({
 	const totalPages = Math.max(1, Math.ceil(items.length / pageSize));
 	const currentPage = Math.min(page, totalPages);
 	const start = (currentPage - 1) * pageSize;
+	const pageItems = items.slice(start, start + pageSize);
+	await fillMissingPosters(pageItems);
 
 	return {
 		response: listResponse,
 		list,
-		items: items.slice(start, start + pageSize),
+		items: pageItems,
 		currentPage,
 		totalPages
 	} as const;

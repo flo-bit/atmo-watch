@@ -60,7 +60,7 @@ async function getListMedia(did: Did) {
 		watchlist: unique(
 			watchlist.flatMap((item) => {
 				const media = listItemToMedia(item);
-				return media?.poster ? [media] : [];
+				return media?.poster && media.title ? [media] : [];
 			})
 		)
 	};
@@ -119,9 +119,12 @@ export async function getActorLibrary(did: Did) {
 
 	const { reviewed, rated: ratings } =
 		reviews.status === 'fulfilled' ? reviews.value : { reviewed: [], rated: [] };
-	const rated = unique(ratings.map((entry) => entry.media));
+	// Shown as picks; skip the few records without a title.
+	const rated = unique(ratings.flatMap((entry) => (entry.media.title ? [entry.media] : [])));
 	const liked = unique(
-		ratings.filter((entry) => entry.rating >= LIKED_RATING).map((entry) => entry.media)
+		ratings
+			.filter((entry) => entry.rating >= LIKED_RATING && entry.media.title)
+			.map((entry) => entry.media)
 	);
 	const listMedia = lists.status === 'fulfilled' ? lists.value : { watched: [], watchlist: [] };
 	const watched = new Set([...listMedia.watched, ...reviewed]);

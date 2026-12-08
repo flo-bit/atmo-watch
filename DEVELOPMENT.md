@@ -168,6 +168,8 @@ The Worker has three dedicated KV bindings:
 
 General TMDB data uses Cloudflare's Cache API with a small per-isolate memory cache, avoiding high-volume KV writes for media and search caching.
 
+Posters on profiles, lists, the diary, reviews and friends' activity come from the records. popfeed.social's own list items (and some of its reviews) carry only the TMDB id, without a poster or title. `fillMissingPosters` (`src/lib/tmdb-posters.server.ts`) looks those up per page in the loaders, at most six at a time within three seconds, and caches each title's poster, title and year for a week. Anything still without a poster shows `PosterPlaceholder` (title and year).
+
 Media artwork can be curated at `/movie/[id]/edit` or `/tv/[id]/edit`. Access is restricted by AT Protocol DID; configure additional curators with the comma- or whitespace-separated `MEDIA_CURATOR_DIDS` private runtime value.
 
 ## Public response caching

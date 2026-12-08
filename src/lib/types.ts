@@ -16,6 +16,8 @@ export type TopRatedMedia = MediaIdentity & {
 export type MediaSummary = MediaIdentity & {
 	title: string;
 	poster: MediaImage | null;
+	/** Release year, when known; shown on a placeholder without a poster. */
+	year?: string | null;
 };
 
 export type MediaDetails = MediaSummary & {

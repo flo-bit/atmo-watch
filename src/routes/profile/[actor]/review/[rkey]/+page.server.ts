@@ -43,6 +43,9 @@ export const load: PageServerLoad = async ({ locals, params, parent }) => {
 		})
 	]);
 
+	// The record may not name the title; TMDB does.
+	if (!review.media.title && mediaHeader) review.media.title = mediaHeader.item.title;
+
 	return {
 		review: {
 			...review,
