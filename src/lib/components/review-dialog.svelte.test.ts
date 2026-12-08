@@ -25,11 +25,8 @@ beforeEach(() => {
 	document.body.className = 'atmo zinc fuchsia dark';
 	return page.viewport(420, 640);
 });
-afterEach(async () => {
-	// Saving or deleting hides the dialog after 500 ms; let that run before the next test.
-	await new Promise((resolve) => setTimeout(resolve, 600));
-	reviewDialog.hide();
-});
+// Unmounting cancels the close timer that saving or deleting starts.
+afterEach(() => reviewDialog.hide());
 
 it('logs a new rewatch on a past date', async () => {
 	remote.loadLogDraft.mockResolvedValue({ previouslyLogged: true, entry: null });

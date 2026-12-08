@@ -2,7 +2,7 @@
 	import { invalidateAll } from '$app/navigation';
 	import { Modal, Button, Textarea, Checkbox, Input, Icon } from '@atmo-dev/kit';
 	import { Heart } from '@sketchyicons/svelte';
-	import { untrack } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { localToday, reviewTextLimit } from '$lib/diary';
 	import { posterUrl } from '$lib/images';
 	import { reviewDialog } from '$lib/review.svelte';
@@ -28,6 +28,7 @@
 	let saved = $state(false);
 	let logError = $state('');
 	let closeTimer: ReturnType<typeof setTimeout> | undefined;
+	onDestroy(() => clearTimeout(closeTimer));
 	let busy = $derived(loading || saving || deleting);
 	let editing = $derived(editingKind !== null);
 	// An existing review needs a rating or text; to remove both, delete the entry.

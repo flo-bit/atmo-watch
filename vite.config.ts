@@ -54,6 +54,13 @@ export default defineConfig({
 					name: 'client',
 					// Start Chromium after server tests, not alongside their cold module transforms.
 					sequence: { groupOrder: 1 },
+					// Each file gets a Chromium page; under machine load, several at once starve
+					// each other and the first render of a file can take tens of seconds.
+					maxWorkers: 2,
+					testTimeout: 60_000,
+					hookTimeout: 60_000,
+					// expect.element retries for up to this long before failing.
+					expect: { poll: { timeout: 5_000 } },
 					browser: {
 						enabled: true,
 						provider: playwright(),
