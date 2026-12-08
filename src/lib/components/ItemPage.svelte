@@ -6,14 +6,13 @@
 	import Avatar from './Avatar.svelte';
 	import BackdropGallery from './BackdropGallery.svelte';
 	import Container from './Container.svelte';
-	import ExternalRatings from './ExternalRatings.svelte';
 	import HorizontalScroller from './HorizontalScroller.svelte';
 	import ItemCard from './ItemCard.svelte';
 	import ItemsGrid from './ItemsGrid.svelte';
 	import MediaActions from './MediaActions.svelte';
 	import MediaFriends from './MediaFriends.svelte';
 	import MediaHero from './MediaHero.svelte';
-	import RatingSummary from './RatingSummary.svelte';
+	import MediaRatings from './MediaRatings.svelte';
 	import Review from './Review.svelte';
 	import TvScheduleCard from './TvScheduleCard.svelte';
 	import TvSeasons from './TvSeasons.svelte';
@@ -330,27 +329,18 @@
 					</p>
 				{/if}
 
-				<div class="mt-5 flex flex-col items-center gap-3 lg:mt-4">
-					<RatingSummary
-						score={data.ratingSummary.score}
-						count={data.ratingSummary.count}
-						histogram={data.ratingSummary.histogram}
-						friendsScore={friendsData?.score ?? null}
-						friendsCount={friendsData?.ratingCount ?? 0}
-					/>
-					<div class="opacity-70 transition-opacity hover:opacity-100">
-						<ExternalRatings
-							popfeedScore={null}
-							popfeedRatingCount={0}
-							imdbId={data.imdb_id}
-							imdbVotes={data.imdb_votes}
-							ratings={data.ratings}
-							tmdbScore={data.item.tmdbScore}
-							tmdbRatingCount={data.item.tmdbRatingCount}
-							{tmdbUrl}
-						/>
-					</div>
-				</div>
+				<MediaRatings
+					class="mt-5 lg:mt-4"
+					summary={data.ratingSummary}
+					friendsScore={friendsData?.score ?? null}
+					friendsCount={friendsData?.ratingCount ?? 0}
+					imdbId={data.imdb_id}
+					imdbVotes={data.imdb_votes}
+					ratings={data.ratings}
+					tmdbScore={data.item.tmdbScore}
+					tmdbRatingCount={data.item.tmdbRatingCount}
+					{tmdbUrl}
+				/>
 
 				<div class="mt-7 flex flex-col items-center lg:mt-5">
 					<MediaActions

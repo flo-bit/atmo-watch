@@ -40,7 +40,9 @@
 					{#if friend.rating}
 						<Rating rating={friend.rating} size="size-2.5" />
 					{:else}
-						<span class="text-[0.625rem] leading-2.5 text-base-400">watched</span>
+						<span class="text-xs leading-3 text-base-400"
+							>{friend.reviewUri ? 'reviewed' : 'watched'}</span
+						>
 					{/if}
 				</a>
 			{/each}
