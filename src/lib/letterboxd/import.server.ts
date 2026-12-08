@@ -10,15 +10,23 @@ import { defaultWatchedListName, isWatchedList, isWatchlist } from '$lib/lists.s
 import { findMovieByTitle, getReviewRecordMetadata } from '$lib/tmdb.server';
 import type { LetterboxdFilm } from './export';
 import { filmKey } from './export';
-import type { ExistingList, ExistingState, FilmMatch, ImportItem } from './plan';
-import { reviewKey } from './plan';
+import type {
+	ExistingList,
+	ExistingState,
+	FilmMatch,
+	ImportItem,
+	ImportListRecord,
+	ImportListRef
+} from './plan';
+import { FAVORITES_LIST, reviewKey } from './plan';
 import { LIST_COLLECTION, LIST_ITEM_COLLECTION, REVIEW_COLLECTION } from '$lib/server/log-records';
 import {
 	buildImportList,
 	buildImportListEntry,
-	buildImportListFields,
 	buildImportListItem,
 	buildImportReview,
+	importListItemUri,
+	importedList,
 	importRkey,
 	type ImportList,
 	type RecordMetadata
@@ -223,16 +231,14 @@ async function createList(client: Client, did: Did, name: string, listType: stri
 	return { uri: response.data.uri, name, listType } satisfies StoredList;
 }
 
-async function ensureLists(client: Client, did: Did, items: ImportItem[]) {
+async function ensureLists(client: Client, did: Did, items: ImportItem[], own: StoredList[]) {
 	const needs = (kind: ImportItem['kind']) => items.some((item) => item.kind === kind);
 	const needsWatched = needs('watched');
 	const needsWatchlist = needs('watchlist');
 	const needsLiked = needs('liked');
 	if (!needsWatched && !needsWatchlist && !needsLiked) return {};
 
-	const picked = pickImportLists(
-		ownLists(await listRepoRecords(client, did, LIST_COLLECTION), did)
-	);
+	const picked = pickImportLists(own);
 	return {
 		watched: needsWatched
 			? (picked.watched ??
@@ -274,13 +280,164 @@ export function retryAfterSeconds(headers: Headers | undefined, now = Date.now()
 	return 60;
 }
 
-async function loadRecordValue(client: Client, did: Did, uri: string) {
-	const { rkey } = parseCanonicalResourceUri(uri as CanonicalResourceUri);
+async function loadListRecord(client: Client, did: Did, rkey: string) {
 	const response = await client.get('com.atproto.repo.getRecord', {
 		params: { repo: did, collection: LIST_COLLECTION, rkey }
 	});
 	if (!response.ok) throw new ImportError('Could not load a list', response.status);
-	return { rkey, value: response.data.value as Record<string, unknown> };
+	return { cid: response.data.cid, value: response.data.value as Record<string, unknown> };
+}
+
+/** A list's items in the index (it may lag a moment behind the PDS). */
+async function indexedListItems(did: Did, listUri: string) {
+	const items: { uri: string; creativeWorkType: unknown; tmdbId: unknown }[] = [];
+	let cursor: string | undefined;
+	do {
+		const response = await contrail.get('watch.atmo.listItem.listRecords', {
+			params: { actor: did, listUri: listUri as ResourceUri, cursor, limit: 200 }
+		});
+		if (!response.ok) throw new ImportError('Could not load a list', response.status);
+		for (const record of response.data.records) {
+			const value = record.value as {
+				creativeWorkType?: unknown;
+				identifiers?: { tmdbId?: unknown };
+			};
+			items.push({
+				uri: record.uri,
+				creativeWorkType: value.creativeWorkType,
+				tmdbId: value.identifiers?.tmdbId
+			});
+		}
+		cursor = response.data.cursor;
+	} while (cursor);
+	return items;
+}
+
+/** `uris` without the person's own list items that no longer exist on their PDS. */
+async function withoutMissingItems(client: Client, did: Did, listUri: string, uris: string[]) {
+	const indexed = new Set((await indexedListItems(did, listUri)).map((item) => item.uri));
+	const unknown = uris.filter((uri) => {
+		if (indexed.has(uri) || !isCanonicalResourceUri(uri)) return false;
+		const parsed = parseCanonicalResourceUri(uri);
+		return parsed.repo === did && parsed.collection === LIST_ITEM_COLLECTION;
+	});
+	const missing = new Set<string>();
+	await mapLimit(unknown, MATCH_CONCURRENCY, async (uri) => {
+		const response = await client.get('com.atproto.repo.getRecord', {
+			params: {
+				repo: did,
+				collection: LIST_ITEM_COLLECTION,
+				rkey: parseCanonicalResourceUri(uri as CanonicalResourceUri).rkey
+			}
+		});
+		if (!response.ok && response.status === 400) missing.add(uri);
+	});
+	return uris.filter((uri) => !missing.has(uri));
+}
+
+/**
+ * Puts `added` into `order` where they are in `planned`: after the closest
+ * earlier film that is in the list, else before the closest later one.
+ */
+export function insertByPosition(order: string[], planned: string[], added: string[]) {
+	const result = [...order];
+	for (const uri of planned) {
+		if (!added.includes(uri) || result.includes(uri)) continue;
+		const index = planned.indexOf(uri);
+		const before = planned
+			.slice(0, index)
+			.reverse()
+			.find((other) => result.includes(other));
+		if (before) {
+			result.splice(result.indexOf(before) + 1, 0, uri);
+			continue;
+		}
+		const after = planned.slice(index + 1).find((other) => result.includes(other));
+		if (after) result.splice(result.indexOf(after), 0, uri);
+		else result.push(uri);
+	}
+	return result;
+}
+
+const MAX_SWAP_ATTEMPTS = 3;
+
+/**
+ * Adds the films this import created to an existing list's current order.
+ * The plan may be days old, so the order is read again here and saved with a
+ * compare-and-swap; it comes after the list's films in the plan, so they are
+ * saved by now. Entries whose record doesn't exist are dropped. A list an
+ * earlier import made keeps Letterboxd's order; any other list gets the new
+ * films at the end.
+ */
+async function updateListOrder(client: Client, did: Did, item: ImportListRecord) {
+	const uri = item.list.uri!;
+	const { rkey } = parseCanonicalResourceUri(uri as CanonicalResourceUri);
+	const planned = item.itemOrder.map((entry) =>
+		typeof entry === 'number' ? importListItemUri(did, { list: item.list, tmdbId: entry }) : entry
+	);
+	const madeByImport = importedList(item.list) !== undefined;
+
+	for (let attempt = 0; attempt < MAX_SWAP_ATTEMPTS; attempt++) {
+		const { cid, value } = await loadListRecord(client, did, rkey);
+		const current = Array.isArray(value.itemOrder)
+			? value.itemOrder.filter((entry): entry is string => typeof entry === 'string')
+			: [];
+		const candidates = item.itemOrder.flatMap((entry) =>
+			typeof entry === 'number' ? [importListItemUri(did, { list: item.list, tmdbId: entry })] : []
+		);
+		const present = new Set(
+			await withoutMissingItems(client, did, uri, [...new Set([...current, ...candidates])])
+		);
+		const kept = [...new Set(current)].filter((entry) => present.has(entry));
+		const created = candidates.filter((entry) => present.has(entry));
+		const added = created.filter((entry) => !kept.includes(entry));
+		const itemOrder = madeByImport ? insertByPosition(kept, planned, added) : [...kept, ...added];
+		if (value.ordered === true && itemOrder.join() === current.join()) return;
+		// A list with films of its own but no order keeps having none.
+		if (current.length === 0 && !madeByImport) {
+			const items = await indexedListItems(did, uri);
+			if (items.some((entry) => !created.includes(entry.uri))) return;
+		}
+
+		const response = await client.post('com.atproto.repo.putRecord', {
+			input: {
+				repo: did,
+				collection: LIST_COLLECTION,
+				rkey,
+				record: { ...value, ordered: true, itemOrder },
+				swapRecord: cid
+			}
+		});
+		if (response.ok) {
+			await notifyIndex([uri]);
+			return;
+		}
+		const code = (response.data as { error?: unknown } | undefined)?.error;
+		if (code !== 'InvalidSwap') {
+			throw new RateLimitedOr(response.status, response.headers, 'Could not save a list');
+		}
+	}
+	throw new ImportError('A list kept changing while saving it', 409);
+}
+
+/**
+ * Whether the favourites step must be left out because the person's
+ * favourites list has films an import didn't put there: they picked some
+ * after this import was planned.
+ */
+async function favoritesTaken(did: Did, own: StoredList[], target: ImportListRef) {
+	const current = pickFavoritesList(own.map((list) => ({ ...list, value: list })));
+	if (!current) return false;
+	const items = await indexedListItems(did, current.uri);
+	if (items.length === 0) return false;
+	// Films whose key isn't the one an import gives them here are the person's own.
+	const list = { ...target, uri: current.uri };
+	return items.some(
+		(item) =>
+			item.creativeWorkType !== 'movie' ||
+			typeof item.tmdbId !== 'string' ||
+			item.uri !== importListItemUri(did, { list, tmdbId: Number(item.tmdbId) })
+	);
 }
 
 function loadMetadata(tmdbId: number): Promise<RecordMetadata> {
@@ -329,12 +486,33 @@ function ownListUri(uri: string, did: Did) {
 }
 
 export async function writeImportBatch(client: Client, did: Did, items: ImportItem[]) {
+	const orderUpdates: ImportListRecord[] = [];
 	for (const item of items) {
 		if ('list' in item && item.list.uri && !ownListUri(item.list.uri, did)) {
 			throw new ImportError('You can only add to your own lists', 403);
 		}
 	}
-	const lists = await ensureLists(client, did, items);
+	const hasFavorites = items.some(
+		(item) => 'list' in item && item.list.listType === FAVORITES_LIST.listType
+	);
+	const needsLists =
+		hasFavorites || items.some((item) => ['watched', 'watchlist', 'liked'].includes(item.kind));
+	const own = needsLists ? ownLists(await listRepoRecords(client, did, LIST_COLLECTION), did) : [];
+	let skipped = 0;
+	if (hasFavorites) {
+		const target = items.find(
+			(item) => 'list' in item && item.list.listType === FAVORITES_LIST.listType
+		) as { list: ImportListRef };
+		if (await favoritesTaken(did, own, target.list)) {
+			// They picked favourites since this import was planned: keep theirs.
+			const before = items.length;
+			items = items.filter(
+				(item) => !('list' in item && item.list.listType === FAVORITES_LIST.listType)
+			);
+			skipped += before - items.length;
+		}
+	}
+	const lists = await ensureLists(client, did, items, own);
 	const metadata = new Map<number, RecordMetadata>();
 	const failed: number[] = [];
 	const films = items.flatMap((item) => (item.kind === 'list' ? [] : [item.tmdbId]));
@@ -347,19 +525,12 @@ export async function writeImportBatch(client: Client, did: Did, items: ImportIt
 		}
 	});
 
-	type Write =
-		| {
-				$type: 'com.atproto.repo.applyWrites#create';
-				collection: Nsid;
-				rkey: string;
-				value: Record<string, unknown>;
-		  }
-		| {
-				$type: 'com.atproto.repo.applyWrites#update';
-				collection: Nsid;
-				rkey: string;
-				value: Record<string, unknown>;
-		  };
+	type Write = {
+		$type: 'com.atproto.repo.applyWrites#create';
+		collection: Nsid;
+		rkey: string;
+		value: Record<string, unknown>;
+	};
 	const create = (collection: Nsid, rkey: string, value: Record<string, unknown>): Write => ({
 		$type: 'com.atproto.repo.applyWrites#create',
 		collection,
@@ -380,14 +551,8 @@ export async function writeImportBatch(client: Client, did: Did, items: ImportIt
 				);
 				continue;
 			}
-			// An existing list: keep everything, set the new order.
-			const { rkey, value } = await loadRecordValue(client, did, item.list.uri);
-			writes.push({
-				$type: 'com.atproto.repo.applyWrites#update',
-				collection: LIST_COLLECTION,
-				rkey,
-				value: { ...value, ...buildImportListFields(item, did) }
-			});
+			// An existing list gets its new order once the batch has landed.
+			orderUpdates.push(item);
 			continue;
 		}
 		const meta = metadata.get(item.tmdbId);
@@ -412,7 +577,6 @@ export async function writeImportBatch(client: Client, did: Did, items: ImportIt
 	}
 
 	let pending = writes;
-	let skipped = 0;
 	for (let attempt = 0; pending.length > 0; attempt++) {
 		const response = await client.post('com.atproto.repo.applyWrites', {
 			input: { repo: did, writes: pending }
@@ -428,18 +592,15 @@ export async function writeImportBatch(client: Client, did: Did, items: ImportIt
 			throw new RateLimitedOr(response.status, response.headers, 'Could not save this batch');
 		}
 		// A previous attempt may have landed: drop records that already exist and retry once.
-		const creates = pending.filter(
-			(write) => write.$type === 'com.atproto.repo.applyWrites#create'
-		);
-		const existing = await existingRkeys(client, did, creates);
+		const existing = await existingRkeys(client, did, pending);
 		if (existing.size === 0) {
 			throw new RateLimitedOr(response.status, response.headers, 'Could not save this batch');
 		}
 		skipped += existing.size;
-		pending = pending.filter(
-			(write) => write.$type !== 'com.atproto.repo.applyWrites#create' || !existing.has(write.rkey)
-		);
+		pending = pending.filter((write) => !existing.has(write.rkey));
 	}
+
+	for (const item of orderUpdates) await updateListOrder(client, did, item);
 
 	// Lists themselves are not counted as imported entries.
 	const written = pending.filter((write) => write.collection !== LIST_COLLECTION).length;

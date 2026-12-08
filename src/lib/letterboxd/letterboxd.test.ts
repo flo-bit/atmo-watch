@@ -212,7 +212,7 @@ describe('import plan', () => {
 		expect(paddington).toMatchObject({ note: 'Every time, "Aunt Lucy" gets me.' });
 	});
 
-	it('adds only missing films to a list with the same name, after its own order', async () => {
+	it('adds only missing films to a list with the same name', async () => {
 		const { data, matches } = await load();
 		const uri = 'at://did:plc:a/social.popfeed.feed.list/comfort';
 		const existing: ExistingState = {
@@ -234,9 +234,15 @@ describe('import plan', () => {
 		const entries = plan.items.filter((item) => item.kind === 'listItem' && item.list.uri === uri);
 		expect(entries.map((entry) => (entry as { tmdbId: number }).tmdbId)).toEqual([346648, 8960]);
 		expect(plan.items.find((item) => item.kind === 'list' && item.list.uri === uri)).toMatchObject({
-			itemOrder: ['at://item/129', 346648, 8960]
+			// Letterboxd's order; the import adds the new films to the list's own order.
+			itemOrder: [346648, 'at://item/129', 8960]
 		});
 		expect(plan.lists).toEqual([{ name: 'Comfort films', added: 2, total: 4, existing: true }]);
+		// The order step comes after the films, so it sees which of them were saved.
+		const kinds = plan.items.flatMap((item) =>
+			'list' in item && item.list.uri === uri ? [item.kind] : []
+		);
+		expect(kinds).toEqual(['listItem', 'listItem', 'list']);
 	});
 
 	it('keeps existing favourites and says so', async () => {
@@ -347,6 +353,21 @@ describe('records', () => {
 		});
 		expect(entry).not.toHaveProperty('listType');
 		expect(entry).not.toHaveProperty('completedAt');
+	});
+
+	it('keys films the same in a new list and in that list found again by a re-run', () => {
+		const did = 'did:plc:a';
+		const list = { name: 'Comfort films', date: '2024-07-01' };
+		const uri = `at://${did}/social.popfeed.feed.list/${importRkey({ kind: 'list', list })}`;
+		const found = { ...list, date: '2026-12-08', uri };
+		expect(importListItemUri(did, { list: found, tmdbId: 129 })).toBe(
+			importListItemUri(did, { list, tmdbId: 129 })
+		);
+		// A list the person made themselves keys films by its URI.
+		const own = { ...list, uri: `at://${did}/social.popfeed.feed.list/3kmine` };
+		expect(importListItemUri(did, { list: own, tmdbId: 129 })).not.toBe(
+			importListItemUri(did, { list, tmdbId: 129 })
+		);
 	});
 
 	it('derives stable, valid record keys per item', () => {

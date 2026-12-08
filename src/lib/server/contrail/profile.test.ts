@@ -1,7 +1,12 @@
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { recordsTableName, type Database } from '@atmo-dev/contrail';
-import { profileFilmsResponse, profileStatsResponse, profileWatchlistResponse } from './profile';
+import {
+	profileFilmsResponse,
+	profileLikedResponse,
+	profileStatsResponse,
+	profileWatchlistResponse
+} from './profile';
 
 const ALICE = 'did:plc:alice';
 const BOB = 'did:plc:bob';
@@ -226,5 +231,41 @@ describe('profile watchlist', () => {
 		expect(body.cursor).toBe('1');
 		const next = await call(profileWatchlistResponse, { actor: ALICE, cursor: '1' });
 		expect(next.body.items.map((item: { tmdbId: number }) => item.tmdbId)).toEqual([21]);
+	});
+});
+
+describe('profile liked', () => {
+	it('pages through liked films, newest first, without other lists', async () => {
+		const liked = insert('list', ALICE, { name: 'Liked', listType: 'liked' });
+		const watchlist = insert('list', ALICE, { name: 'Watchlist', listType: 'movie_watchlist' });
+		const day = (index: number) =>
+			new Date(Date.UTC(2025, 0, 1) + index * 86_400_000).toISOString();
+		for (let index = 1; index <= 130; index++) {
+			listItem(ALICE, liked, String(index), { addedAt: day(index) });
+		}
+		listItem(ALICE, liked, '5', { addedAt: day(200) }); // a duplicate counts once, at its newest
+		listItem(ALICE, watchlist, '999', { addedAt: day(300) });
+		listItem(BOB, liked, '998', { addedAt: day(300) });
+
+		const seen: number[] = [];
+		let cursor: string | undefined;
+		let pages = 0;
+		do {
+			const { body } = await call(profileLikedResponse, {
+				actor: ALICE,
+				limit: '60',
+				...(cursor ? { cursor } : {})
+			});
+			seen.push(...body.items.map((item: { tmdbId: number }) => item.tmdbId));
+			cursor = body.cursor;
+			pages++;
+		} while (cursor);
+
+		expect(pages).toBe(3);
+		expect(seen).toHaveLength(130);
+		expect(seen.slice(0, 3)).toEqual([5, 130, 129]);
+		expect(seen.at(-1)).toBe(1);
+		expect(seen).not.toContain(999);
+		expect(sqls.at(-1)).toMatch(/LIMIT \? OFFSET \?/);
 	});
 });

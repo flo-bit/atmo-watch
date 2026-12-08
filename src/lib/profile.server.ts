@@ -2,7 +2,6 @@ import type { Did } from '@atcute/lexicons';
 import { getAtprotoCdnImageUrl } from '$lib/atproto/images';
 import { contrail } from '$lib/contrail-client.server';
 import { FAVORITE_SLOTS, pickFavoritesList } from '$lib/favorites';
-import { isLikedList } from '$lib/liked';
 import { getActorLists, getListItems, listItemToMedia, orderListItems } from '$lib/lists.server';
 import type { MediaSummary } from '$lib/types';
 import type { ProfileFilmSort } from '$lib/profile';
@@ -84,19 +83,14 @@ export async function getProfileFavorites(
 }
 
 /** One page of the person's liked films, newest first. */
-export async function getProfileLiked(
-	lists: Awaited<ReturnType<typeof getActorLists>>,
-	page: number
-) {
-	const list = lists.find((record) => isLikedList(record.value));
-	if (!list) return { items: [], hasMore: false };
+export async function getProfileLiked(did: Did, page: number) {
+	const response = await contrail.get('watch.atmo.listItem.getProfileLiked', {
+		params: { actor: did, limit: PROFILE_PAGE_SIZE, cursor: pageCursor(page) }
+	});
+	if (!response.ok) throw new Error(`Could not load liked films (${response.status})`);
 
-	const items = orderListItems(await getListItems(list.uri), undefined).flatMap(
-		(item) => listItemToMedia(item) ?? []
-	);
-	const start = (page - 1) * PROFILE_PAGE_SIZE;
 	return {
-		items: items.slice(start, start + PROFILE_PAGE_SIZE),
-		hasMore: items.length > start + PROFILE_PAGE_SIZE
+		items: response.data.items.flatMap((item) => toMedia(did, item) ?? []),
+		hasMore: Boolean(response.data.cursor)
 	};
 }
