@@ -23,7 +23,8 @@
 		loading = false,
 		stateError = '',
 		onStateChange = () => {},
-		onRefresh = async () => {}
+		onRefresh = async () => {},
+		compact = false
 	}: {
 		item: MediaSummary;
 		did: string | null;
@@ -33,6 +34,8 @@
 		stateError?: string;
 		onStateChange?: (state: MediaListState) => void;
 		onRefresh?: () => Promise<void>;
+		/** A smaller, icon-only action. */
+		compact?: boolean;
 	} = $props();
 	let open = $state(false);
 	let lists = $derived<ListOption[]>(mediaState?.lists ?? []);
@@ -105,7 +108,7 @@
 	>
 		<span
 			class={variant === 'action'
-				? 'inline-flex size-10 items-center justify-center rounded-full border border-white/10 bg-white/10 text-white shadow-lg shadow-black/10 backdrop-blur-sm transition-colors group-hover:bg-white/15 group-data-[state=open]:bg-white/15 lg:size-9'
+				? `inline-flex items-center justify-center rounded-full border border-white/10 bg-white/10 text-white shadow-lg shadow-black/10 backdrop-blur-sm transition-colors group-hover:bg-white/15 group-data-[state=open]:bg-white/15 ${compact ? 'mt-0.5 size-9 lg:mt-0 lg:size-8' : 'size-10 lg:size-9'}`
 				: 'contents'}
 		>
 			<Icon
@@ -116,7 +119,9 @@
 			/>
 		</span>
 		{#if variant === 'action'}
-			<span class="text-xs leading-4 font-medium text-base-200 lg:sr-only">add to list</span>
+			<span class={compact ? 'sr-only' : 'text-xs leading-4 font-medium text-base-200 lg:sr-only'}
+				>add to list</span
+			>
 			<ActionTooltip label="add to list" />
 		{:else}
 			<span class="sr-only">Add to list</span>

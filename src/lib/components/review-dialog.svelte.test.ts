@@ -11,6 +11,8 @@ const remote = vi.hoisted(() => ({
 	deleteLog: vi.fn()
 }));
 vi.mock('$lib/review-write.remote', () => remote);
+const setLikedStatus = vi.hoisted(() => vi.fn());
+vi.mock('$lib/list-write.remote', () => ({ setLikedStatus }));
 vi.mock('$app/navigation', () => ({ invalidateAll: vi.fn() }));
 
 const item = { title: 'Alien', creativeWorkType: 'movie' as const, tmdbId: 348, poster: null };
@@ -19,6 +21,7 @@ beforeEach(() => {
 	remote.loadLogDraft.mockReset();
 	remote.saveLog.mockReset();
 	remote.deleteLog.mockReset();
+	setLikedStatus.mockReset();
 	document.body.className = 'atmo zinc fuchsia dark';
 	return page.viewport(420, 640);
 });
@@ -155,4 +158,39 @@ it('allows 10,000 characters for a new review', async () => {
 	await expect
 		.element(page.getByRole('textbox', { name: 'Review' }))
 		.toHaveAttribute('maxlength', '10000');
+});
+
+it('starts a new log with the rating from the page and saves the heart', async () => {
+	remote.loadLogDraft.mockResolvedValue({ previouslyLogged: false, liked: false, entry: null });
+	remote.saveLog.mockResolvedValue({ uri: 'at://x', kind: 'review' });
+	setLikedStatus.mockResolvedValue({ liked: true });
+	render(ReviewDialog);
+	reviewDialog.show(item, { rating: 9 });
+
+	await expect.element(page.getByRole('radio', { name: '4.5 out of 5 stars' })).toBeChecked();
+	const heart = page.getByRole('button', { name: 'Like', exact: true });
+	await expect.element(heart).toHaveAttribute('aria-pressed', 'false');
+	await heart.click();
+	await page.getByRole('button', { name: 'log', exact: true }).click();
+
+	await expect.poll(() => setLikedStatus.mock.calls.length).toBe(1);
+	expect(remote.saveLog.mock.calls[0][0]).toMatchObject({ rating: 9 });
+	expect(setLikedStatus.mock.calls[0][0]).toMatchObject({
+		media: { tmdbId: 348 },
+		liked: true
+	});
+});
+
+it('leaves the Liked list alone when the heart did not change', async () => {
+	remote.loadLogDraft.mockResolvedValue({ previouslyLogged: true, liked: true, entry: null });
+	remote.saveLog.mockResolvedValue({ uri: 'at://x', kind: 'watched' });
+	render(ReviewDialog);
+	reviewDialog.show(item);
+
+	await expect
+		.element(page.getByRole('button', { name: 'Like', exact: true }))
+		.toHaveAttribute('aria-pressed', 'true');
+	await page.getByRole('button', { name: 'log', exact: true }).click();
+	await expect.poll(() => remote.saveLog.mock.calls.length).toBe(1);
+	expect(setLikedStatus).not.toHaveBeenCalled();
 });

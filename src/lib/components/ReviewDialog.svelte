@@ -1,10 +1,12 @@
 <script lang="ts">
 	import { invalidateAll } from '$app/navigation';
-	import { Modal, Button, Textarea, Checkbox, Input } from '@atmo-dev/kit';
+	import { Modal, Button, Textarea, Checkbox, Input, Icon } from '@atmo-dev/kit';
+	import { Heart } from '@sketchyicons/svelte';
 	import { untrack } from 'svelte';
 	import { localToday, reviewTextLimit } from '$lib/diary';
 	import { posterUrl } from '$lib/images';
 	import { reviewDialog } from '$lib/review.svelte';
+	import { setLikedStatus } from '$lib/list-write.remote';
 	import { deleteLog, loadLogDraft, saveLog } from '$lib/review-write.remote';
 	import RatingInput from './RatingInput.svelte';
 
@@ -16,6 +18,8 @@
 	// A longer existing review (e.g. imported) can be edited up to the record limit.
 	let reviewLimit = $state(reviewTextLimit());
 	let containsSpoilers = $state(false);
+	let liked = $state(false);
+	let wasLiked = $state(false);
 	let editingKind = $state<'review' | 'watched' | null>(null);
 	let loading = $state(false);
 	let saving = $state(false);
@@ -23,6 +27,7 @@
 	let confirmDelete = $state(false);
 	let saved = $state(false);
 	let logError = $state('');
+	let closeTimer: ReturnType<typeof setTimeout> | undefined;
 	let busy = $derived(loading || saving || deleting);
 	let editing = $derived(editingKind !== null);
 	// An existing review needs a rating or text; to remove both, delete the entry.
@@ -37,16 +42,21 @@
 	$effect(() => {
 		const item = reviewDialog.item;
 		const entryUri = reviewDialog.entryUri;
+		const initialRating = reviewDialog.rating;
 		if (!reviewDialog.open || !item) return;
+		// A dialog opened right after a save must not be closed by that save's timer.
+		clearTimeout(closeTimer);
 
 		const today = localToday();
 		watchedDate = today;
 		maxDate = today;
 		isRevisit = false;
-		rating = 0;
+		rating = entryUri ? 0 : initialRating;
 		review = '';
 		reviewLimit = reviewTextLimit();
 		containsSpoilers = false;
+		liked = false;
+		wasLiked = false;
 		editingKind = null;
 		loading = true;
 		saving = false;
@@ -65,6 +75,8 @@
 		void request
 			.then((draft) => {
 				if (cancelled) return;
+				liked = draft.liked;
+				wasLiked = draft.liked;
 				if (draft.entry) {
 					editingKind = draft.entry.kind;
 					if (draft.entry.watchedDate) watchedDate = draft.entry.watchedDate;
@@ -120,7 +132,7 @@
 	function finish() {
 		saved = true;
 		void invalidateAll();
-		window.setTimeout(() => reviewDialog.hide(), 500);
+		closeTimer = setTimeout(() => reviewDialog.hide(), 500);
 	}
 
 	async function save() {
@@ -136,13 +148,14 @@
 			// (a CDN URL); only TMDB posters are sent, the server keeps the stored one.
 			const tmdbUrl = posterUrl(item.poster, 'w500');
 			const imageUrl = tmdbUrl?.startsWith('https://image.tmdb.org/t/p/') ? tmdbUrl : undefined;
+			const media = {
+				creativeWorkType: item.creativeWorkType,
+				tmdbId: item.tmdbId,
+				title: item.title,
+				...(imageUrl ? { posterUrl: imageUrl } : {})
+			};
 			await saveLog({
-				media: {
-					creativeWorkType: item.creativeWorkType,
-					tmdbId: item.tmdbId,
-					title: item.title,
-					...(imageUrl ? { posterUrl: imageUrl } : {})
-				},
+				media,
 				...(reviewDialog.entryUri ? { entryUri: reviewDialog.entryUri } : {}),
 				watchedDate,
 				rating,
@@ -150,6 +163,10 @@
 				containsSpoilers,
 				isRevisit
 			});
+			if (liked !== wasLiked) {
+				await setLikedStatus({ media, liked });
+				wasLiked = liked;
+			}
 			finish();
 		} catch (cause) {
 			logError = cause instanceof Error ? cause.message : 'Could not save.';
@@ -219,6 +236,23 @@
 								clear
 							</button>
 						{/if}
+						<button
+							type="button"
+							onclick={() => {
+								liked = !liked;
+								markChanged();
+							}}
+							aria-pressed={liked}
+							aria-label="Like"
+							class={`ml-1 inline-flex size-8 items-center justify-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400 ${liked ? 'text-accent-400 hover:text-accent-300' : 'text-base-600 hover:text-white'}`}
+						>
+							<Icon
+								img={Heart}
+								class={`size-6 ${liked ? '[&_path]:fill-current' : ''}`}
+								strokeWidth={1.8}
+								aria-hidden="true"
+							/>
+						</button>
 					</div>
 				</div>
 			</div>

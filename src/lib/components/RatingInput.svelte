@@ -3,10 +3,15 @@
 	import { Star } from '@sketchyicons/svelte';
 	let {
 		value = $bindable(0),
-		onchange = () => {}
+		onchange = () => {},
+		disabled = false,
+		starClass = 'size-9'
 	}: {
 		value?: number;
 		onchange?: (value: number) => void;
+		disabled?: boolean;
+		/** Size of one star. */
+		starClass?: string;
 	} = $props();
 
 	const uid = $props.id();
@@ -24,14 +29,14 @@
 	}
 </script>
 
-<fieldset class="w-fit" onmouseleave={() => (hoverValue = value)}>
+<fieldset class="w-fit" {disabled} onmouseleave={() => (hoverValue = value)}>
 	<legend class="sr-only">Your rating</legend>
 
 	<div class="flex items-center" role="radiogroup" aria-label="Your rating">
 		{#each [1, 2, 3, 4, 5] as star (star)}
 			{@const fullScore = star * 2}
 			{@const fill = hoverValue >= fullScore ? 100 : hoverValue === fullScore - 1 ? 50 : 0}
-			<span class="rating-star relative block size-9 shrink-0 rounded-sm">
+			<span class={`rating-star relative block shrink-0 rounded-sm ${starClass}`}>
 				<Icon img={Star} class="size-full text-base-700 [&_path]:fill-current" />
 
 				{#if fill > 0}
@@ -39,7 +44,10 @@
 						class="pointer-events-none absolute inset-y-0 left-0 overflow-hidden"
 						style:width={`${fill}%`}
 					>
-						<Icon img={Star} class="size-9 max-w-none text-accent-500 [&_path]:fill-current" />
+						<Icon
+							img={Star}
+							class={`max-w-none text-accent-500 [&_path]:fill-current ${starClass}`}
+						/>
 					</span>
 				{/if}
 
@@ -51,7 +59,7 @@
 						checked={value === score}
 						onchange={() => select(score)}
 						onmouseenter={() => (hoverValue = score)}
-						class={`absolute inset-y-0 z-10 m-0 h-full w-1/2 cursor-pointer appearance-none border-0 bg-transparent p-0 opacity-0 focus:ring-0 ${score % 2 === 1 ? 'left-0' : 'right-0'}`}
+						class={`absolute inset-y-0 z-10 m-0 h-full w-1/2 cursor-pointer appearance-none border-0 bg-transparent p-0 opacity-0 focus:ring-0 disabled:cursor-wait ${score % 2 === 1 ? 'left-0' : 'right-0'}`}
 						aria-label={scoreLabel(score)}
 					/>
 				{/each}
