@@ -8,7 +8,6 @@ import { getDialect, recordsTableName, visibleRecordSql, type Database } from '@
 
 import { PROFILE_FILM_SORTS, type ProfileFilmSort } from '../../profile';
 import { LIKED_LIST_TYPE } from '../../liked';
-import { latestFirst } from './ratings';
 
 const MAX_LIMIT = 100;
 const DEFAULT_LIMIT = 60;
@@ -54,19 +53,41 @@ function placeholders(values: unknown[]) {
 	return values.map(() => '?').join(', ');
 }
 
-/** Shared column checks: a supported type and a positive integer TMDB ID. */
+/**
+ * Shared column checks: a live record with a supported type and a positive
+ * integer TMDB ID. The unary `+` keeps SQLite from reading through Contrail's
+ * everyone-wide `creativeWorkType` index instead of the per-person ones.
+ */
 export function mediaConditions(db: Database, alias: string) {
 	const dialect = getDialect(db);
 	const type = dialect.jsonExtract(`${alias}.record`, 'creativeWorkType');
 	const tmdbId = dialect.jsonExtract(`${alias}.record`, 'identifiers.tmdbId');
+	// No \`record IS NOT NULL\`: the type check already excludes deleted
+	// records, and leaving \`record\` out lets SQLite answer from an index.
 	return `${alias}.cid IS NOT NULL
-		AND ${alias}.record IS NOT NULL
 		AND ${visibleRecordSql(alias)}
-		AND ${type} IN ('movie', 'tv_show')
+		AND +${type} IN ('movie', 'tv_show')
 		AND TYPEOF(${tmdbId}) IN ('text', 'integer')
 		AND CAST(${tmdbId} AS TEXT) <> ''
 		AND CAST(${tmdbId} AS TEXT) NOT GLOB '*[^0-9]*'
 		AND CAST(${tmdbId} AS INTEGER) BETWEEN 1 AND 2147483647`;
+}
+
+function displayColumns(db: Database, alias: string) {
+	const dialect = getDialect(db);
+	const field = (path: string) => dialect.jsonExtract(`${alias}.record`, path);
+	return `${field('title')} AS title,
+		${field('posterUrl')} AS poster_url,
+		${field('poster')} AS poster_blob`;
+}
+
+/** Identity and sort columns only; `mediaColumns` adds the display fields. */
+function mediaKeyColumns(db: Database, alias: string) {
+	const dialect = getDialect(db);
+	const field = (path: string) => dialect.jsonExtract(`${alias}.record`, path);
+	return `${field('creativeWorkType')} AS creative_work_type,
+		CAST(${field('identifiers.tmdbId')} AS INTEGER) AS tmdb_id,
+		${field('releaseDate')} AS release_date`;
 }
 
 export function mediaColumns(db: Database, alias: string) {
@@ -115,14 +136,14 @@ function filmsCte(db: Database) {
 	return {
 		sql: `WITH watched_lists AS (${watched.sql}),
 		events AS (
-		  SELECT r.uri, r.time_us, ${mediaColumns(db, 'r')},
+		  SELECT r.uri, r.time_us, ${mediaKeyColumns(db, 'r')},
 		         ${createdAt} AS watched_at,
 		         CASE WHEN TYPEOF(${rating}) = 'integer' AND ${rating} BETWEEN 1 AND 10
 		              THEN ${rating} END AS rating
 		    FROM ${recordsTableName('review')} r
 		   WHERE r.did = ? AND ${mediaConditions(db, 'r')}
 		  UNION ALL
-		  SELECT li.uri, li.time_us, ${mediaColumns(db, 'li')},
+		  SELECT li.uri, li.time_us, ${mediaKeyColumns(db, 'li')},
 		         COALESCE(${completedAt}, ${addedAt}) AS watched_at,
 		         NULL AS rating
 		    FROM ${recordsTableName('listItem')} li
@@ -140,25 +161,32 @@ function filmsCte(db: Database) {
 		       )
 		     )
 		),
-		ranked AS (
+		-- One sortable key per watch, in \`latestFirst\` order (watched time, then
+		-- index time, then record key). SQLite keeps julianday in whole
+		-- milliseconds, so the integer form is exact. Materialized: read once,
+		-- then grouped and joined back.
+		dated AS MATERIALIZED (
 		  SELECT e.*,
-		         ROW_NUMBER() OVER (
-		           PARTITION BY creative_work_type, tmdb_id
-		           ORDER BY ${latestFirst('e.watched_at', 'e')}
-		         ) AS film_rank,
-		         FIRST_VALUE(rating) OVER (
-		           PARTITION BY creative_work_type, tmdb_id
-		           ORDER BY rating IS NULL, ${latestFirst('e.watched_at', 'e')}
-		         ) AS latest_rating,
-		         MAX(release_date) OVER (PARTITION BY creative_work_type, tmdb_id) AS any_release_date
+		         printf('%015d%020d', CAST(ROUND(COALESCE(julianday(e.watched_at), 0) * 86400000) AS INTEGER),
+		                e.time_us) || e.uri AS log_key
 		    FROM events e
 		   WHERE watched_at IS NOT NULL
 		),
+		-- Per film: its latest watch, its latest rated watch, any release date.
+		-- Grouping is much cheaper than window functions over wide rows.
+		per_film AS (
+		  SELECT creative_work_type, tmdb_id,
+		         MAX(log_key) AS latest_key,
+		         MAX(CASE WHEN rating IS NOT NULL THEN log_key || char(9) || rating END) AS rated_key,
+		         MAX(release_date) AS release_date
+		    FROM dated
+		   GROUP BY creative_work_type, tmdb_id
+		),
 		films AS (
-		  SELECT creative_work_type, tmdb_id, title, poster_url, poster_blob,
-		         any_release_date AS release_date, watched_at, latest_rating AS rating
-		    FROM ranked
-		   WHERE film_rank = 1
+		  SELECT d.uri, f.creative_work_type, f.tmdb_id, f.release_date, d.watched_at,
+		         CAST(SUBSTR(f.rated_key, INSTR(f.rated_key, char(9)) + 1) AS INTEGER) AS rating
+		    FROM per_film f
+		    JOIN dated d ON d.log_key = f.latest_key
 		)`,
 		bindings: (did: string) => [...watched.bindings(did), did, did]
 	};
@@ -210,11 +238,24 @@ export async function profileFilmsResponse(db: Database, params: URLSearchParams
 	const films = filmsCte(db);
 	const result = await db
 		.prepare(
-			`${films.sql}
-			 SELECT films.*, COUNT(*) OVER () AS total
-			   FROM films
-			  ORDER BY ${FILM_ORDER[sort]}
-			  LIMIT ? OFFSET ?`
+			// Sort and page the narrow rows; read titles and posters for the page only.
+			`${films.sql},
+			 page AS (
+			   SELECT films.*, COUNT(*) OVER () AS total
+			     FROM films
+			    ORDER BY ${FILM_ORDER[sort]}
+			    LIMIT ? OFFSET ?
+			 )
+			 SELECT page.*, ${displayColumns(db, 'src')}
+			   FROM page
+			   JOIN (SELECT p.uri,
+			                COALESCE(
+			                  (SELECT record FROM ${recordsTableName('review')} WHERE uri = p.uri),
+			                  (SELECT record FROM ${recordsTableName('listItem')} WHERE uri = p.uri)
+			                ) AS record
+			           FROM page p) src
+			     ON src.uri = page.uri
+			  ORDER BY ${FILM_ORDER[sort]}`
 		)
 		.bind(...films.bindings(actor), page.limit, page.offset)
 		.all<FilmRow>();
@@ -240,10 +281,13 @@ export async function profileStatsResponse(db: Database, params: URLSearchParams
 	const films = filmsCte(db);
 	const row = await db
 		.prepare(
+			// One pass: a film counts once (as in \`films\`), in a year when any
+			// watch of it falls in that year.
 			`${films.sql}
-			 SELECT (SELECT COUNT(*) FROM films) AS watched,
-			        (SELECT COUNT(DISTINCT creative_work_type || ':' || tmdb_id)
-			           FROM events WHERE SUBSTR(watched_at, 1, 4) = ?) AS watched_this_year`
+			 SELECT COUNT(DISTINCT creative_work_type || ':' || tmdb_id) AS watched,
+			        COUNT(DISTINCT CASE WHEN SUBSTR(watched_at, 1, 4) = ?
+			                            THEN creative_work_type || ':' || tmdb_id END) AS watched_this_year
+			   FROM dated`
 		)
 		.bind(...films.bindings(actor), year)
 		.first<{ watched: number; watched_this_year: number }>();

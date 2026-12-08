@@ -1,8 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Contrail } from '@atmo-dev/contrail';
+import { applyWatchIndexes } from './indexes';
 import { ensureInit, handleContrailRequest } from './runtime';
 
-afterEach(() => vi.restoreAllMocks());
+vi.mock('./indexes', () => ({ applyWatchIndexes: vi.fn().mockResolvedValue(undefined) }));
+
+afterEach(() => {
+	vi.restoreAllMocks();
+	vi.mocked(applyWatchIndexes).mockClear();
+});
 
 describe('embedded Contrail lifecycle', () => {
 	it('shares concurrent initialization for one DB, but initializes other bindings separately', async () => {
@@ -12,6 +18,7 @@ describe('embedded Contrail lifecycle', () => {
 		expect(first).toBe(second);
 		expect(init).toHaveBeenCalledTimes(1);
 		expect(init).toHaveBeenCalledWith(db, { deferModerationPolicyJob: true });
+		expect(applyWatchIndexes).toHaveBeenCalledWith(db);
 		expect(await ensureInit({} as D1Database)).not.toBe(first);
 		expect(init).toHaveBeenCalledTimes(2);
 	});

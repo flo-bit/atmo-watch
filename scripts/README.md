@@ -92,3 +92,9 @@ pnpm videos:upload -- data/video-submissions --accounts ./video-accounts.json --
 ```
 
 Use `--force` only when intentionally ignoring both the checkpoint and existing-record checks. Run `pnpm videos:upload -- --help` for every option.
+
+## Query benchmark
+
+`bench/seed.ts` fills the local Wrangler D1 with large synthetic accounts, `bench/bench.ts` times Watch's queries and prints their plans, and `bench/pages.ts` times page loads against a running dev server. See “Query performance” in `DEVELOPMENT.md`. None of them touch the remote database.
+
+`watch-indexes-sql.ts` prints the SQL for Watch's own D1 indexes, for creating them on production before a deploy (see `DEVELOPMENT.md`).
