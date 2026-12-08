@@ -33,6 +33,7 @@
 		item,
 		did,
 		trailerUrl = null,
+		solid = false,
 		state: mediaState = null,
 		loading = false,
 		stateError = '',
@@ -42,6 +43,8 @@
 		item: MediaSummary;
 		did: string | null;
 		trailerUrl?: string | null;
+		/** On desktop, an opaque surface for pages without a backdrop behind the panel. */
+		solid?: boolean;
 		state?: MediaListState | null;
 		loading?: boolean;
 		stateError?: string;
@@ -144,7 +147,7 @@
 
 <div
 	data-testid="media-actions"
-	class="w-full overflow-hidden rounded-2xl border border-white/10 bg-black/25 text-white backdrop-blur-xl lg:bg-black/45"
+	class={`w-full overflow-hidden rounded-2xl border border-white/10 bg-black/25 text-white backdrop-blur-xl ${solid ? 'lg:bg-base-900' : 'lg:bg-black/45'}`}
 	aria-busy={waiting}
 >
 	<div

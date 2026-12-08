@@ -72,6 +72,7 @@
 			id: `${data.item.tmdbId}-${slugify(data.item.title)}`
 		})
 	);
+	let hasArtwork = $derived(Boolean(data.item.backdrop || data.item.poster));
 	let releaseYear = $derived(data.item.releaseDate?.slice(0, 4) || null);
 	let seasonLabel = $derived(
 		data.item.numberOfSeasons
@@ -295,7 +296,11 @@
 		<div class="pointer-events-none fixed inset-0 z-0 bg-black/60 lg:hidden"></div>
 	{/if}
 
-	<section class="relative isolate z-10 overflow-hidden">
+	<!-- Without artwork there is no backdrop for the corner panel to sit on: keep the
+	     centered column clear of it and the section tall enough to hold it. -->
+	<section
+		class={`relative isolate z-10 overflow-hidden ${hasArtwork ? '' : 'lg:min-h-[22rem] lg:px-64'}`}
+	>
 		<MediaHero
 			title={data.item.title}
 			backdrop={data.item.backdrop}
@@ -349,16 +354,16 @@
 				{/if}
 			</div>
 
-			<!-- Desktop: in the top right corner, over the backdrop. Without artwork there is
-			     no room beside the title, so it stays in the column. -->
+			<!-- Desktop: in the top right corner, over the backdrop. -->
 			<aside
-				class={`mx-auto mt-6 w-full max-w-sm ${data.item.backdrop || data.item.poster ? 'lg:absolute lg:top-4 lg:right-[max(1rem,calc(50%-47rem))] lg:z-20 lg:mt-0 lg:w-60' : ''}`}
+				class="mx-auto mt-6 w-full max-w-sm lg:absolute lg:top-4 lg:right-[max(1rem,calc(50%-47rem))] lg:z-20 lg:mt-0 lg:w-60"
 				aria-label="Your activity"
 			>
 				<MediaActions
 					item={data.item}
 					did={data.did}
 					trailerUrl={data.trailer_url}
+					solid={!hasArtwork}
 					state={listState}
 					loading={listStateLoading}
 					stateError={listStateError}
