@@ -2,7 +2,7 @@
 	import { resolve } from '$app/paths';
 	import { Modal, Icon } from '@atmo-dev/kit';
 	import { Plus, ChevronDown } from '@sketchyicons/svelte';
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import Avatar from './Avatar.svelte';
 	import BackdropGallery from './BackdropGallery.svelte';
 	import Container from './Container.svelte';
@@ -89,6 +89,7 @@
 	);
 	let creditLabel = $derived(data.mainCrewRole === 'director' ? 'Directed by' : 'Created by');
 	let friendsData = $state<MediaFriendsData | null>(null);
+	let reviewsSection = $state<HTMLElement | null>(null);
 	// Friends' written reviews come first, then the popular and newest ones.
 	let orderedReviews = $derived.by(() => {
 		const friendReviews = friendsData?.reviews ?? [];
@@ -195,8 +196,17 @@
 		const pending = data.friends;
 		friendsData = null;
 		let current = true;
-		void pending?.then((friends) => {
-			if (current) friendsData = friends;
+		void pending?.then(async (friends) => {
+			if (!current) return;
+			// Scroll snapping would keep the old first review in view when friends'
+			// reviews are inserted before it; stay at the start instead.
+			const scroller = reviewsSection?.querySelector('[aria-label="Reviews"]');
+			const atStart = !scroller || scroller.scrollLeft === 0;
+			friendsData = friends;
+			if (atStart && friends.reviews.length) {
+				await tick();
+				reviewsSection?.querySelector('[aria-label="Reviews"]')?.scrollTo({ left: 0 });
+			}
 		});
 		return () => {
 			current = false;
@@ -311,7 +321,7 @@
 					<p class="mt-1.5 text-xs text-base-300 lg:text-sm">
 						{creditLabel}
 						{#each data.mainCrew.slice(0, 3) as person, index (person.id)}
-							{#if index > 0}<span aria-hidden="true">, </span>{/if}<a
+							{#if index > 0}{', '}{/if}<a
 								href={resolve('/cast/[id]', { id: `${person.id}-${slugify(person.name)}` })}
 								rel="nofollow"
 								class="font-medium text-base-100 hover:text-white">{person.name}</a
@@ -391,7 +401,10 @@
 			<MediaFriends friends={friendsData?.friends ?? []} />
 
 			{#if writtenReviews.length > 0 || reviewCursor}
-				<section class="mt-10 border-t border-white/10 pt-6 text-sm text-white">
+				<section
+					bind:this={reviewsSection}
+					class="mt-10 border-t border-white/10 pt-6 text-sm text-white"
+				>
 					<h2 class="text-lg font-semibold tracking-tight">Reviews</h2>
 					{#if writtenReviews.length > 0}
 						<HorizontalScroller class="mt-4 items-stretch gap-3 pb-3 lg:hidden" label="Reviews">
