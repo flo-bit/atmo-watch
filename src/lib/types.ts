@@ -208,3 +208,12 @@ export type DiaryPage = {
 	entries: DiaryEntry[];
 	cursor: string | null;
 };
+
+/** The viewer's toggles for one title, as shown on posters. */
+export type PosterState = {
+	watched: boolean;
+	liked: boolean;
+	watchlisted: boolean;
+	/** Diary entries; while there are any, the title stays watched. */
+	diaryEntries: number;
+};

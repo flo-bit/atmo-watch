@@ -18,6 +18,7 @@
 		item,
 		did,
 		variant = 'icon',
+		side = 'bottom',
 		state: mediaState = null,
 		loading = false,
 		stateError = '',
@@ -28,6 +29,8 @@
 		did: string | null;
 		/** `row` is a quiet text row for the film page's action panel. */
 		variant?: 'icon' | 'row';
+		/** Where the menu opens; `top` in the poster sheet at the bottom of the screen. */
+		side?: 'top' | 'bottom';
 		state?: MediaListState | null;
 		loading?: boolean;
 		stateError?: string;
@@ -118,7 +121,7 @@
 
 	<DropdownMenu.Portal>
 		<DropdownMenu.Content
-			side="bottom"
+			{side}
 			align={variant === 'row' ? 'start' : 'end'}
 			sideOffset={8}
 			avoidCollisions={false}

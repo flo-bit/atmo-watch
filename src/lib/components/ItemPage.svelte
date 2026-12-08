@@ -22,6 +22,7 @@
 	import { loadMediaListState, type MediaListState } from '$lib/list-write.remote';
 	import { loginDialog } from '$lib/login.svelte';
 	import { mixSearch } from '$lib/mix';
+	import { posterStates } from '$lib/poster-state.svelte';
 	import { slugify, toMediaRouteKind } from '$lib/utils';
 	import { videoDialog } from '$lib/video.svelte';
 	import type { MediaFriends as MediaFriendsData } from '$lib/media-friends.server';
@@ -122,6 +123,12 @@
 	let desktopRecommendations = $derived(
 		showAllRecommendations ? data.recommendations : data.recommendations.slice(0, 5)
 	);
+	/** The panel's state, shared with this title's posters elsewhere. */
+	function setListState(state: MediaListState) {
+		listState = state;
+		posterStates.set(data.item, state);
+	}
+
 	async function refreshListState() {
 		if (!data.did) {
 			listState = null;
@@ -138,7 +145,7 @@
 				creativeWorkType: data.item.creativeWorkType,
 				tmdbId: data.item.tmdbId
 			});
-			if (requestId === listStateRequest) listState = state;
+			if (requestId === listStateRequest) setListState(state);
 		} catch (cause) {
 			if (requestId === listStateRequest) {
 				listStateError = cause instanceof Error ? cause.message : 'Could not load your lists.';
@@ -354,7 +361,7 @@
 						state={listState}
 						loading={listStateLoading}
 						stateError={listStateError}
-						onStateChange={(nextState) => (listState = nextState)}
+						onStateChange={setListState}
 						onRefresh={refreshListState}
 					/>
 				</aside>

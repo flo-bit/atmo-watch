@@ -247,6 +247,10 @@ Before writing, the page loads the person's reviews, lists and list items from t
 
 Records are built with the same helpers as the log dialog (`src/lib/server/log-records.ts`). Rating 0 means "no rating": rating summaries, top rated and the profile count only 1–10, and a person's rating for a title is their latest rated entry (`src/lib/server/contrail/ratings.ts`).
 
+## Poster quick actions
+
+Signed-in viewers get watched/like/watchlist toggles on every `ItemCard` poster: a bar on hover or keyboard focus (devices that hover), and a sheet on a 450 ms long-press (touch) that also has Log and add to list. The state comes from one batched remote command, `loadPosterStatesFor` (`src/lib/poster-state.remote.ts`, at most 100 titles), which reads the viewer's lists and only the matching list items and reviews through the per-person media indexes (`src/lib/server/poster-states.ts`) and reuses `toMediaListState`. It is a POST per viewer, never cached. On hover devices, posters ask for their state as they scroll into view and share one request; touch devices load nothing until a long-press. `src/lib/poster-state.svelte.ts` keeps the states by film, takes updates from the title page's panel and the log dialog, and writes through the title page's commands with the same rule that a title with diary entries can't be unmarked.
+
 ## Catalog crawling and indexing
 
 - [`static/robots.txt`](static/robots.txt) excludes cast filmographies, frontend API routes, artwork editors, and secondary catalog video/season pages. It does not block title pages, profiles, individual community reviews/lists, or individual submitted videos.
