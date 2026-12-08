@@ -5,6 +5,7 @@
 	import { Icon } from '@atmo-dev/kit';
 	import { TextAlignStart, Repeat } from '@sketchyicons/svelte';
 	import Avatar from '$lib/components/Avatar.svelte';
+	import PosterActions from '$lib/components/PosterActions.svelte';
 	import PosterPlaceholder from '$lib/components/PosterPlaceholder.svelte';
 	import Rating from '$lib/components/Rating.svelte';
 	import { posterUrl } from '$lib/images';
@@ -51,33 +52,36 @@
 	);
 </script>
 
-<a {href} aria-label={label} class="group block focus-visible:outline-none">
-	<div
-		class="relative aspect-2/3 overflow-hidden rounded-md border border-base-800 bg-base-900/50 transition-opacity group-hover:opacity-75 group-focus-visible:outline-2 group-focus-visible:outline-offset-2 group-focus-visible:outline-accent-400"
-	>
-		{#if entry.media.poster}
-			<img
-				src={posterUrl(entry.media.poster, 'w342')}
-				alt=""
-				class="size-full object-cover"
-				loading="lazy"
-			/>
-		{:else}
-			<PosterPlaceholder title={entry.media.title} year={entry.media.year} />
-		{/if}
-	</div>
-	<div class="mt-2 flex items-center gap-1.5" aria-hidden="true">
-		<Avatar src={entry.author.avatarUrl} alt={name} class="size-5 shrink-0" />
-		{#if entry.rating}
-			<Rating rating={entry.rating} size="size-3" />
-		{:else}
-			<span class="min-w-0 truncate text-xs text-base-400">{action}</span>
-		{/if}
-		{#if entry.isRevisit && entry.rating}
-			<Icon img={Repeat} class="size-3 shrink-0 text-base-400" strokeWidth={1.8} />
-		{/if}
-		{#if entry.hasText && entry.rating}
-			<Icon img={TextAlignStart} class="size-3 shrink-0 text-base-400" strokeWidth={1.8} />
-		{/if}
-	</div>
-</a>
+<PosterActions item={entry.media}>
+	<a {href} aria-label={label} class="group block focus-visible:outline-none">
+		<div
+			class="relative aspect-2/3 overflow-hidden rounded-md border border-base-800 bg-base-900/50 transition-opacity group-hover:opacity-75 group-focus-visible:outline-2 group-focus-visible:outline-offset-2 group-focus-visible:outline-accent-400"
+		>
+			{#if entry.media.poster}
+				<img
+					src={posterUrl(entry.media.poster, 'w342')}
+					alt=""
+					class="size-full object-cover"
+					loading="lazy"
+					draggable="false"
+				/>
+			{:else}
+				<PosterPlaceholder title={entry.media.title} year={entry.media.year} />
+			{/if}
+		</div>
+		<div class="mt-2 flex items-center gap-1.5" aria-hidden="true">
+			<Avatar src={entry.author.avatarUrl} alt={name} class="size-5 shrink-0" />
+			{#if entry.rating}
+				<Rating rating={entry.rating} size="size-3" />
+			{:else}
+				<span class="min-w-0 truncate text-xs text-base-400">{action}</span>
+			{/if}
+			{#if entry.isRevisit && entry.rating}
+				<Icon img={Repeat} class="size-3 shrink-0 text-base-400" strokeWidth={1.8} />
+			{/if}
+			{#if entry.hasText && entry.rating}
+				<Icon img={TextAlignStart} class="size-3 shrink-0 text-base-400" strokeWidth={1.8} />
+			{/if}
+		</div>
+	</a>
+</PosterActions>
