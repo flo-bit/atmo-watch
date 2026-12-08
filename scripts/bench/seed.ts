@@ -144,7 +144,10 @@ function listItem(
 			...(listType ? { listType } : {}),
 			addedAt: iso(addedMs),
 			...(completedMs !== undefined
-				? { completedAt: completedMs === addedMs ? iso(addedMs) : noon(completedMs), status: '#finished' }
+				? {
+						completedAt: completedMs === addedMs ? iso(addedMs) : noon(completedMs),
+						status: '#finished'
+					}
 				: {})
 		},
 		addedMs
@@ -152,7 +155,12 @@ function listItem(
 }
 
 function profile(did: string, name: string) {
-	add('profile', did, { displayName: name, description: '', createdAt: iso(NOW - 400 * DAY) }, NOW - 400 * DAY);
+	add(
+		'profile',
+		did,
+		{ displayName: name, description: '', createdAt: iso(NOW - 400 * DAY) },
+		NOW - 400 * DAY
+	);
 }
 
 /** A Letterboxd import: years of diary entries, a watched list, a watchlist, likes, lists. */
@@ -162,7 +170,8 @@ function heavyUser(did: string, index: number) {
 	const reviewed: number[] = [];
 	for (let i = 0; i < 5_000; i++) {
 		const watched = start + Math.floor(((i + random()) / 5_000) * (NOW - start - DAY));
-		const tmdbId = reviewed.length > 200 && random() < 0.15 ? reviewed[int(0, reviewed.length - 1)] : film();
+		const tmdbId =
+			reviewed.length > 200 && random() < 0.15 ? reviewed[int(0, reviewed.length - 1)] : film();
 		review(did, tmdbId, watched, reviewed.includes(tmdbId));
 		reviewed.push(tmdbId);
 	}
@@ -174,23 +183,39 @@ function heavyUser(did: string, index: number) {
 		const added = importedAt + i * 1000;
 		// Imported watches carry their own date; app-added "watched" markers don't.
 		const plainMarker = i < 600;
-		listItem(did, watchedList, 'watched', tmdbId, added, plainMarker ? added : start + int(0, 5000) * DAY);
+		listItem(
+			did,
+			watchedList,
+			'watched',
+			tmdbId,
+			added,
+			plainMarker ? added : start + int(0, 5000) * DAY
+		);
 	}
 	const watchlist = list(did, 'Watchlist', 'movie_watchlist', importedAt);
-	for (let i = 0; i < 500; i++) listItem(did, watchlist, 'movie_watchlist', film(), importedAt + i * 1000);
+	for (let i = 0; i < 500; i++)
+		listItem(did, watchlist, 'movie_watchlist', film(), importedAt + i * 1000);
 	const liked = list(did, 'Liked', 'liked', importedAt);
-	for (let i = 0; i < 300; i++) listItem(did, liked, 'liked', reviewed[int(0, reviewed.length - 1)], importedAt + i * 1000);
+	for (let i = 0; i < 300; i++)
+		listItem(did, liked, 'liked', reviewed[int(0, reviewed.length - 1)], importedAt + i * 1000);
 	const favoriteItems: string[] = [];
 	const favorites = list(did, 'Favorites', 'favorites', importedAt);
 	for (let i = 0; i < 4; i++) {
-		favoriteItems.push(listItem(did, favorites, 'favorites', reviewed[i * 7], importedAt + i * 1000));
+		favoriteItems.push(
+			listItem(did, favorites, 'favorites', reviewed[i * 7], importedAt + i * 1000)
+		);
 	}
 	// itemOrder lives on the list record; rewrite it with the item URIs.
 	const favoritesRow = rows.list.find((row) => row.uri === favorites)!;
-	favoritesRow.record = JSON.stringify({ ...JSON.parse(favoritesRow.record), ordered: true, itemOrder: favoriteItems });
+	favoritesRow.record = JSON.stringify({
+		...JSON.parse(favoritesRow.record),
+		ordered: true,
+		itemOrder: favoriteItems
+	});
 	for (let l = 0; l < 16; l++) {
 		const custom = list(did, `List ${l}`, undefined, importedAt - l * DAY);
-		for (let i = 0; i < 25; i++) listItem(did, custom, undefined, film(), importedAt - l * DAY + i * 1000);
+		for (let i = 0; i < 25; i++)
+			listItem(did, custom, undefined, film(), importedAt - l * DAY + i * 1000);
 	}
 }
 
@@ -213,7 +238,8 @@ function lightUser(did: string, index: number) {
 			listItem(did, watched, 'watched_movies', film(), added, added);
 		}
 		const watchlist = list(did, 'Watchlist', 'movie_watchlist', listCreated);
-		for (let i = 0; i < int(0, 15); i++) listItem(did, watchlist, 'movie_watchlist', film(), NOW - int(0, 200) * DAY);
+		for (let i = 0; i < int(0, 15); i++)
+			listItem(did, watchlist, 'movie_watchlist', film(), NOW - int(0, 200) * DAY);
 	}
 	return reviewed;
 }
@@ -227,7 +253,9 @@ async function main() {
 		}
 		await db.prepare(`DELETE FROM identities WHERE did LIKE '${BENCH_PREFIX}%'`).run();
 		await db.prepare(`DELETE FROM backfills WHERE did LIKE '${BENCH_PREFIX}%'`).run();
-		await db.prepare(`DELETE FROM _contrail_meta WHERE key LIKE 'profile-miss:at://${BENCH_PREFIX}%'`).run();
+		await db
+			.prepare(`DELETE FROM _contrail_meta WHERE key LIKE 'profile-miss:at://${BENCH_PREFIX}%'`)
+			.run();
 		if (args.clear) {
 			console.log('Removed benchmark data.');
 			return;
@@ -248,7 +276,11 @@ async function main() {
 			);
 		}
 
-		const dids = [VIEWER, ...Array.from({ length: HEAVY }, (_, i) => heavyDid(i)), ...Array.from({ length: LIGHT }, (_, i) => lightDid(i))];
+		const dids = [
+			VIEWER,
+			...Array.from({ length: HEAVY }, (_, i) => heavyDid(i)),
+			...Array.from({ length: LIGHT }, (_, i) => lightDid(i))
+		];
 		const indexedAt = Date.now() * 1000;
 		for (const [collection, list] of Object.entries(rows)) {
 			for (let offset = 0; offset < list.length; offset += 2_000) {
@@ -268,7 +300,12 @@ async function main() {
 
 		// Known identities, finished backfills and cached profile misses: reads
 		// never try the network for synthetic accounts.
-		const allCollections = [...Object.values(NSID), 'social.popfeed.feed.comment', 'social.popfeed.actor.profile', 'watch.atmo.alpha.video'];
+		const allCollections = [
+			...Object.values(NSID),
+			'social.popfeed.feed.comment',
+			'social.popfeed.actor.profile',
+			'watch.atmo.alpha.video'
+		];
 		for (let offset = 0; offset < dids.length; offset += 500) {
 			const chunk = JSON.stringify(dids.slice(offset, offset + 500));
 			await db
@@ -296,18 +333,24 @@ async function main() {
 		}
 
 		// Relation counts Contrail keeps on the parent rows.
-		await db.prepare(
-			`UPDATE records_list SET count_listItem = (
+		await db
+			.prepare(
+				`UPDATE records_list SET count_listItem = (
 			   SELECT COUNT(*) FROM records_listItem i WHERE json_extract(i.record, '$.listUri') = records_list.uri)
 			 WHERE did LIKE '${BENCH_PREFIX}%'`
-		).run();
-		await db.prepare(
-			`UPDATE records_review SET count_like = (
+			)
+			.run();
+		await db
+			.prepare(
+				`UPDATE records_review SET count_like = (
 			   SELECT COUNT(DISTINCT l.did) FROM records_like l WHERE json_extract(l.record, '$.subjectUri') = records_review.uri)
 			 WHERE did LIKE '${BENCH_PREFIX}%'`
-		).run();
+			)
+			.run();
 		await db.prepare('PRAGMA optimize').run();
-		console.log(`Seeded ${HEAVY} heavy, ${LIGHT} light accounts; the viewer follows ${FOLLOW_COUNT}.`);
+		console.log(
+			`Seeded ${HEAVY} heavy, ${LIGHT} light accounts; the viewer follows ${FOLLOW_COUNT}.`
+		);
 	} finally {
 		await dispose();
 	}

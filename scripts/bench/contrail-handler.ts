@@ -16,8 +16,9 @@ export function createLocalContrail(db: D1Database) {
 		init: async () => {
 			await contrail.init(db);
 			// BENCH_NO_INDEXES=1 measures the baseline without Watch's indexes.
-			if (process.env.BENCH_NO_INDEXES === '1') await dropWatchIndexes(db as unknown as Database);
-			else await applyWatchIndexes(db as unknown as Database);
+			// Otherwise rebuild them, so the run measures the current index set.
+			await dropWatchIndexes(db as unknown as Database);
+			if (process.env.BENCH_NO_INDEXES !== '1') await applyWatchIndexes(db as unknown as Database);
 		},
 		/** One XRPC call, in-process, as the app makes it. */
 		xrpc: async (method: string, params: Record<string, string | string[] | number>) => {

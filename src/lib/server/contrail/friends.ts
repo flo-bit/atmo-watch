@@ -5,6 +5,7 @@ import {
 	type ContrailConfig,
 	type Database
 } from '@atmo-dev/contrail';
+import { WRITTEN_REVIEWS_INDEX, hasTextSql, itemLatestDay, reviewWatchedDay } from './indexes';
 import { latestFirst } from './ratings';
 import {
 	WATCHED_LIST_NAMES,
@@ -29,11 +30,20 @@ const DID_PATTERN = /^did:[a-z]+:[a-zA-Z0-9._:%-]{1,2048}$/;
 export const LIKED_LIST_TYPES = ['liked'];
 /** Actions of one person on one title this close together count as one. */
 const SAME_MOMENT_DAYS = 1;
+/**
+ * Look-back windows (days) tried in turn before reading everyone's whole
+ * history. Most pages fill from the first one.
+ */
+const ACTIVITY_WINDOWS = [3, 30, 365];
+const DAY_MS = 86_400_000;
+/** `julianday` of the Unix epoch. */
+const UNIX_EPOCH_JULIAN_DAY = 2_440_587.5;
 
 export type ActivityKind = 'review' | 'watched' | 'liked' | 'watchlist';
 
 type ActivityRow = {
 	uri: string;
+	day: number;
 	did: string;
 	kind: ActivityKind;
 	creative_work_type: 'movie' | 'tv_show';
@@ -65,13 +75,6 @@ export function readActors(params: URLSearchParams) {
 	return [...actors];
 }
 
-/** Whether text is non-empty after trimming whitespace, as `listWrittenRecords` defines it. */
-function hasTextSql(text: string) {
-	const whitespace =
-		'CHAR(9, 10, 11, 12, 13, 32, 133, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197, 8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288, 65279)';
-	return `TRIM(COALESCE(${text}, ''), ${whitespace}) <> ''`;
-}
-
 /**
  * `watch.atmo.review.listActivity`: the newest actions of the given people,
  * one entry per person and title, newest first. Actions are reviews (with or
@@ -101,8 +104,34 @@ export async function activityResponse(
 	return Response.json({ items, profiles: Object.values(profiles).flat() });
 }
 
-/** The activity rows behind `listActivity`, without profiles. */
-export async function queryActivity(db: Database, actors: string[], limit: number) {
+/**
+ * The activity rows behind `listActivity`, without profiles.
+ *
+ * Reading everything 2,500 people ever logged is slow once some of them have
+ * imported years of history, so the query first looks only at actions from
+ * the last few days (`since`), through the per-person day indexes. A title's
+ * entry depends only on actions within `SAME_MOMENT_DAYS` of its latest one,
+ * so every entry dated on or after `since` comes out exactly as from the full
+ * history; when there are `limit` of them, they are the answer. Otherwise the
+ * window widens, and the last attempt has no window.
+ */
+export async function queryActivity(
+	db: Database,
+	actors: string[],
+	limit: number,
+	{ now = Date.now(), windows = ACTIVITY_WINDOWS }: { now?: number; windows?: number[] } = {}
+) {
+	const today = now / DAY_MS + UNIX_EPOCH_JULIAN_DAY;
+	for (const days of windows) {
+		const since = today - days;
+		const rows = await activityRows(db, actors, limit, since);
+		if (rows.length === limit && rows[limit - 1].day >= since) return rows.map(toActivityItem);
+	}
+	return (await activityRows(db, actors, limit, null)).map(toActivityItem);
+}
+
+/** Activity rows, considering only actions within `SAME_MOMENT_DAYS` before `since` or later. */
+async function activityRows(db: Database, actors: string[], limit: number, since: number | null) {
 	const dialect = getDialect(db);
 	const field = (alias: string, path: string) => dialect.jsonExtract(`${alias}.record`, path);
 	const rating = field('r', 'rating');
@@ -113,6 +142,12 @@ export async function queryActivity(db: Database, actors: string[], limit: numbe
 	const listName = field('l', 'name');
 	const placeholders = (values: unknown[]) => values.map(() => '?').join(', ');
 	const actorsJson = JSON.stringify(actors);
+	// Index-backed prefilters: a review's day, and an upper bound on an item's.
+	const from = since === null ? null : since - SAME_MOMENT_DAYS;
+	const reviewWindow = from === null ? '' : `AND ${reviewWatchedDay(db, 'r')} >= ?`;
+	const itemWindow = from === null ? '' : `AND ${itemLatestDay(db, 'li')} >= ?`;
+	const dayWindow = from === null ? '' : `AND julianday(watched_at) >= ?`;
+	const windowBindings = from === null ? [] : [from];
 
 	const result = await db
 		.prepare(
@@ -126,6 +161,7 @@ export async function queryActivity(db: Database, actors: string[], limit: numbe
 			          CASE WHEN ${hasTextSql(field('r', 'text'))} THEN 1 ELSE 0 END AS has_text
 			     FROM ${recordsTableName('review')} r
 			    WHERE r.did IN (SELECT did FROM actors) AND ${mediaConditions(db, 'r')}
+			      ${reviewWindow}
 			   UNION ALL
 			   SELECT li.uri, li.did, li.time_us,
 			          CASE WHEN ${listType} IN (${placeholders(LIKED_LIST_TYPES)}) THEN 'liked'
@@ -141,6 +177,7 @@ export async function queryActivity(db: Database, actors: string[], limit: numbe
 			     JOIN ${recordsTableName('list')} l
 			       ON l.uri = ${field('li', 'listUri')} AND l.did = li.did AND l.record IS NOT NULL
 			    WHERE li.did IN (SELECT did FROM actors) AND ${mediaConditions(db, 'li')}
+			      ${itemWindow}
 			      AND (${listType} IN (${placeholders(LIKED_LIST_TYPES)})
 			           OR ${listType} IN (${placeholders(WATCHLIST_LIST_TYPES)})
 			           OR (${listType} IN (${placeholders(WATCHED_LIST_TYPES)})
@@ -163,6 +200,7 @@ export async function queryActivity(db: Database, actors: string[], limit: numbe
 			    WHERE julianday(watched_at) IS NOT NULL
 			      -- A date in the future is a mistake, not the newest action.
 			      AND julianday(watched_at) <= julianday('now', '+1 day')
+			      ${dayWindow}
 			 ),
 			 latest AS (
 			   SELECT d.*, MAX(day) OVER (PARTITION BY did, creative_work_type, tmdb_id) AS last_day
@@ -176,7 +214,7 @@ export async function queryActivity(db: Database, actors: string[], limit: numbe
 			          ) AS film_rank
 			     FROM latest e
 			 )
-			 SELECT uri, did, kind, creative_work_type, tmdb_id, title, poster_url, poster_blob,
+			 SELECT uri, did, kind, day, creative_work_type, tmdb_id, title, poster_url, poster_blob,
 			        strftime('%Y-%m-%dT%H:%M:%fZ', watched_at) AS watched_at,
 			        rating, is_revisit, has_text
 			   FROM ranked
@@ -186,47 +224,56 @@ export async function queryActivity(db: Database, actors: string[], limit: numbe
 		)
 		.bind(
 			actorsJson,
+			...windowBindings,
 			...LIKED_LIST_TYPES,
 			...WATCHLIST_LIST_TYPES,
 			...LIKED_LIST_TYPES,
 			...WATCHLIST_LIST_TYPES,
+			...windowBindings,
 			...LIKED_LIST_TYPES,
 			...WATCHLIST_LIST_TYPES,
 			...WATCHED_LIST_TYPES,
 			...WATCHED_LIST_NAMES,
+			...windowBindings,
 			limit
 		)
 		.all<ActivityRow>();
+	return result.results;
+}
 
-	return result.results.map((row) => {
-		const posterCid = blobCid(row.poster_blob);
-		return {
-			uri: row.uri,
-			did: row.did,
-			kind: row.kind,
-			creativeWorkType: row.creative_work_type,
-			tmdbId: row.tmdb_id,
-			title: row.title ?? '',
-			...(row.poster_url ? { posterUrl: row.poster_url } : {}),
-			...(posterCid ? { posterCid } : {}),
-			watchedAt: row.watched_at,
-			...(row.rating !== null ? { rating: row.rating } : {}),
-			isRevisit: row.is_revisit === 1,
-			hasText: row.has_text === 1
-		};
-	});
+function toActivityItem(row: ActivityRow) {
+	const posterCid = blobCid(row.poster_blob);
+	return {
+		uri: row.uri,
+		did: row.did,
+		kind: row.kind,
+		creativeWorkType: row.creative_work_type,
+		tmdbId: row.tmdb_id,
+		title: row.title ?? '',
+		...(row.poster_url ? { posterUrl: row.poster_url } : {}),
+		...(posterCid ? { posterCid } : {}),
+		watchedAt: row.watched_at,
+		...(row.rating !== null ? { rating: row.rating } : {}),
+		isRevisit: row.is_revisit === 1,
+		hasText: row.has_text === 1
+	};
 }
 
 /**
  * `watch.atmo.review.listWrittenByActors`: written reviews (non-empty text) of
  * the given people, through Contrail's normal record pipeline (newest first,
  * profiles, likes).
+ *
+ * Contrail places `joins` right after the table alias, so it can name the
+ * index: the partial index of written reviews per person, newest first. The
+ * planner otherwise tends to read every review of each person.
  */
 export async function writtenByActorsSource(db: Database, params: URLSearchParams) {
 	const actors = readActors(params);
 	if (!actors || actors.length > MAX_ACTORS) throw new Error('Invalid actors');
 	const text = getDialect(db).jsonExtract('r.record', 'text');
 	return {
+		joins: `INDEXED BY ${WRITTEN_REVIEWS_INDEX}`,
 		conditions: [`r.did IN (SELECT value FROM json_each(?))`, hasTextSql(text)],
 		params: [JSON.stringify(actors)]
 	};

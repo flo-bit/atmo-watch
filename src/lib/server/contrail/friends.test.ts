@@ -212,7 +212,7 @@ describe('friends activity', () => {
 		const actors = Array.from({ length: 2500 }, (_, index) => `did:plc:f${index}`);
 		await queryActivity(db, actors, 12);
 		const { sql, bindings } = sqls[0];
-		expect(bindings.length).toBeLessThan(20);
+		expect(bindings.length).toBeLessThan(30);
 		const plan = sqlite
 			.prepare(`EXPLAIN QUERY PLAN ${sql}`)
 			.all(...(bindings as string[]))
@@ -222,6 +222,53 @@ describe('friends activity', () => {
 		expect(plan.some((line) => /SCAN records_(review|listItem)\b(?! USING)/.test(line))).toBe(
 			false
 		);
+	});
+});
+
+describe('friends activity windows', () => {
+	it('returns the same entries as reading the whole history', async () => {
+		let seed = 7;
+		const random = () => (seed = (seed * 1_664_525 + 1_013_904_223) % 2 ** 32) / 2 ** 32;
+		const now = Date.parse('2026-12-08T12:00:00.000Z');
+		const daysAgo = (days: number) => new Date(now - days * 86_400_000).toISOString();
+		const people = [ALICE, BOB, CAROL];
+		const lists = people.flatMap((did) => [
+			insert('list', did, { name: 'Watched Movies', listType: 'watched_movies' }),
+			insert('list', did, { name: 'Liked', listType: 'liked' }),
+			insert('list', did, { name: 'Watchlist', listType: 'movie_watchlist' })
+		]);
+		for (let i = 0; i < 400; i++) {
+			const person = Math.floor(random() * 3);
+			const did = people[person];
+			const tmdbId = String(1 + Math.floor(random() * 40));
+			// Mostly old, some within a day or two of a window edge.
+			const age = random() < 0.3 ? 13 + random() * 3 : random() * 900;
+			const kind = Math.floor(random() * 4);
+			if (kind === 0) review(did, tmdbId, daysAgo(age), Math.floor(random() * 11));
+			else {
+				const listUri = lists[person * 3 + kind - 1];
+				const added = daysAgo(age + (kind === 1 ? random() * 5 : 0));
+				watchedItem(did, listUri, tmdbId, {
+					addedAt: added,
+					...(kind === 1 ? { completedAt: random() < 0.3 ? added : daysAgo(age) } : {})
+				});
+			}
+		}
+		for (const limit of [1, 5, 12, 50]) {
+			const windowed = await queryActivity(db, people, limit, { now, windows: [14, 90, 400] });
+			const full = await queryActivity(db, people, limit, { now, windows: [] });
+			expect(windowed).toEqual(full);
+			expect(full).toHaveLength(limit);
+		}
+	});
+
+	it('widens the window until the page is full', async () => {
+		const now = Date.parse('2026-12-08T12:00:00.000Z');
+		review(ALICE, '1', '2026-12-07T12:00:00.000Z', 8);
+		review(ALICE, '2', '2024-01-01T12:00:00.000Z', 8);
+		const items = await queryActivity(db, [ALICE], 2, { now, windows: [14] });
+		expect(ids(items)).toEqual([1, 2]);
+		expect(sqls).toHaveLength(2);
 	});
 });
 

@@ -29,9 +29,9 @@ export async function ensureInit(db: D1Database): Promise<Contrail> {
 		.init(db, { deferModerationPolicyJob: true })
 		.then(() => applyWatchIndexes(db as unknown as Database))
 		.catch((error) => {
-		state.ready = undefined;
-		throw error;
-	});
+			state.ready = undefined;
+			throw error;
+		});
 	await state.ready;
 	return state.contrail;
 }
