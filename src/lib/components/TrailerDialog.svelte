@@ -11,16 +11,14 @@
 		variant = 'button',
 		fill = false,
 		iconOnly = false,
-		compact = false,
 		class: className
 	}: {
 		url: string;
 		title: string;
-		variant?: 'button' | 'feature' | 'action';
+		/** `row` is a quiet text row for the film page's action panel. */
+		variant?: 'button' | 'feature' | 'action' | 'row';
 		fill?: boolean;
 		iconOnly?: boolean;
-		/** A smaller, icon-only action. */
-		compact?: boolean;
 		class?: string;
 	} = $props();
 	let open = $state(false);
@@ -96,18 +94,27 @@
 				aria-label={`Play the trailer for ${title}`}
 			>
 				<span
-					class={`inline-flex items-center justify-center rounded-full border border-white/10 bg-white/10 text-white shadow-lg shadow-black/10 backdrop-blur-sm transition-colors group-hover:bg-white/15 ${compact ? 'mt-0.5 size-9 lg:mt-0 lg:size-8' : 'size-10 lg:size-9'}`}
+					class="inline-flex size-10 items-center justify-center rounded-full border border-white/10 bg-white/10 text-white shadow-lg shadow-black/10 backdrop-blur-sm transition-colors group-hover:bg-white/15 lg:size-9"
 				>
 					<Icon img={Film} class="size-4" strokeWidth={1.8} aria-hidden="true" />
 				</span>
 				<span
-					class={iconOnly || compact
-						? 'sr-only'
-						: 'text-xs leading-4 font-medium text-base-200 lg:sr-only'}
+					class={iconOnly ? 'sr-only' : 'text-xs leading-4 font-medium text-base-200 lg:sr-only'}
 				>
 					watch trailer
 				</span>
 				<ActionTooltip label="watch trailer" />
+			</Dialog.Trigger>
+		{:else if variant === 'row'}
+			<Dialog.Trigger
+				class={cn(
+					'flex h-11 min-w-0 flex-1 items-center justify-center gap-1.5 text-xs font-medium text-base-300 transition-colors hover:bg-white/5 hover:text-white focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white/70',
+					className
+				)}
+				aria-label={`Play the trailer for ${title}`}
+			>
+				<Icon img={Film} class="size-4" strokeWidth={1.8} aria-hidden="true" />
+				trailer
 			</Dialog.Trigger>
 		{:else}
 			<Dialog.Trigger

@@ -108,7 +108,10 @@ it('rates with half stars, clears, and opens the log with the rating', async () 
 	expect(onStateChange.mock.calls[0][0]).toMatchObject({ rating: 7, watched: true });
 	await expect.poll(() => onRefresh.mock.calls.length).toBe(1);
 
+	// Unrated shows only the stars; the rating line appears once there is one.
+	await expect.element(page.getByText('rated')).not.toBeInTheDocument();
 	await rerender({ state: { ...empty, watched: true, rating: 7, diaryEntries: 1 } });
+	await expect.element(page.getByText('rated 3.5')).toBeVisible();
 	await page.getByRole('button', { name: 'Clear rating' }).click();
 	await expect.poll(() => reviews.rateMedia.mock.calls.length).toBe(2);
 	expect(reviews.rateMedia.mock.calls[1][0].rating).toBe(0);
@@ -134,6 +137,30 @@ it('opens login for every action when signed out', async () => {
 	}
 });
 
+it('dims the controls until the first state load, without changing their size', async () => {
+	const { rerender } = render(MediaActions, { item, did: 'did:plc:me', loading: true });
+	const panel = page.getByTestId('media-actions');
+	await expect.element(panel).toHaveAttribute('aria-busy', 'true');
+	const loadingHeight = panel.element().getBoundingClientRect().height;
+
+	await rerender({ loading: false, state: empty });
+	await expect.element(panel).toHaveAttribute('aria-busy', 'false');
+	expect(panel.element().getBoundingClientRect().height).toBe(loadingHeight);
+});
+
+it('offers a retry when the state could not be loaded', async () => {
+	const onRefresh = vi.fn().mockResolvedValue(undefined);
+	render(MediaActions, {
+		item,
+		did: 'did:plc:me',
+		stateError: 'Could not load your lists.',
+		onRefresh
+	});
+	await expect.element(page.getByRole('alert')).toHaveTextContent('Could not load your lists.');
+	await page.getByRole('button', { name: 'retry' }).click();
+	expect(onRefresh).toHaveBeenCalledTimes(1);
+});
+
 it('fits a 390px screen', async () => {
 	render(MediaActions, {
 		item,
@@ -142,5 +169,9 @@ it('fits a 390px screen', async () => {
 		state: empty
 	});
 	await expect.element(page.getByRole('button', { name: 'Log', exact: true })).toBeVisible();
+	await expect.element(page.getByRole('button', { name: 'add to list' })).toBeVisible();
+	await expect
+		.element(page.getByRole('button', { name: 'Play the trailer for Alien' }))
+		.toBeVisible();
 	expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
 });

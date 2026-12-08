@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { Button, Icon } from '@atmo-dev/kit';
-	import { Check, Clock, Heart, Plus } from '@sketchyicons/svelte';
+	import { Clock, Eye, Heart, Plus } from '@sketchyicons/svelte';
 	import ActionToggle from './ActionToggle.svelte';
 	import AddToListMenu from './AddToListMenu.svelte';
 	import RatingInput from './RatingInput.svelte';
@@ -54,8 +54,12 @@
 	let ratingSaving = $state(false);
 	let actionError = $state('');
 	let showDiaryHint = $state(false);
-	// Until the first state load, toggles show a spinner instead of a wrong "off".
-	let waiting = $derived(Boolean(did) && loading && !mediaState);
+	// Until the first state load, the controls are dimmed instead of showing a wrong "off".
+	// Also true before hydration starts the request, so nothing flashes as "off".
+	let waiting = $derived(Boolean(did) && !mediaState && (loading || !stateError));
+	// Signed in but without state (loading, or the load failed): toggles and stars can't act.
+	let unavailable = $derived(Boolean(did) && !mediaState);
+	let ratingLabel = $derived(rating > 0 ? String(rating / 2) : '');
 
 	function media() {
 		const imageUrl = posterUrl(item.poster, 'w500');
@@ -138,91 +142,120 @@
 	}
 </script>
 
-<div class="flex w-full flex-col items-center gap-4 lg:w-auto lg:flex-row lg:gap-5">
-	<Button
-		type="button"
-		onclick={startLog}
-		class="order-3 inline-flex h-12 w-full max-w-lg items-center justify-center gap-2 rounded-full bg-base-50 px-6 text-sm font-bold text-base-950 shadow-xl shadow-black/30 transition hover:bg-base-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/80 active:scale-[0.99] lg:order-1 lg:h-10 lg:w-auto lg:min-w-36 lg:px-5 lg:text-xs"
+<div
+	data-testid="media-actions"
+	class="w-full overflow-hidden rounded-2xl border border-white/10 bg-black/25 text-white backdrop-blur-xl"
+	aria-busy={waiting}
+>
+	<div
+		class={`transition-opacity ${unavailable ? 'pointer-events-none opacity-40' : ''} ${waiting ? 'motion-safe:animate-pulse' : ''}`}
+		inert={unavailable}
 	>
-		<Icon img={Plus} class="size-5 lg:size-4" strokeWidth={2.2} />
-		Log
-	</Button>
+		<div class="grid grid-cols-3 gap-1 p-1.5">
+			<ActionToggle
+				icon={Eye}
+				label="watched"
+				ariaLabel={mediaState?.watched ? 'Mark as unwatched' : 'Mark as watched'}
+				pressed={mediaState?.watched ?? false}
+				busy={pending.includes('watched')}
+				onclick={() => void toggle('watched')}
+			/>
+			<ActionToggle
+				icon={Heart}
+				label="like"
+				pressedLabel="liked"
+				ariaLabel="Like"
+				fillIcon
+				pressed={mediaState?.liked ?? false}
+				busy={pending.includes('liked')}
+				onclick={() => void toggle('liked')}
+			/>
+			<ActionToggle
+				icon={Clock}
+				label="watchlist"
+				ariaLabel="Watchlist"
+				pressed={mediaState?.watchlisted ?? false}
+				busy={pending.includes('watchlisted')}
+				onclick={() => void toggle('watchlisted')}
+			/>
+		</div>
 
-	<div class="order-2 flex items-center gap-2" aria-busy={ratingSaving}>
-		<RatingInput
-			value={rating}
-			onchange={(value) => void rate(value)}
-			disabled={waiting || ratingSaving}
-			starClass="size-8 lg:size-7"
-		/>
-		{#if rating > 0}
-			<button
-				type="button"
-				onclick={() => void rate(0)}
-				disabled={ratingSaving}
-				class="text-xs text-base-400 transition-colors hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400 disabled:cursor-wait"
-				aria-label="Clear rating"
-			>
-				clear
-			</button>
-		{/if}
+		<div
+			class={`mx-4 flex flex-col items-center gap-2 border-t border-white/10 pt-4 ${rating > 0 ? 'pb-3' : 'pb-4'}`}
+			aria-busy={ratingSaving}
+		>
+			<RatingInput
+				value={rating}
+				onchange={(value) => void rate(value)}
+				disabled={waiting || ratingSaving}
+				starClass="size-10 lg:size-8"
+			/>
+			{#if rating > 0}
+				<p class="flex h-4 items-center gap-1.5 text-xs leading-none text-base-400">
+					<span>rated <span class="font-semibold text-white tabular-nums">{ratingLabel}</span></span
+					>
+					<span aria-hidden="true">·</span>
+					<button
+						type="button"
+						onclick={() => void rate(0)}
+						disabled={ratingSaving}
+						class="relative transition-colors after:absolute after:-inset-3 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400 disabled:cursor-wait"
+						aria-label="Clear rating"
+					>
+						clear
+					</button>
+				</p>
+			{/if}
+		</div>
 	</div>
 
-	<div class="order-1 flex items-start justify-center gap-1 sm:gap-2 lg:order-3">
-		<ActionToggle
-			icon={Check}
-			label="watched"
-			ariaLabel={mediaState?.watched ? 'Mark as unwatched' : 'Mark as watched'}
-			pressed={mediaState?.watched ?? false}
-			busy={waiting || pending.includes('watched')}
-			onclick={() => void toggle('watched')}
-		/>
-		<ActionToggle
-			icon={Heart}
-			label="like"
-			pressedLabel="liked"
-			ariaLabel="Like"
-			fillIcon
-			pressed={mediaState?.liked ?? false}
-			busy={waiting || pending.includes('liked')}
-			onclick={() => void toggle('liked')}
-		/>
-		<ActionToggle
-			icon={Clock}
-			label="watchlist"
-			ariaLabel="Watchlist"
-			pressed={mediaState?.watchlisted ?? false}
-			busy={waiting || pending.includes('watchlisted')}
-			onclick={() => void toggle('watchlisted')}
-		/>
+	<div class="px-3 pb-3">
+		<Button
+			type="button"
+			onclick={startLog}
+			class="inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-base-50 px-4 text-sm font-semibold text-base-950 transition hover:bg-base-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/80 active:scale-[0.99] lg:h-10"
+		>
+			<Icon img={Plus} class="size-4" strokeWidth={2.2} />
+			Log
+		</Button>
+	</div>
 
-		<span class="mx-1 mt-3 h-6 w-px shrink-0 bg-white/15 lg:mt-1.5" aria-hidden="true"></span>
-
+	<div class="flex divide-x divide-white/10 border-t border-white/10">
 		<AddToListMenu
 			{item}
 			{did}
-			variant="action"
+			variant="row"
 			state={mediaState}
 			{loading}
 			{stateError}
 			{onStateChange}
 			{onRefresh}
-			compact
 		/>
 		{#if trailerUrl}
-			<TrailerDialog url={trailerUrl} title={item.title} variant="action" compact />
+			<TrailerDialog url={trailerUrl} title={item.title} variant="row" />
 		{/if}
 	</div>
-</div>
 
-{#if showDiaryHint}
-	<p class="mt-3 text-xs text-base-300" role="status">
-		This has diary entries. Delete them first in
-		<a
-			href={resolve('/profile/[actor]/diary', { actor: did ?? '' })}
-			class="font-semibold text-accent-400 hover:text-accent-300">your diary</a
-		>.
-	</p>
-{:else if actionError || stateError}
-	<p class="mt-3 text-xs text-red-300" role="alert">{actionError || stateError}</p>
-{/if}
+	{#if showDiaryHint}
+		<p class="border-t border-white/10 px-4 py-3 text-xs leading-5 text-base-300" role="status">
+			This has diary entries. Delete them first in
+			<a
+				href={resolve('/profile/[actor]/diary', { actor: did ?? '' })}
+				class="font-semibold text-accent-400 hover:text-accent-300">your diary</a
+			>.
+		</p>
+	{:else if actionError || stateError}
+		<p class="border-t border-white/10 px-4 py-3 text-xs leading-5 text-red-300" role="alert">
+			{actionError || stateError}
+			{#if !actionError && !mediaState}
+				<button
+					type="button"
+					onclick={() => void onRefresh()}
+					class="font-semibold text-base-100 underline underline-offset-2 hover:text-white"
+				>
+					retry
+				</button>
+			{/if}
+		</p>
+	{/if}
+</div>
