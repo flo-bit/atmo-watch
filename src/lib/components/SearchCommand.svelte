@@ -15,6 +15,7 @@
 		autofocus = true,
 		class: className,
 		placeholder = 'Search movies and TV shows…',
+		inline = false,
 		onSelect,
 		onReview = (item: MediaSummary) => reviewDialog.show(item),
 		onLoginRequired = () => loginDialog.show()
@@ -23,6 +24,8 @@
 		autofocus?: boolean;
 		class?: string;
 		placeholder?: string;
+		/** Show results below the field in the page flow instead of as a floating dropdown. */
+		inline?: boolean;
 		/** Pick a title instead of opening its page; hides the review shortcut. */
 		onSelect?: (item: MediaSummary) => void;
 		onReview?: (item: MediaSummary) => void;
@@ -117,7 +120,7 @@
 	}
 
 	$effect(() => {
-		if (!resultsOpen || query.trim().length < 2 || !rootElement) return;
+		if (inline || !resultsOpen || query.trim().length < 2 || !rootElement) return;
 
 		const frame = window.requestAnimationFrame(updateResultsPlacement);
 		const viewport = window.visualViewport;
@@ -195,10 +198,14 @@
 	{#if resultsOpen && query.trim().length >= 2}
 		<Command.List
 			class={cn(
-				'absolute right-0 left-0 z-50 overflow-y-auto rounded-2xl border border-white/10 bg-base-950/95 p-2 shadow-2xl shadow-black/50 backdrop-blur-xl',
-				resultsPlacement === 'above' ? 'bottom-[calc(100%+0.5rem)]' : 'top-[calc(100%+0.5rem)]'
+				'overflow-y-auto p-2',
+				inline
+					? 'max-h-[min(24rem,50dvh)] border-t border-white/10'
+					: 'absolute right-0 left-0 z-50 rounded-2xl border border-white/10 bg-base-950/95 shadow-2xl shadow-black/50 backdrop-blur-xl',
+				!inline &&
+					(resultsPlacement === 'above' ? 'bottom-[calc(100%+0.5rem)]' : 'top-[calc(100%+0.5rem)]')
 			)}
-			style={`max-height: ${resultsMaxHeight}px`}
+			style={inline ? undefined : `max-height: ${resultsMaxHeight}px`}
 		>
 			<Command.Viewport>
 				{#if searching}
