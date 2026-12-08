@@ -56,6 +56,7 @@ it("shows friends' activity and reviews, without repeating them below", async ()
 			Promise.resolve({
 				activity: [activity],
 				reviews: [review(1)],
+				moreReviews: true,
 				followsCount: 3,
 				error: false
 			}),
@@ -79,6 +80,9 @@ it("shows friends' activity and reviews, without repeating them below", async ()
 		)
 		.toHaveAttribute('href', '/profile/did:plc:a/review/r1');
 	await expect.element(page.getByRole('heading', { name: 'Reviews from friends' })).toBeVisible();
+	await expect
+		.element(page.getByRole('link', { name: 'show more' }))
+		.toHaveAttribute('href', '/friends/reviews');
 	await expect
 		.element(page.getByRole('link', { name: 'Your watchlist' }))
 		.toHaveAttribute('href', `/profile/${VIEWER}?tab=watchlist`);
@@ -112,6 +116,7 @@ it('says what a friend did when there are no stars', async () => {
 					entry(14, { kind: 'watchlist' })
 				],
 				reviews: [],
+				moreReviews: false,
 				followsCount: 3,
 				error: false
 			})
@@ -131,9 +136,18 @@ it('says what a friend did when there are no stars', async () => {
 
 it('says so when nobody followed logs here, and offers the import to new people', async () => {
 	render(HomeSignedIn, {
-		data: data(Promise.resolve({ activity: [], reviews: [], followsCount: 40, error: false }), {
-			viewer: { name: null, watchlist: [], hasLogged: false }
-		})
+		data: data(
+			Promise.resolve({
+				activity: [],
+				reviews: [],
+				moreReviews: false,
+				followsCount: 40,
+				error: false
+			}),
+			{
+				viewer: { name: null, watchlist: [], hasLogged: false }
+			}
+		)
 	});
 
 	await expect.element(page.getByRole('heading', { name: 'Welcome back.' })).toBeVisible();
@@ -159,11 +173,28 @@ it('shows a placeholder while loading and a short error when follows fail', asyn
 	});
 
 	await expect.element(page.getByLabelText('Loading what your friends watched')).toBeVisible();
-	finish({ activity: [], reviews: [], followsCount: 0, error: true });
+	finish({ activity: [], reviews: [], moreReviews: false, followsCount: 0, error: true });
 	await expect
 		.element(page.getByText('Could not load what the people you follow watched.'))
 		.toBeVisible();
 	await expect
 		.element(page.getByRole('link', { name: 'Import from Letterboxd' }))
 		.not.toBeInTheDocument();
+});
+
+it("links to all friends' reviews only when there are more", async () => {
+	render(HomeSignedIn, {
+		data: data(
+			Promise.resolve({
+				activity: [],
+				reviews: [review(1)],
+				moreReviews: false,
+				followsCount: 3,
+				error: false
+			})
+		)
+	});
+
+	await expect.element(page.getByRole('heading', { name: 'Reviews from friends' })).toBeVisible();
+	await expect.element(page.getByRole('link', { name: 'show more' })).not.toBeInTheDocument();
 });

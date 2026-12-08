@@ -4,7 +4,7 @@ import { contrail } from '$lib/contrail-client.server';
 import { getActorProfile } from '$lib/profiles.server';
 import { getProfileStats, getProfileWatchlist, toMedia } from '$lib/profile.server';
 import { getReviewAuthor, toReview } from '$lib/reviews.server';
-import type { ActorSummary, MediaSummary, ReviewCardModel } from '$lib/types';
+import type { ActorSummary, MediaSummary, ReviewCardModel, ReviewFeedPage } from '$lib/types';
 
 /** Newest follows first; enough for anyone but very large accounts. */
 export const MAX_FOLLOWS = 2_500;
@@ -110,21 +110,30 @@ export async function getFriendActivity(actors: Did[]): Promise<FriendActivity[]
 	});
 }
 
-export async function getFriendReviews(actors: Did[], viewer: Did): Promise<ReviewCardModel[]> {
-	if (!actors.length) return [];
+/**
+ * One page of written reviews by the given people, newest first. `cursor` is
+ * Contrail's keyset cursor; `null` when there is nothing after this page.
+ */
+export async function getFriendReviewsPage(
+	actors: Did[],
+	viewer: Did,
+	{ limit, cursor }: { limit: number; cursor?: string }
+): Promise<ReviewFeedPage> {
+	if (!actors.length) return { reviews: [], cursor: null };
 	const response = await contrail.get('watch.atmo.review.listWrittenByActors', {
 		params: {
 			actors,
-			limit: FRIEND_REVIEW_LIMIT,
+			limit,
 			order: 'desc',
 			profiles: true,
-			hydrateLikes: 50
+			hydrateLikes: 50,
+			...(cursor ? { cursor } : {})
 		}
 	});
 	if (!response.ok) throw new Error(`Could not load friends' reviews (${response.status})`);
 
 	const profiles = response.data.profiles ?? [];
-	return response.data.records.flatMap((record) => {
+	const reviews = response.data.records.flatMap((record) => {
 		const author = getReviewAuthor(record.did, profiles);
 		const review = toReview(record, author.handle);
 		if (!review?.text.trim()) return [];
@@ -136,6 +145,50 @@ export async function getFriendReviews(actors: Did[], viewer: Did): Promise<Revi
 			}
 		];
 	});
+	const next = response.data.cursor;
+	return { reviews, cursor: next && next !== cursor ? next : null };
+}
+
+/** The newest few for the home page, and whether there are more. */
+export async function getFriendReviews(
+	actors: Did[],
+	viewer: Did
+): Promise<{ reviews: ReviewCardModel[]; more: boolean }> {
+	// One extra tells whether the friends' reviews page has more to show.
+	const page = await getFriendReviewsPage(actors, viewer, { limit: FRIEND_REVIEW_LIMIT + 1 });
+	// A cursor means a full page came back: more than the home page shows.
+	return { reviews: page.reviews.slice(0, FRIEND_REVIEW_LIMIT), more: page.cursor !== null };
+}
+
+export const FRIEND_REVIEWS_PAGE_SIZE = 20;
+
+export type FriendReviewsPage = ReviewFeedPage & {
+	followsCount: number;
+	/** The follows or reviews could not be read; do not claim there are none. */
+	error: boolean;
+};
+
+/** The first page of `/friends/reviews`. Per viewer; never cached publicly. */
+export async function loadFriendReviewsPage(
+	viewer: Did,
+	client: Client | null
+): Promise<FriendReviewsPage> {
+	const failed = { reviews: [], cursor: null, followsCount: 0, error: true };
+	if (!client) return failed;
+	try {
+		const follows = await getFollowedDids(client, viewer);
+		const page = await getFriendReviewsPage(follows, viewer, { limit: FRIEND_REVIEWS_PAGE_SIZE });
+		return { ...page, followsCount: follows.length, error: false };
+	} catch (cause) {
+		console.error("Could not load friends' reviews", cause);
+		return failed;
+	}
+}
+
+/** A later page of `/friends/reviews`, for "More reviews". */
+export async function loadMoreFriendReviews(viewer: Did, client: Client, cursor: string) {
+	const follows = await getFollowedDids(client, viewer);
+	return getFriendReviewsPage(follows, viewer, { limit: FRIEND_REVIEWS_PAGE_SIZE, cursor });
 }
 
 function logged<T>(label: string, fallback: T) {
@@ -148,6 +201,8 @@ function logged<T>(label: string, fallback: T) {
 export type FriendsHome = {
 	activity: FriendActivity[];
 	reviews: ReviewCardModel[];
+	/** Friends wrote more reviews than `reviews` shows. */
+	moreReviews: boolean;
 	followsCount: number;
 	/** The follows or friends' logs could not be read; do not claim nobody is here. */
 	error: boolean;
@@ -155,7 +210,8 @@ export type FriendsHome = {
 
 /** What the people the viewer follows have logged and written. */
 export async function loadFriends(viewer: Did, client: Client | null): Promise<FriendsHome> {
-	if (!client) return { activity: [], reviews: [], followsCount: 0, error: true };
+	if (!client)
+		return { activity: [], reviews: [], moreReviews: false, followsCount: 0, error: true };
 	let error = false;
 	const fail = <T>(label: string, fallback: T) => {
 		const log = logged(label, fallback);
@@ -167,9 +223,17 @@ export async function loadFriends(viewer: Did, client: Client | null): Promise<F
 	const follows = await getFollowedDids(client, viewer).catch(fail('follows', [] as Did[]));
 	const [activity, reviews] = await Promise.all([
 		getFriendActivity(follows).catch(fail('activity', [] as FriendActivity[])),
-		getFriendReviews(follows, viewer).catch(fail('reviews', [] as ReviewCardModel[]))
+		getFriendReviews(follows, viewer).catch(
+			fail('reviews', { reviews: [] as ReviewCardModel[], more: false })
+		)
 	]);
-	return { activity, reviews, followsCount: follows.length, error };
+	return {
+		activity,
+		reviews: reviews.reviews,
+		moreReviews: reviews.more,
+		followsCount: follows.length,
+		error
+	};
 }
 
 /**

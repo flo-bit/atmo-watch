@@ -177,6 +177,8 @@ Media artwork can be curated at `/movie/[id]/edit` or `/tv/[id]/edit`. Access is
 - Anonymous catalog loads first check `watch.atmo.review.getCommunityPresence`, cached for **five minutes** by media type/numeric ID. This avoids unnecessary enrichment calls for empty titles and loads only relevant review/video branches. TV presence includes season/episode videos; video and season subpages use the same hint. First-time community content can take up to five minutes to appear anonymously, plus ingestion delay. Signed-in loads bypass the hint. Errors fall back to normal enrichment rather than being cached as empty; nonexistent catalog entries fail before community queries.
 - Healthy homepage results use a **six-hour** cache, including displayed Popfeed ratings; partial/empty results expire after **one minute**. Titles are selected and ordered by ratings from the last 30 days, but displayed scores and counts use all-time summaries. A new rating can take up to six hours to appear on the homepage; underlying TMDB/OMDb data keeps its longer caches.
 
+- `/friends/reviews` and `/api/friends/reviews` read the viewer's follows and send `private, no-store`; they page `listWrittenByActors` with Contrail's keyset cursor, which seeks each person's range of the written-reviews index.
+
 Cache API storage is best-effort and local to each Cloudflare data center. Cache failures fall back to normal generation/fetching. Outside Cloudflare, public JSON caching still uses memory.
 
 Do not enable blanket shared HTML caching: pages contain viewer-specific likes and country-dependent streaming availability. OAuth/session data never enters public caches. Intentionally random scene reads do not use the community caches.
