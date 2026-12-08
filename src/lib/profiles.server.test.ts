@@ -36,6 +36,33 @@ describe('getActorProfile', () => {
 		expect(mocks.resolveAccount).not.toHaveBeenCalled();
 	});
 
+	it('prefers the popfeed banner and marks it as custom', async () => {
+		const bsky = {
+			collection: 'app.bsky.actor.profile',
+			did,
+			handle: 'alice.test',
+			value: { banner: { ref: { $link: 'bafybsky' } } }
+		};
+		const popfeed = {
+			collection: 'social.popfeed.actor.profile',
+			did,
+			handle: 'alice.test',
+			value: { banner: { ref: { $link: 'bafypop' } } }
+		};
+		mocks.get.mockResolvedValue({ ok: true, data: { profiles: [bsky, popfeed] } });
+		const custom = await getActorProfile(did);
+		expect(custom?.bannerUrl).toContain('bafypop');
+		expect(custom?.customBanner).toBe(true);
+
+		mocks.get.mockResolvedValue({
+			ok: true,
+			data: { profiles: [bsky, { ...popfeed, value: { displayName: 'Alice' } }] }
+		});
+		const fallback = await getActorProfile(did);
+		expect(fallback?.bannerUrl).toContain('bafybsky');
+		expect(fallback?.customBanner).toBeUndefined();
+	});
+
 	it('falls back to the handle for an account without a profile record', async () => {
 		mocks.get.mockResolvedValue({ ok: false, status: 404, data: { error: 'Profile not found' } });
 		mocks.resolveAccount.mockResolvedValue({ did, handle: 'alice.test' });

@@ -1,11 +1,12 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
-	import { UserProfile } from '@atmo-dev/kit';
+	import { Button, UserProfile } from '@atmo-dev/kit';
 	import Container from '$lib/components/Container.svelte';
 	import DefaultOpenGraphImage from '$lib/components/DefaultOpenGraphImage.svelte';
 	import FavoriteFilms from '$lib/components/FavoriteFilms.svelte';
 	import ItemCard from '$lib/components/ItemCard.svelte';
 	import ListCard from '$lib/components/ListCard.svelte';
+	import ProfileCoverPicker from '$lib/components/ProfileCoverPicker.svelte';
 	import Rating from '$lib/components/Rating.svelte';
 	import Review from '$lib/components/Review.svelte';
 	import type { ProfileFilmSort, ProfileTab } from '$lib/profile';
@@ -34,6 +35,7 @@
 	let profilePath = $derived(resolve('/profile/[actor]', { actor: data.profile.handle }));
 	let diaryPath = $derived(resolve('/profile/[actor]/diary', { actor: data.profile.handle }));
 	const importPath = resolve('/import');
+	let coverOpen = $state(false);
 	let isEmpty = $derived(data.stats?.watched === 0 && data.lists.length === 0);
 
 	function tabUrl(tab: ProfileTab | 'diary') {
@@ -123,17 +125,46 @@
 <main class="min-h-dvh bg-base-950 pb-12 text-base-50">
 	<Container class="px-4 sm:pt-8">
 		<div class="mx-auto max-w-3xl">
-			<UserProfile
-				class="not-prose pb-2"
-				metrics={[]}
-				profile={{
-					did: data.profile.did,
-					handle: data.profile.handle,
-					displayName: data.profile.displayName,
-					avatar: data.profile.avatarUrl,
-					banner: data.profile.bannerUrl
-				}}
-			/>
+			<div class="relative">
+				<UserProfile
+					class="not-prose pb-2"
+					metrics={[]}
+					profile={{
+						did: data.profile.did,
+						handle: data.profile.handle,
+						displayName: data.profile.displayName,
+						avatar: data.profile.avatarUrl,
+						banner: data.profile.bannerUrl
+					}}
+				>
+					{#snippet actions()}
+						{#if data.isOwnProfile && !data.profile.bannerUrl}
+							<Button size="sm" variant="secondary" onclick={() => (coverOpen = true)}>
+								Add cover
+							</Button>
+						{/if}
+					{/snippet}
+				</UserProfile>
+				{#if data.isOwnProfile && data.profile.bannerUrl}
+					<button
+						type="button"
+						onclick={() => (coverOpen = true)}
+						class={cn(
+							'absolute top-2 right-2 rounded-full bg-black/60 px-2.5 py-1 text-xs font-semibold text-white backdrop-blur-sm hover:bg-black/80',
+							linkClass
+						)}
+					>
+						Change cover
+					</button>
+				{/if}
+			</div>
+			{#if data.isOwnProfile}
+				<ProfileCoverPicker
+					bind:open={coverOpen}
+					did={data.did}
+					canReset={data.profile.customBanner}
+				/>
+			{/if}
 
 			{#if data.stats && !isEmpty}
 				<p class="text-sm text-base-400">
