@@ -1,4 +1,5 @@
 import type { ResourceUri } from '@atcute/lexicons';
+import { handleLabel } from '$lib/handles';
 import { isActorIdentifier, isRecordKey } from '@atcute/lexicons/syntax';
 import { error, type RequestHandler } from '@sveltejs/kit';
 import { contrail } from '$lib/contrail-client.server';
@@ -77,8 +78,8 @@ function template({
 	avatar: boolean;
 	displayName: string | undefined;
 }) {
-	const handle = review.author.handle.replace(/^@/, '');
-	const authorName = truncate(displayName?.trim() || `@${handle}`, 60);
+	const handle = handleLabel(review.author.handle);
+	const authorName = truncate(displayName?.trim() || handle, 60);
 	const title = truncate(review.media.title, 90);
 	const normalizedReview = review.text.replace(/\s+/g, ' ').trim();
 	const reviewExcerpt = review.containsSpoilers ? '' : truncate(normalizedReview, 220);
@@ -115,7 +116,7 @@ function template({
 			}
 			<div tw="ml-4 flex flex-col">
 				<div tw="flex text-2xl font-semibold text-white">${safeText(authorName)}</div>
-				${displayName?.trim() ? `<div tw="mt-1 flex text-lg" style="color: #a1a1aa;">@${safeText(handle)}</div>` : ''}
+				${displayName?.trim() ? `<div tw="mt-1 flex text-lg" style="color: #a1a1aa;">${safeText(handle)}</div>` : ''}
 			</div>
 		</div>
 

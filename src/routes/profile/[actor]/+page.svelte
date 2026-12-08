@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { handleLabel } from '$lib/handles';
 	import { resolve } from '$app/paths';
 	import { Button, UserProfile } from '@atmo-dev/kit';
 	import Container from '$lib/components/Container.svelte';
@@ -91,8 +92,11 @@
 </script>
 
 <svelte:head>
-	<title>@{data.profile.handle} | atmo.watch</title>
-	<meta name="description" content={`Movie and TV reviews and lists by @${data.profile.handle}.`} />
+	<title>{handleLabel(data.profile.handle)} | atmo.watch</title>
+	<meta
+		name="description"
+		content={`Movie and TV reviews and lists by ${handleLabel(data.profile.handle)}.`}
+	/>
 </svelte:head>
 
 <DefaultOpenGraphImage />
@@ -131,8 +135,9 @@
 					metrics={[]}
 					profile={{
 						did: data.profile.did,
-						handle: data.profile.handle,
-						displayName: data.profile.displayName,
+						// An account without a working handle shows its shortened DID as the name.
+						handle: data.profile.handle === data.profile.did ? undefined : data.profile.handle,
+						displayName: data.profile.displayName || handleLabel(data.profile.handle),
 						avatar: data.profile.avatarUrl,
 						banner: data.profile.bannerUrl
 					}}

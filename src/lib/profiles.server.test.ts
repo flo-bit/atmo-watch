@@ -36,6 +36,18 @@ describe('getActorProfile', () => {
 		expect(mocks.resolveAccount).not.toHaveBeenCalled();
 	});
 
+	it('uses the DID when the handle does not verify', async () => {
+		mocks.get.mockResolvedValue({
+			ok: true,
+			data: {
+				profiles: [
+					{ collection: 'app.bsky.actor.profile', did, handle: 'handle.invalid', value: {} }
+				]
+			}
+		});
+		expect(await getActorProfile(did)).toMatchObject({ did, handle: did });
+	});
+
 	it('prefers the popfeed banner and marks it as custom', async () => {
 		const bsky = {
 			collection: 'app.bsky.actor.profile',

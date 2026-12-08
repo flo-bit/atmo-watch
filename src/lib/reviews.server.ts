@@ -1,4 +1,5 @@
 import type { ActorIdentifier, Did } from '@atcute/lexicons';
+import { accountHandle } from '$lib/handles';
 import { getAtprotoCdnImageUrl } from '$lib/atproto/images';
 import { cachePublicData, getPublicDataCache } from '$lib/cache.server';
 import { contrail } from '$lib/contrail-client.server';
@@ -92,7 +93,7 @@ export function getReviewAuthor(
 
 	return {
 		did,
-		handle: profile?.handle ?? did,
+		handle: accountHandle(profile?.handle, did),
 		displayName: popfeedProfile?.value?.displayName ?? bskyProfile?.value?.displayName,
 		avatarUrl: avatar ? getAtprotoCdnImageUrl({ did, blob: avatar, preset: 'avatar' }) : undefined
 	};
@@ -106,7 +107,7 @@ function getCommentAuthor(
 	const avatar = profile?.value && 'avatar' in profile.value ? profile.value.avatar : undefined;
 	return {
 		did,
-		handle: profile?.handle ?? did,
+		handle: accountHandle(profile?.handle, did),
 		displayName: profile?.value?.displayName,
 		avatarUrl: avatar ? getAtprotoCdnImageUrl({ did, blob: avatar, preset: 'avatar' }) : undefined
 	};
