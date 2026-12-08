@@ -321,7 +321,7 @@
 					<p class="mt-1.5 text-xs text-base-300 lg:text-sm">
 						{creditLabel}
 						{#each data.mainCrew.slice(0, 3) as person, index (person.id)}
-							{#if index > 0}{', '}{/if}<a
+							{index > 0 ? ', ' : ''}<a
 								href={resolve('/cast/[id]', { id: `${person.id}-${slugify(person.name)}` })}
 								rel="nofollow"
 								class="font-medium text-base-100 hover:text-white">{person.name}</a
