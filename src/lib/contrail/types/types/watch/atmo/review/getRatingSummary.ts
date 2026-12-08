@@ -26,6 +26,15 @@ const _mainSchema = /*#__PURE__*/ v.query(
 					 */
 					"count": /*#__PURE__*/ v.integer(),
 					/**
+					 * Number of people per rating, from 1 (half a star) to 10 (five stars). Present when count > 0.
+					 * @minLength 10
+					 * @maxLength 10
+					 */
+					"histogram": /*#__PURE__*/ v.optional(/*#__PURE__*/ v.constrain(
+						/*#__PURE__*/ v.array(/*#__PURE__*/ v.integer()),
+						[/*#__PURE__*/ v.arrayLength(10, 10)]
+					)),
+					/**
 					 * Average rating as a decimal string.
 					 */
 					"score": /*#__PURE__*/ v.optional(/*#__PURE__*/ v.string()),

@@ -7,8 +7,10 @@ const mocks = vi.hoisted(() => ({
 	getTvSeasonPage: vi.fn(),
 	getSubmittedVideos: vi.fn(),
 	getMediaVideosPage: vi.fn(),
-	getCatalogSubmittedVideos: vi.fn()
+	getCatalogSubmittedVideos: vi.fn(),
+	loadMediaFriends: vi.fn()
 }));
+vi.mock('$lib/media-friends.server', () => ({ loadMediaFriends: mocks.loadMediaFriends }));
 vi.mock('$lib/tmdb.server', () => ({
 	getMediaPage: mocks.getMediaPage,
 	getTvSeasonPage: mocks.getTvSeasonPage,
@@ -44,7 +46,7 @@ function event(kind = 'movie', id = '000123-arbitrary-slug?region=DE', did: stri
 		params: { kind, id: url.pathname.split('/')[2], season: '0' },
 		url,
 		request: new Request(url),
-		locals: { did },
+		locals: { did, client: did ? {} : null },
 		setHeaders: vi.fn()
 	} as unknown as Parameters<typeof titleLoad>[0] & Parameters<typeof seasonLoad>[0];
 }
@@ -65,6 +67,22 @@ beforeEach(() => {
 	mocks.getMediaVideosPage.mockResolvedValue({ item: {}, videos: [], seasons: [] });
 	mocks.getSubmittedVideos.mockResolvedValue([]);
 	mocks.getCatalogSubmittedVideos.mockResolvedValue([]);
+});
+
+describe('friends on the title page', () => {
+	it('loads friends only for a signed-in viewer, without awaiting them', async () => {
+		mocks.loadMediaFriends.mockReturnValue(new Promise(() => {}));
+		const signedIn = await titleLoad(event('movie', '123', 'did:plc:viewer'));
+		expect(signedIn).toMatchObject({ friends: expect.any(Promise) });
+		expect(mocks.loadMediaFriends).toHaveBeenCalledWith(
+			'did:plc:viewer',
+			{},
+			{ tmdbId: 123, creativeWorkType: 'movie' }
+		);
+		mocks.loadMediaFriends.mockClear();
+		expect(await titleLoad(event())).toMatchObject({ friends: null });
+		expect(mocks.loadMediaFriends).not.toHaveBeenCalled();
+	});
 });
 
 describe('catalog title SEO and validation', () => {

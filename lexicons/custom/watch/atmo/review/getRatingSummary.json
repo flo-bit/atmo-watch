@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "query",
-      "description": "Return the average rating for a TMDB movie or TV show, counting each person once with their latest rated review (ratings 1 to 10).",
+      "description": "Return the average rating and half-star histogram for a TMDB movie or TV show, counting each person once with their latest rated review (ratings 1 to 10).",
       "parameters": {
         "type": "params",
         "required": [
@@ -40,6 +40,16 @@
             "count": {
               "type": "integer",
               "minimum": 0
+            },
+            "histogram": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "minLength": 10,
+              "maxLength": 10,
+              "description": "Number of people per rating, from 1 (half a star) to 10 (five stars). Present when count > 0."
             }
           }
         }

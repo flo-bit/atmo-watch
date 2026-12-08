@@ -11,7 +11,9 @@
 	import ItemCard from './ItemCard.svelte';
 	import ItemsGrid from './ItemsGrid.svelte';
 	import MediaActions from './MediaActions.svelte';
+	import MediaFriends from './MediaFriends.svelte';
 	import MediaHero from './MediaHero.svelte';
+	import RatingSummary from './RatingSummary.svelte';
 	import Review from './Review.svelte';
 	import TvScheduleCard from './TvScheduleCard.svelte';
 	import TvSeasons from './TvSeasons.svelte';
@@ -22,6 +24,8 @@
 	import { mixSearch } from '$lib/mix';
 	import { slugify, toMediaRouteKind } from '$lib/utils';
 	import { videoDialog } from '$lib/video.svelte';
+	import type { MediaFriends as MediaFriendsData } from '$lib/media-friends.server';
+	import type { MediaRatingSummary } from '$lib/reviews.server';
 	import type { getMediaPage } from '$lib/tmdb.server';
 	import type { ReviewCardModel, ReviewFeedPage } from '$lib/types';
 
@@ -29,7 +33,9 @@
 		did: string | null;
 		reviews: ReviewCardModel[];
 		reviewCursor: string | null;
-		ratingSummary: { score: number | null; count: number };
+		ratingSummary: MediaRatingSummary;
+		/** Per viewer; streams in after the page. */
+		friends: Promise<MediaFriendsData> | null;
 		hasCommunityContent: boolean | null;
 		canonicalUrl: string;
 		today: string;
@@ -77,9 +83,18 @@
 		[
 			releaseYear,
 			formatRuntime(data.item.runtime),
-			data.item.creativeWorkType === 'tv_show' ? seasonLabel : null
+			data.item.creativeWorkType === 'tv_show' ? seasonLabel : null,
+			data.item.genres.slice(0, 3).join(', ') || null
 		].filter((fact): fact is string => fact !== null)
 	);
+	let creditLabel = $derived(data.mainCrewRole === 'director' ? 'Directed by' : 'Created by');
+	let friendsData = $state<MediaFriendsData | null>(null);
+	// Friends' written reviews come first, then the popular and newest ones.
+	let orderedReviews = $derived.by(() => {
+		const friendReviews = friendsData?.reviews ?? [];
+		const friendUris = new Set(friendReviews.map((review) => review.uri));
+		return [...friendReviews, ...reviews.filter((review) => !friendUris.has(review.uri))];
+	});
 	// These are local snapshots because subsequent review pages are appended in the browser.
 	// svelte-ignore state_referenced_locally
 	let reviews = $state([...data.reviews]);
@@ -99,7 +114,7 @@
 	let reviewPopupOpen = $state(false);
 	let showAllRecommendations = $state(false);
 	let showAllCast = $state(false);
-	let writtenReviews = $derived(reviews.filter((review) => review.text.trim()));
+	let writtenReviews = $derived(orderedReviews.filter((review) => review.text.trim()));
 	let displayedReviews = $derived(showAllReviews ? writtenReviews : writtenReviews.slice(0, 3));
 	let desktopRecommendations = $derived(
 		showAllRecommendations ? data.recommendations : data.recommendations.slice(0, 5)
@@ -175,6 +190,18 @@
 		reviewPopupOpen = open;
 		if (!open) selectedReview = null;
 	}
+
+	$effect(() => {
+		const pending = data.friends;
+		friendsData = null;
+		let current = true;
+		void pending?.then((friends) => {
+			if (current) friendsData = friends;
+		});
+		return () => {
+			current = false;
+		};
+	});
 
 	$effect(() => {
 		const nextMediaKey = `${data.item.creativeWorkType}:${data.item.tmdbId}`;
@@ -280,17 +307,39 @@
 					{/each}
 				</div>
 
-				<div class="mt-4 flex justify-center lg:mt-3">
-					<ExternalRatings
-						popfeedScore={data.ratingSummary.score}
-						popfeedRatingCount={data.ratingSummary.count}
-						imdbId={data.imdb_id}
-						imdbVotes={data.imdb_votes}
-						ratings={data.ratings}
-						tmdbScore={data.item.tmdbScore}
-						tmdbRatingCount={data.item.tmdbRatingCount}
-						{tmdbUrl}
+				{#if data.mainCrew.length > 0}
+					<p class="mt-1.5 text-xs text-base-300 lg:text-sm">
+						{creditLabel}
+						{#each data.mainCrew.slice(0, 3) as person, index (person.id)}
+							{#if index > 0}<span aria-hidden="true">, </span>{/if}<a
+								href={resolve('/cast/[id]', { id: `${person.id}-${slugify(person.name)}` })}
+								rel="nofollow"
+								class="font-medium text-base-100 hover:text-white">{person.name}</a
+							>
+						{/each}
+					</p>
+				{/if}
+
+				<div class="mt-5 flex flex-col items-center gap-3 lg:mt-4">
+					<RatingSummary
+						score={data.ratingSummary.score}
+						count={data.ratingSummary.count}
+						histogram={data.ratingSummary.histogram}
+						friendsScore={friendsData?.score ?? null}
+						friendsCount={friendsData?.ratingCount ?? 0}
 					/>
+					<div class="opacity-70 transition-opacity hover:opacity-100">
+						<ExternalRatings
+							popfeedScore={null}
+							popfeedRatingCount={0}
+							imdbId={data.imdb_id}
+							imdbVotes={data.imdb_votes}
+							ratings={data.ratings}
+							tmdbScore={data.item.tmdbScore}
+							tmdbRatingCount={data.item.tmdbRatingCount}
+							{tmdbUrl}
+						/>
+					</div>
 				</div>
 
 				<div class="mt-7 flex flex-col items-center lg:mt-5">
@@ -338,6 +387,8 @@
 					today={data.today}
 				/>
 			{/if}
+
+			<MediaFriends friends={friendsData?.friends ?? []} />
 
 			{#if writtenReviews.length > 0 || reviewCursor}
 				<section class="mt-10 border-t border-white/10 pt-6 text-sm text-white">

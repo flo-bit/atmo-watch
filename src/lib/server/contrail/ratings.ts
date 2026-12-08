@@ -33,7 +33,7 @@ export function latestFirst(createdAt: string, alias = 'r') {
 	return `COALESCE(julianday(${createdAt}), 0) DESC, ${alias}.time_us DESC, ${alias}.uri DESC`;
 }
 
-type RatingSummaryRow = { rating_count: number; score: number | null };
+type RatingSummaryRow = { bucket: number; rating_count: number; rating_sum: number };
 
 export async function ratingSummaryResponse(db: Database, params: URLSearchParams) {
 	const creativeWorkType = params.get('creativeWorkType');
@@ -62,18 +62,38 @@ export async function ratingSummaryResponse(db: Database, params: URLSearchParam
 			      AND ${workType} = ?
 			      AND ${ratedCondition(rating)}
 			 )
-			 SELECT COUNT(*) AS rating_count, AVG(rating) AS score
+			 SELECT CAST(ROUND(rating) AS INTEGER) AS bucket,
+			        COUNT(*) AS rating_count,
+			        SUM(rating) AS rating_sum
 			   FROM latest
-			  WHERE rank = 1`
+			  WHERE rank = 1
+			  GROUP BY 1`
 		)
 		.bind(String(tmdbId), creativeWorkType)
 		.all<RatingSummaryRow>();
-	const row = result.results[0];
 
-	return Response.json({
-		count: row?.rating_count ?? 0,
-		...(row?.score !== null && row?.score !== undefined ? { score: String(row.score) } : {})
-	});
+	return Response.json(summarizeRatings(result.results));
+}
+
+/**
+ * Count, average and half-star histogram (index 0 = rating 1, index 9 = rating
+ * 10) from per-bucket counts. Ratings are integers in practice; a fractional
+ * one goes into its nearest bucket but keeps its exact value in the average.
+ */
+export function summarizeRatings(rows: RatingSummaryRow[]) {
+	const histogram = Array.from({ length: 10 }, () => 0);
+	let count = 0;
+	let total = 0;
+	for (const row of rows) {
+		if (row.bucket < 1 || row.bucket > 10) continue;
+		histogram[row.bucket - 1] += row.rating_count;
+		count += row.rating_count;
+		total += row.rating_sum;
+	}
+	return {
+		count,
+		...(count > 0 ? { score: String(total / count), histogram } : {})
+	};
 }
 
 type TopRatedRow = {

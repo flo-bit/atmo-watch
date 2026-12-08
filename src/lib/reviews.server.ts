@@ -279,12 +279,31 @@ export async function getTopRatedMedia(signal?: AbortSignal): Promise<TopRatedMe
 	});
 }
 
+export type MediaRatingSummary = {
+	score: number | null;
+	count: number;
+	/** People per rating from 1 (half a star) to 10 (five stars); null without ratings. */
+	histogram: number[] | null;
+};
+
+function toHistogram(value: unknown, count: number) {
+	if (
+		count < 1 ||
+		!Array.isArray(value) ||
+		value.length !== 10 ||
+		!value.every((entry) => Number.isSafeInteger(entry) && entry >= 0)
+	) {
+		return null;
+	}
+	return value as number[];
+}
+
 export async function getMediaRatingSummary(
 	tmdbId: number,
 	creativeWorkType: SupportedCreativeWorkType,
 	bypassCache = false,
 	signal?: AbortSignal
-): Promise<{ score: number | null; count: number }> {
+): Promise<MediaRatingSummary> {
 	const load = async () => {
 		const response = await contrail.get(RATING_SUMMARY_METHOD, {
 			params: { tmdbId, creativeWorkType },
@@ -297,13 +316,14 @@ export async function getMediaRatingSummary(
 		const score = response.data.score === undefined ? null : Number(response.data.score);
 		return {
 			score: score !== null && Number.isFinite(score) ? score : null,
-			count: response.data.count
+			count: response.data.count,
+			histogram: toHistogram(response.data.histogram, response.data.count)
 		};
 	};
 	if (bypassCache) return load();
 	return cachePublicData(
 		getPublicDataCache(PUBLIC_REVIEW_TTL),
-		`contrail:rating-summary:v1:${creativeWorkType}:${tmdbId}`,
+		`contrail:rating-summary:v2:${creativeWorkType}:${tmdbId}`,
 		load
 	);
 }
@@ -374,41 +394,27 @@ export async function getMediaReviewsPage(query: MediaReviewsQuery): Promise<Rev
 	]);
 	return cachePublicData(
 		getPublicDataCache(PUBLIC_REVIEW_TTL),
-		`contrail:media-reviews:v1:${key}`,
+		`contrail:media-reviews:v2:${key}`,
 		() => loadMediaReviewsPage(query)
 	);
 }
 
-async function loadMediaReviewsPage({
-	tmdbId,
-	creativeWorkType,
-	cursor,
-	limit,
-	viewerDid
-}: MediaReviewsQuery): Promise<ReviewFeedPage> {
-	const response = await contrail.get(WRITTEN_REVIEW_LIST_METHOD, {
-		params: {
-			creativeWorkType,
-			identifiersTmdbId: String(tmdbId),
-			cursor,
-			limit,
-			order: 'desc',
-			profiles: true,
-			...(viewerDid ? { hydrateLikes: 50 } : {})
-		}
-	});
-	if (!response.ok) {
-		throw new Error(`Could not load media reviews from Contrail (${response.status})`);
-	}
+/** Liked reviews shown before the newest ones on a title's first page. */
+export const POPULAR_REVIEW_LIMIT = 6;
 
-	const profiles = response.data.profiles ?? [];
-	const reviews = response.data.records.flatMap((record) => {
+function toMediaReviews(
+	records: ReviewListRecords.Record[],
+	profiles: ReviewListRecords.ProfileEntry[],
+	media: { tmdbId: number; creativeWorkType: SupportedCreativeWorkType },
+	viewerDid?: Did | null
+): ReviewCardModel[] {
+	return records.flatMap((record) => {
 		const author = getReviewAuthor(record.did, profiles);
 		const review = toReview(record, author.handle);
 		if (
 			!review?.text.trim() ||
-			review.media.tmdbId !== tmdbId ||
-			review.media.creativeWorkType !== creativeWorkType
+			review.media.tmdbId !== media.tmdbId ||
+			review.media.creativeWorkType !== media.creativeWorkType
 		) {
 			return [];
 		}
@@ -421,6 +427,60 @@ async function loadMediaReviewsPage({
 			}
 		];
 	});
+}
 
-	return { reviews, cursor: response.data.cursor ?? null };
+/**
+ * Written reviews of a title. The first page starts with the most liked ones,
+ * followed by the newest; the cursor continues the newest, and the page loader
+ * skips reviews it already shows.
+ */
+async function loadMediaReviewsPage({
+	tmdbId,
+	creativeWorkType,
+	cursor,
+	limit,
+	viewerDid
+}: MediaReviewsQuery): Promise<ReviewFeedPage> {
+	const params = {
+		creativeWorkType,
+		identifiersTmdbId: String(tmdbId),
+		profiles: true,
+		...(viewerDid ? { hydrateLikes: 50 } : {})
+	};
+	const [recent, popular] = await Promise.all([
+		contrail.get(WRITTEN_REVIEW_LIST_METHOD, {
+			params: { ...params, cursor, limit, order: 'desc' }
+		}),
+		cursor
+			? null
+			: contrail.get(WRITTEN_REVIEW_LIST_METHOD, {
+					params: {
+						...params,
+						limit: POPULAR_REVIEW_LIMIT,
+						sort: 'likesCount',
+						order: 'desc',
+						likesCountMin: 1
+					}
+				})
+	]);
+	if (!recent.ok) {
+		throw new Error(`Could not load media reviews from Contrail (${recent.status})`);
+	}
+	if (popular && !popular.ok) {
+		throw new Error(`Could not load popular media reviews from Contrail (${popular.status})`);
+	}
+
+	const media = { tmdbId, creativeWorkType };
+	const popularReviews = popular
+		? toMediaReviews(popular.data.records, popular.data.profiles ?? [], media, viewerDid)
+		: [];
+	const popularUris = new Set(popularReviews.map((review) => review.uri));
+	const recentReviews = toMediaReviews(
+		recent.data.records,
+		recent.data.profiles ?? [],
+		media,
+		viewerDid
+	).filter((review) => !popularUris.has(review.uri));
+
+	return { reviews: [...popularReviews, ...recentReviews], cursor: recent.data.cursor ?? null };
 }

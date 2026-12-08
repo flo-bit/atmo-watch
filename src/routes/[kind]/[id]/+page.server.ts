@@ -1,6 +1,7 @@
 import { error } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
 import { getMediaCommunity } from '$lib/community.server';
+import { loadMediaFriends } from '$lib/media-friends.server';
 import { getMediaPage, TMDBError } from '$lib/tmdb.server';
 import { mediaCanonicalPath, parseMediaRouteKind, parseTmdbId } from '$lib/utils';
 
@@ -47,6 +48,10 @@ export const load: PageServerLoad = async ({ locals, params, request, setHeaders
 			creativeWorkType,
 			getStreamingRegion(url, request)
 		);
+		// Per viewer and not awaited: friends stream in after the rest of the page.
+		const friends = locals.did
+			? loadMediaFriends(locals.did, locals.client, { tmdbId, creativeWorkType })
+			: null;
 		const { submittedVideos, ...community } = await getMediaCommunity({
 			tmdbId,
 			creativeWorkType,
@@ -60,6 +65,7 @@ export const load: PageServerLoad = async ({ locals, params, request, setHeaders
 			...mediaPage,
 			videos: [...mediaPage.videos, ...submittedVideos],
 			...community,
+			friends,
 			canonicalUrl: new URL(mediaCanonicalPath(mediaPage.item), url.origin).href,
 			today: new Date().toISOString().slice(0, 10)
 		};

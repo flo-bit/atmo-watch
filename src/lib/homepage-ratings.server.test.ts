@@ -154,7 +154,8 @@ describe('homepage Popfeed ratings', () => {
 		const { getMediaRatingSummary } = await import('./reviews.server');
 		expect(await getMediaRatingSummary(1396, 'tv_show')).toEqual({
 			score: page.topRated[0].popfeedScore,
-			count: 37
+			count: 37,
+			histogram: null
 		});
 		expect(ratingRequests()).toHaveLength(2);
 	});

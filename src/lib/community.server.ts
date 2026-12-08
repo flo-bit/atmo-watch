@@ -24,11 +24,11 @@ export async function getMediaCommunity({
 					return { reviews: [], cursor: null };
 				}),
 		presence?.hasReviews === false
-			? { score: null, count: 0 }
+			? { score: null, count: 0, histogram: null }
 			: getMediaRatingSummary(tmdbId, creativeWorkType, Boolean(viewerDid)).catch((cause) => {
 					failed = true;
 					console.error('Could not load rating summary from Contrail', cause);
-					return { score: null, count: 0 };
+					return { score: null, count: 0, histogram: null };
 				}),
 		getMediaSubmittedVideos(tmdbId, creativeWorkType, presence, Boolean(viewerDid)).catch(
 			(cause) => {

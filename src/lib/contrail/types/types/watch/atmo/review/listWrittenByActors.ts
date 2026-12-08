@@ -16,6 +16,10 @@ const _mainSchema = /*#__PURE__*/ v.query(
 					/*#__PURE__*/ v.array(/*#__PURE__*/ v.didString()),
 					[/*#__PURE__*/ v.arrayLength(1, 2500)]
 				),
+				/**
+				 * Filter by creativeWorkType
+				 */
+				"creativeWorkType": /*#__PURE__*/ v.optional(/*#__PURE__*/ v.string()),
 				"cursor": /*#__PURE__*/ v.optional(/*#__PURE__*/ v.string()),
 				/**
 				 * Number of likes records to embed
@@ -26,6 +30,10 @@ const _mainSchema = /*#__PURE__*/ v.query(
 					/*#__PURE__*/ v.integer(),
 					[/*#__PURE__*/ v.integerRange(1, 50)]
 				)),
+				/**
+				 * Filter by identifiers.tmdbId
+				 */
+				"identifiersTmdbId": /*#__PURE__*/ v.optional(/*#__PURE__*/ v.string()),
 				/**
 				 * @minimum 1
 				 * @maximum 200

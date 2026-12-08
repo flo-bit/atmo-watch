@@ -176,6 +176,12 @@ export type CastMember = {
 	profile_path: string | null;
 };
 
+/** A director (films) or creator (shows). */
+export type CrewCredit = {
+	id: number;
+	name: string;
+};
+
 export type PersonDetails = {
 	id: number;
 	name: string;

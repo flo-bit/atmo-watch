@@ -42,6 +42,14 @@
               "desc"
             ],
             "description": "Sort direction"
+          },
+          "creativeWorkType": {
+            "type": "string",
+            "description": "Filter by creativeWorkType"
+          },
+          "identifiersTmdbId": {
+            "type": "string",
+            "description": "Filter by identifiers.tmdbId"
           }
         },
         "required": [
