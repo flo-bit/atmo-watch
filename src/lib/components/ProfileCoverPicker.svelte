@@ -79,7 +79,7 @@
 	title="Cover"
 	class="max-w-2xl bg-base-950 p-5 sm:p-5 [&_h2]:text-sm [&>header]:mb-4"
 >
-	<SearchCommand {did} autofocus onSelect={pick} placeholder="Search a film or show…" />
+	<SearchCommand {did} autofocus inline onSelect={pick} placeholder="Search a film or show…" />
 
 	{#if item}
 		<p class="mt-5 truncate text-sm font-semibold text-base-200">{item.title}</p>
