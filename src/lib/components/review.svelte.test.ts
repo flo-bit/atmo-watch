@@ -30,7 +30,7 @@ it('hides a long spoiler behind a short block and reveals it from the keyboard',
 	const reveal = page.getByRole('button', { name: /This review may contain spoilers/ });
 	await expect.element(reveal).toBeVisible();
 	const block = reveal.element().parentElement!;
-	expect(block.getBoundingClientRect().height).toBeLessThanOrEqual(80);
+	expect(block.getBoundingClientRect().height).toBeLessThanOrEqual(88);
 
 	(reveal.element() as HTMLElement).focus();
 	await userEvent.keyboard('{Enter}');

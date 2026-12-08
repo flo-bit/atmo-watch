@@ -219,14 +219,14 @@
 			<div
 				class={cn(
 					'relative mt-3',
-					spoilerHidden && 'h-18 overflow-hidden rounded-lg bg-base-900/60'
+					spoilerHidden && 'h-20 overflow-hidden rounded-lg bg-base-900/60'
 				)}
 			>
 				<p
 					class={cn(
 						'text-sm leading-6 break-words whitespace-pre-wrap text-base-100',
 						compact && 'line-clamp-6',
-						spoilerHidden && 'pointer-events-none line-clamp-3 opacity-35 blur-sm select-none'
+						spoilerHidden && 'pointer-events-none line-clamp-4 opacity-35 blur-sm select-none'
 					)}
 					aria-hidden={spoilerHidden}
 				>
@@ -239,15 +239,8 @@
 						onclick={handleSpoilerClick}
 						class="absolute inset-0 flex size-full flex-col items-center justify-center gap-0.5 rounded-lg bg-base-950/65 px-4 text-center backdrop-blur-[2px] transition-colors hover:bg-base-950/55 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
 					>
-						<span class="flex items-center gap-1.5 text-xs font-semibold text-white">
-							<Icon
-								img={EyeOff}
-								class="size-4 text-base-300"
-								strokeWidth={1.5}
-								aria-hidden="true"
-							/>
-							This review may contain spoilers
-						</span>
+						<Icon img={EyeOff} class="size-4 text-base-300" strokeWidth={1.5} aria-hidden="true" />
+						<span class="text-xs font-semibold text-white">This review may contain spoilers</span>
 						<span class="text-xs text-base-400">
 							{onOpen ? 'Click to open review' : 'Click to show review'}
 						</span>
