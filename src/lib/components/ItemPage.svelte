@@ -72,6 +72,7 @@
 			id: `${data.item.tmdbId}-${slugify(data.item.title)}`
 		})
 	);
+	let hasArtwork = $derived(Boolean(data.item.backdrop || data.item.poster));
 	let releaseYear = $derived(data.item.releaseDate?.slice(0, 4) || null);
 	let seasonLabel = $derived(
 		data.item.numberOfSeasons
@@ -295,21 +296,22 @@
 		<div class="pointer-events-none fixed inset-0 z-0 bg-black/60 lg:hidden"></div>
 	{/if}
 
-	<section class="relative isolate z-10 overflow-hidden">
+	<!-- Without artwork there is no backdrop for the corner panel to sit on: keep the
+	     centered column clear of it and the section tall enough to hold it. -->
+	<section
+		class={`relative isolate z-10 overflow-hidden ${hasArtwork ? '' : 'lg:min-h-[22rem] lg:px-64'}`}
+	>
 		<MediaHero
 			title={data.item.title}
 			backdrop={data.item.backdrop}
 			fallbackPoster={data.item.poster}
 			logo={data.logo}
-			align="start"
 		/>
 
-		<div
-			class="mx-auto w-full max-w-4xl px-4 sm:px-8 md:pl-24 lg:grid lg:grid-cols-[minmax(0,1fr)_15rem] lg:items-start lg:gap-x-10 lg:px-12"
-		>
-			<div class="mx-auto max-w-3xl min-w-0 text-center lg:mx-0 lg:text-left">
+		<div class="mx-auto w-full max-w-4xl px-4 sm:px-8 md:pl-24 lg:px-8">
+			<div class="mx-auto max-w-3xl min-w-0 text-center">
 				<div
-					class="mt-4 flex flex-wrap items-center justify-center gap-x-2 gap-y-1.5 text-xs font-medium text-base-200 lg:justify-start lg:text-sm"
+					class="mt-4 flex flex-wrap items-center justify-center gap-x-2 gap-y-1.5 text-xs font-medium text-base-200 lg:text-sm"
 				>
 					{#each mediaFacts as fact, index (fact)}
 						{#if index > 0}
@@ -333,7 +335,7 @@
 				{/if}
 
 				<MediaRatings
-					class="mt-5 lg:mt-4 lg:items-start"
+					class="mt-5 lg:mt-4"
 					summary={data.ratingSummary}
 					friendsScore={friendsData?.score ?? null}
 					friendsCount={friendsData?.ratingCount ?? 0}
@@ -346,21 +348,22 @@
 				/>
 
 				{#if data.item.overview}
-					<div class="hidden lg:mt-5 lg:block">
+					<div class="hidden text-left lg:mt-5 lg:block">
 						<p class="text-sm leading-6 text-base-100">{data.item.overview}</p>
 					</div>
 				{/if}
 			</div>
 
-			<!-- Beside the title on desktop: pulled up over the backdrop's fade. -->
+			<!-- Desktop: in the top right corner, over the backdrop. -->
 			<aside
-				class={`mx-auto mt-6 w-full max-w-sm ${data.item.backdrop || data.item.poster ? 'lg:-mt-20' : 'lg:-mt-12'}`}
+				class="mx-auto mt-6 w-full max-w-sm lg:absolute lg:top-4 lg:right-[max(1rem,calc(50%-47rem))] lg:z-20 lg:mt-0 lg:w-60"
 				aria-label="Your activity"
 			>
 				<MediaActions
 					item={data.item}
 					did={data.did}
 					trailerUrl={data.trailer_url}
+					solid={!hasArtwork}
 					state={listState}
 					loading={listStateLoading}
 					stateError={listStateError}
