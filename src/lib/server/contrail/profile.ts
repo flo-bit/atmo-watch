@@ -161,31 +161,32 @@ function filmsCte(db: Database) {
 		       )
 		     )
 		),
-		-- The sort day once per row: window ordering would recompute it per comparison.
-		dated AS (
-		  SELECT e.*, COALESCE(julianday(e.watched_at), 0) AS day
+		-- One sortable key per watch, in \`latestFirst\` order (watched time, then
+		-- index time, then record key). SQLite keeps julianday in whole
+		-- milliseconds, so the integer form is exact. Materialized: read once,
+		-- then grouped and joined back.
+		dated AS MATERIALIZED (
+		  SELECT e.*,
+		         printf('%015d%020d', CAST(ROUND(COALESCE(julianday(e.watched_at), 0) * 86400000) AS INTEGER),
+		                e.time_us) || e.uri AS log_key
 		    FROM events e
 		   WHERE watched_at IS NOT NULL
 		),
-		ranked AS (
-		  SELECT e.*,
-		         ROW_NUMBER() OVER latest_first AS film_rank,
-		         FIRST_VALUE(rating) OVER (
-		           PARTITION BY creative_work_type, tmdb_id
-		           ORDER BY rating IS NULL, e.day DESC, e.time_us DESC, e.uri DESC
-		         ) AS latest_rating,
-		         MAX(release_date) OVER (PARTITION BY creative_work_type, tmdb_id) AS any_release_date
-		    FROM dated e
-		  WINDOW latest_first AS (
-		    -- Same order as \`latestFirst\`.
-		    PARTITION BY creative_work_type, tmdb_id ORDER BY e.day DESC, e.time_us DESC, e.uri DESC
-		  )
+		-- Per film: its latest watch, its latest rated watch, any release date.
+		-- Grouping is much cheaper than window functions over wide rows.
+		per_film AS (
+		  SELECT creative_work_type, tmdb_id,
+		         MAX(log_key) AS latest_key,
+		         MAX(CASE WHEN rating IS NOT NULL THEN log_key || char(9) || rating END) AS rated_key,
+		         MAX(release_date) AS release_date
+		    FROM dated
+		   GROUP BY creative_work_type, tmdb_id
 		),
 		films AS (
-		  SELECT uri, creative_work_type, tmdb_id,
-		         any_release_date AS release_date, watched_at, latest_rating AS rating
-		    FROM ranked
-		   WHERE film_rank = 1
+		  SELECT d.uri, f.creative_work_type, f.tmdb_id, f.release_date, d.watched_at,
+		         CAST(SUBSTR(f.rated_key, INSTR(f.rated_key, char(9)) + 1) AS INTEGER) AS rating
+		    FROM per_film f
+		    JOIN dated d ON d.log_key = f.latest_key
 		)`,
 		bindings: (did: string) => [...watched.bindings(did), did, did]
 	};

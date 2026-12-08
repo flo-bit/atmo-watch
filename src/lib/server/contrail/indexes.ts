@@ -79,9 +79,9 @@ export function watchIndexStatements(db: Database) {
 		   (did, time_us DESC, uri) WHERE ${hasTextSql(field('text'))}`,
 		// Diary and friends' activity: one person's logs by watched day.
 		`CREATE INDEX IF NOT EXISTS ${INDEX_PREFIX}review_did_day ON ${review}
-		   (did, ${reviewWatchedDay(db)}, time_us, uri)`,
+		   (did, ${reviewWatchedDay(db)}, uri)`,
 		`CREATE INDEX IF NOT EXISTS ${INDEX_PREFIX}listItem_did_day ON ${listItem}
-		   (did, ${itemWatchedDay(db)}, time_us, uri)`,
+		   (did, ${itemWatchedDay(db)}, uri)`,
 		`CREATE INDEX IF NOT EXISTS ${INDEX_PREFIX}listItem_did_latest ON ${listItem}
 		   (did, ${itemLatestDay(db)})`,
 		// Profile films/stats and "has a review": one person's logs of each

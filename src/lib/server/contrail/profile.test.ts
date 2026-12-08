@@ -267,5 +267,159 @@ describe('profile liked', () => {
 		expect(seen.at(-1)).toBe(1);
 		expect(seen).not.toContain(999);
 		expect(sqls.at(-1)).toMatch(/LIMIT \? OFFSET \?/);
+
+describe('profile films against a plain model', () => {
+	type Log = {
+		uri: string;
+		type: string;
+		tmdbId: number;
+		watchedAt: string;
+		timeUs: number;
+		rating?: number;
+		releaseDate?: string;
+	};
+
+	it('matches for random histories, every sort and page', async () => {
+		let seed = 11;
+		const random = () => (seed = (seed * 1_664_525 + 1_013_904_223) % 2 ** 32) / 2 ** 32;
+		const pick = <T>(values: T[]) => values[Math.floor(random() * values.length)];
+		const day = (offset: number) => new Date(Date.UTC(2024, 0, 1) + offset * 86_400_000);
+		const logs: Log[] = [];
+		const reviewed = new Set<string>();
+		const plainMarkers: Array<Log & { key: string }> = [];
+		const watched = insert('list', ALICE, { name: 'Watched Movies', listType: 'watched' });
+		const watchlist = insert('list', ALICE, { name: 'Watchlist', listType: 'movie_watchlist' });
+		let time = 0;
+		const add = (collection: string, value: Record<string, unknown>) => {
+			const rkey = `t${String(++counter).padStart(6, '0')}`;
+			const uri = `at://${ALICE}/${collection}/${rkey}`;
+			// Same-time ties are common in imports.
+			time += random() < 0.3 ? 0 : 1;
+			sqlite
+				.prepare(
+					`INSERT INTO ${recordsTableName(collection)} (uri, did, rkey, cid, record, time_us, indexed_at)
+					 VALUES (?, ?, ?, 'cid', ?, ?, 0)`
+				)
+				.run(uri, ALICE, rkey, JSON.stringify(value), time);
+			return { uri, timeUs: time };
+		};
+		for (let i = 0; i < 300; i++) {
+			const tmdbId = 1 + Math.floor(random() * 40);
+			const type = tmdbId % 5 === 0 ? 'tv_show' : 'movie';
+			const key = `${type}:${tmdbId}`;
+			// Several logs on the same day, some at the same moment.
+			const when = day(Math.floor(random() * 60))
+				.toISOString()
+				.replace('T00', `T${pick(['00', '12'])}`);
+			const releaseDate =
+				random() < 0.2 ? undefined : `${1990 + (tmdbId % 30)}-01-01T00:00:00.000Z`;
+			const media = {
+				creativeWorkType: type,
+				identifiers: { tmdbId: String(tmdbId) },
+				title: `Film ${tmdbId}`,
+				...(releaseDate ? { releaseDate } : {})
+			};
+			const kind = random();
+			if (kind < 0.55) {
+				const rating = pick([0, 0, 1, 4, 7, 10]);
+				const { uri, timeUs } = add('review', { ...media, createdAt: when, rating });
+				reviewed.add(key);
+				logs.push({
+					uri,
+					type,
+					tmdbId,
+					watchedAt: when,
+					timeUs,
+					...(rating > 0 ? { rating } : {}),
+					releaseDate
+				});
+			} else if (kind < 0.85) {
+				const plain = random() < 0.4;
+				const addedAt = plain ? when : day(70).toISOString();
+				const { uri, timeUs } = add('listItem', {
+					...media,
+					listUri: watched,
+					addedAt,
+					...(plain && random() < 0.5 ? {} : { completedAt: when })
+				});
+				const log = { uri, type, tmdbId, watchedAt: when, timeUs, releaseDate };
+				if (plain) plainMarkers.push({ ...log, key });
+				else logs.push(log);
+			} else {
+				add('listItem', { ...media, listUri: watchlist, addedAt: when });
+			}
+		}
+		// Plain markers count only for titles without a review.
+		logs.push(...plainMarkers.filter((marker) => !reviewed.has(marker.key)));
+
+		const newestFirst = (a: Log, b: Log) =>
+			Date.parse(b.watchedAt) - Date.parse(a.watchedAt) ||
+			b.timeUs - a.timeUs ||
+			(b.uri < a.uri ? -1 : b.uri > a.uri ? 1 : 0);
+		const byFilm = new Map<string, Log[]>();
+		for (const log of logs) {
+			const key = `${log.type}:${log.tmdbId}`;
+			byFilm.set(key, [...(byFilm.get(key) ?? []), log]);
+		}
+		const films = [...byFilm.values()].map((film) => {
+			const sorted = [...film].sort(newestFirst);
+			const releases = film.flatMap((log) => (log.releaseDate ? [log.releaseDate] : []));
+			return {
+				type: sorted[0].type,
+				tmdbId: sorted[0].tmdbId,
+				watchedAt: sorted[0].watchedAt,
+				rating: sorted.find((log) => log.rating !== undefined)?.rating,
+				releaseDate: releases.sort().at(-1)
+			};
+		});
+		type Film = (typeof films)[number];
+		const tail = (a: Film, b: Film) =>
+			b.watchedAt.localeCompare(a.watchedAt) || a.type.localeCompare(b.type) || a.tmdbId - b.tmdbId;
+		const orders: Record<string, (a: Film, b: Film) => number> = {
+			date: tail,
+			rating: (a, b) =>
+				Number(a.rating === undefined) - Number(b.rating === undefined) ||
+				(b.rating ?? 0) - (a.rating ?? 0) ||
+				tail(a, b),
+			year: (a, b) =>
+				Number(a.releaseDate === undefined) - Number(b.releaseDate === undefined) ||
+				(b.releaseDate ?? '').localeCompare(a.releaseDate ?? '') ||
+				tail(a, b)
+		};
+
+		for (const [sort, order] of Object.entries(orders)) {
+			const expected = [...films].sort(order).map((film) => ({
+				tmdbId: film.tmdbId,
+				watchedAt: film.watchedAt,
+				...(film.rating !== undefined ? { rating: film.rating } : {}),
+				...(film.releaseDate ? { releaseDate: film.releaseDate } : {})
+			}));
+			const actual = [];
+			for (let cursor = 0; cursor < films.length; cursor += 7) {
+				const { body } = await call(profileFilmsResponse, {
+					actor: ALICE,
+					sort,
+					limit: '7',
+					cursor: String(cursor)
+				});
+				actual.push(
+					...body.items.map((item: Record<string, unknown>) => ({
+						tmdbId: item.tmdbId,
+						watchedAt: item.watchedAt,
+						...(item.rating !== undefined ? { rating: item.rating } : {}),
+						...(item.releaseDate ? { releaseDate: item.releaseDate } : {})
+					}))
+				);
+			}
+			expect(actual, sort).toEqual(expected);
+		}
+
+		const { body: stats } = await call(profileStatsResponse, { actor: ALICE, year: '2024' });
+		expect(stats).toEqual({
+			watched: films.length,
+			watchedThisYear: new Set(
+				logs.filter((log) => log.watchedAt.startsWith('2024')).map((l) => `${l.type}:${l.tmdbId}`)
+			).size
+		});
 	});
 });

@@ -67,10 +67,28 @@ const cases: Array<{
 	method: string;
 	params: Record<string, string | string[] | number>;
 }> = [
+	{ name: 'getProfile (heavy)', method: 'watch.atmo.getProfile', params: { actor: HEAVY } },
 	{
 		name: 'diary p1 (heavy)',
 		method: 'watch.atmo.review.listDiary',
 		params: { actor: HEAVY, limit: 50 }
+	},
+	{
+		// Film page: the heavy viewer's own logs and list items of one title.
+		name: 'film state: reviews (heavy viewer)',
+		method: 'watch.atmo.review.listRecords',
+		params: { actor: HEAVY, creativeWorkType: 'movie', identifiersTmdbId: '1', limit: 100 }
+	},
+	{
+		name: 'film state: list items (heavy viewer)',
+		method: 'watch.atmo.listItem.listRecords',
+		params: { actor: HEAVY, creativeWorkType: 'movie', identifiersTmdbId: '1', limit: 200 }
+	},
+	{
+		name: 'diary deep page (heavy)',
+		method: 'watch.atmo.review.listDiary',
+		// Keyset cursor at 2016-01-01 (julianday 2457388.5), years into the history.
+		params: { actor: HEAVY, limit: 50, cursor: btoa(JSON.stringify([2457388.5, 'at://~'])) }
 	},
 	{
 		name: 'diary p1 (light)',
@@ -194,6 +212,7 @@ async function main() {
 			min: number;
 			sqlMedian: number;
 			cpuMedian: number;
+			cpuMin: number;
 			statements: number;
 		}> = [];
 		for (const entry of cases) {
@@ -231,6 +250,7 @@ async function main() {
 				min: Math.min(...totals),
 				sqlMedian: median(sqlTotals),
 				cpuMedian: median(cpuTotals),
+				cpuMin: Math.min(...cpuTotals),
 				statements: last.length
 			});
 			if (args.plans) {
@@ -254,11 +274,11 @@ async function main() {
 		}
 		// In --direct mode SQLite runs in this process, so CPU time is the query's
 		// own cost and holds steady when the machine is busy.
-		console.log('\n| query | median ms | min ms | SQL ms | CPU ms | statements |');
-		console.log('| --- | ---: | ---: | ---: | ---: | ---: |');
+		console.log('\n| query | median ms | min ms | SQL ms | CPU ms | min CPU ms | statements |');
+		console.log('| --- | ---: | ---: | ---: | ---: | ---: | ---: |');
 		for (const row of results) {
 			console.log(
-				`| ${row.name} | ${row.median.toFixed(1)} | ${row.min.toFixed(1)} | ${row.sqlMedian.toFixed(1)} | ${row.cpuMedian.toFixed(1)} | ${row.statements} |`
+				`| ${row.name} | ${row.median.toFixed(1)} | ${row.min.toFixed(1)} | ${row.sqlMedian.toFixed(1)} | ${row.cpuMedian.toFixed(1)} | ${row.cpuMin.toFixed(1)} | ${row.statements} |`
 			);
 		}
 	} finally {
