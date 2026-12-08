@@ -37,7 +37,11 @@
 			{@const fullScore = star * 2}
 			{@const fill = hoverValue >= fullScore ? 100 : hoverValue === fullScore - 1 ? 50 : 0}
 			<span class={`rating-star relative block shrink-0 rounded-sm ${starClass}`}>
-				<Icon img={Star} class="size-full text-base-400 [&_path]:fill-white/10" />
+				<Icon
+					img={Star}
+					class="size-full text-base-400 [&_path]:fill-white/10"
+					strokeWidth={1.25}
+				/>
 
 				{#if fill > 0}
 					<span

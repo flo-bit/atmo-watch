@@ -144,7 +144,7 @@
 
 <div
 	data-testid="media-actions"
-	class="w-full overflow-hidden rounded-2xl border border-white/10 bg-black/25 text-white backdrop-blur-xl"
+	class="w-full overflow-hidden rounded-2xl border border-white/10 bg-black/25 text-white backdrop-blur-xl lg:bg-black/45"
 	aria-busy={waiting}
 >
 	<div

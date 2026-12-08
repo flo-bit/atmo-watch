@@ -7,7 +7,6 @@
 		title,
 		backdrop = null,
 		backdropVariant = 'backdrop',
-		align = 'center',
 		fallbackPoster = null,
 		logo = null,
 		href,
@@ -16,8 +15,6 @@
 		title: string;
 		backdrop?: MediaImage | null;
 		backdropVariant?: 'backdrop' | 'still';
-		/** `start` puts the title on the left of a wide content column on desktop. */
-		align?: 'center' | 'start';
 		fallbackPoster?: MediaImage | null;
 		logo?: MediaLogo | null;
 		href?: ResolvedPathname;
@@ -40,11 +37,6 @@
 	);
 	let titleLogoUrl = $derived(logoUrl(logo?.path, 'w500'));
 	let titleLogoOriginalUrl = $derived(logoUrl(logo?.path, 'original'));
-	let titleClass = $derived(
-		align === 'start'
-			? 'max-w-3xl px-4 text-center sm:px-8 md:pl-24 lg:max-w-4xl lg:pr-[20.5rem] lg:pl-12 lg:text-left'
-			: 'max-w-3xl px-4 text-center sm:px-8'
-	);
 </script>
 
 {#snippet titleContent()}
@@ -75,7 +67,7 @@
 				width={logo?.width}
 				height={logo?.height}
 				fetchpriority="high"
-				class={`media-page-wordmark mx-auto max-h-36 w-full max-w-[20rem] object-contain drop-shadow-[0_4px_16px_rgba(0,0,0,0.8)] sm:max-w-sm ${align === 'start' ? 'lg:mx-0 lg:max-h-32 lg:w-auto lg:object-left' : ''}`}
+				class="media-page-wordmark mx-auto max-h-36 w-full max-w-[20rem] object-contain drop-shadow-[0_4px_16px_rgba(0,0,0,0.8)] sm:max-w-sm"
 			/>
 		</picture>
 	{/if}
@@ -123,12 +115,12 @@
 	{#if href}
 		<a
 			{href}
-			class={`relative z-10 mx-auto block transition-opacity hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent-400 ${titleClass}`}
+			class="relative z-10 mx-auto block max-w-3xl px-4 text-center transition-opacity hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent-400 sm:px-8"
 		>
 			{@render titleContent()}
 		</a>
 	{:else}
-		<div class={`relative z-10 mx-auto ${titleClass}`}>
+		<div class="relative z-10 mx-auto max-w-3xl px-4 text-center sm:px-8">
 			{@render titleContent()}
 		</div>
 	{/if}
