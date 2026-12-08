@@ -7,7 +7,8 @@ import {
 	MAX_LIST_ITEMS,
 	planImport,
 	type ExistingState,
-	type FilmMatch
+	type FilmMatch,
+	type ImportListItem
 } from './plan';
 import { truncateBytes } from './text';
 import {
@@ -304,8 +305,8 @@ describe('re-runs and lists', () => {
 
 	it('does not add back films removed by hand after an import', async () => {
 		const { data, matches, first, keys } = await firstRun();
-		const liked = first.items.find((item) => item.kind === 'liked')!;
-		const watchlist = first.items.find((item) => item.kind === 'watchlist')!;
+		const liked = first.items.find((item) => item.kind === 'liked') as ImportListItem;
+		const watchlist = first.items.find((item) => item.kind === 'watchlist') as ImportListItem;
 		const removed = new Set([importRkey(liked), importRkey(watchlist)]);
 		// Everything else is still there.
 		const rest = first.items.filter((item) => item !== liked && item !== watchlist);

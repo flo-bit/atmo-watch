@@ -8,7 +8,7 @@ import type {
 	ImportListRef,
 	ImportReview
 } from './plan';
-import { importRkey, importedList, watchedAt } from './keys';
+import { importRkey, watchedAt } from './keys';
 import { truncateBytes } from './text';
 
 export { importRkey, importedList, tidDate, watchedAt } from './keys';

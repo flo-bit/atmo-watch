@@ -424,7 +424,7 @@ export function planImport(
 		const ids = new Set<string>();
 		// A list the import made before and the person deleted since stays deleted.
 		const deleted = !current && imported.has(importRkey({ kind: 'list', list }));
-		if (current) noteKnown(current.uri.slice(current.uri.lastIndexOf('/') + 1));
+		if (current) noteKnown(importRkey({ kind: 'list', list: ref }));
 		for (const film of films) {
 			const match = resolve(film);
 			if (!match || ids.has(String(match.tmdbId))) continue;
@@ -432,7 +432,7 @@ export function planImport(
 			const have = current?.items[String(match.tmdbId)];
 			if (have) {
 				order.push(have);
-				noteKnown(have.slice(have.lastIndexOf('/') + 1));
+				noteKnown(importRkey({ kind: 'listItem', list, tmdbId: match.tmdbId }));
 				continue;
 			}
 			if (deleted) {

@@ -103,6 +103,13 @@
 		});
 	});
 
+	// Each step starts at the top; the summary before it can be long.
+	let shownStep = '';
+	$effect(() => {
+		if (step.name !== shownStep && shownStep) window.scrollTo({ top: 0 });
+		shownStep = step.name;
+	});
+
 	function readJson<T>(key: string): T | null {
 		try {
 			const raw = localStorage.getItem(key);
@@ -216,17 +223,19 @@
 		saveChoices();
 	}
 
+	function withoutPick(key: string) {
+		return Object.fromEntries(Object.entries(picked).filter(([other]) => other !== key));
+	}
+
 	function skipFilm(key: string) {
-		const { [key]: _removed, ...rest } = picked;
-		picked = rest;
+		picked = withoutPick(key);
 		if (!skipped.includes(key)) skipped = [...skipped, key];
 		fixing = null;
 		saveChoices();
 	}
 
 	function undo(key: string) {
-		const { [key]: _removed, ...rest } = picked;
-		picked = rest;
+		picked = withoutPick(key);
 		skipped = skipped.filter((other) => other !== key);
 		saveChoices();
 	}
@@ -275,6 +284,7 @@
 			let result: Awaited<ReturnType<typeof importLetterboxdBatch>>;
 			try {
 				result = await importLetterboxdBatch(batch);
+				if (!result) throw new Error('No answer');
 			} catch (cause) {
 				pending = job;
 				step = { name: 'pick' };
