@@ -147,6 +147,21 @@ const cases: Array<{
 		params: { actors: follows.join(','), limit: 12 }
 	},
 	{
+		name: 'film friends (2,500, popular title)',
+		method: 'watch.atmo.review.listMediaFriends',
+		params: { actors: follows.join(','), creativeWorkType: 'movie', tmdbId: 2 }
+	},
+	{
+		name: 'film friends (2,500, rare title)',
+		method: 'watch.atmo.review.listMediaFriends',
+		params: { actors: follows.join(','), creativeWorkType: 'movie', tmdbId: 11_000 }
+	},
+	{
+		name: 'profile liked p1',
+		method: 'watch.atmo.listItem.getProfileLiked',
+		params: { actor: HEAVY, limit: 60 }
+	},
+	{
 		name: 'friends written reviews (2,500)',
 		method: 'watch.atmo.review.listWrittenByActors',
 		params: {

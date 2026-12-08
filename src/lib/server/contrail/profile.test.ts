@@ -267,6 +267,8 @@ describe('profile liked', () => {
 		expect(seen.at(-1)).toBe(1);
 		expect(seen).not.toContain(999);
 		expect(sqls.at(-1)).toMatch(/LIMIT \? OFFSET \?/);
+	});
+});
 
 describe('profile films against a plain model', () => {
 	type Log = {

@@ -324,6 +324,15 @@ describe('friends who logged a title', () => {
 		]);
 	});
 
+	it('matches TMDB ids stored as numbers or text, but not other spellings', async () => {
+		review(ALICE, '1', '2026-11-01T12:00:00.000Z', 8, { identifiers: { tmdbId: 7 } });
+		review(BOB, '7', '2026-11-02T12:00:00.000Z', 6);
+		review(CAROL, '07', '2026-11-03T12:00:00.000Z', 6);
+		expect(
+			(await queryMediaFriends(db, [ALICE, BOB, CAROL], 'movie', 7)).map((f) => f.did)
+		).toEqual([BOB, ALICE]);
+	});
+
 	it('keeps movies and shows with the same TMDB id apart and hides hidden accounts', async () => {
 		review(ALICE, '1', '2026-11-01T12:00:00.000Z', 8, { creativeWorkType: 'tv_show' });
 		review(BOB, '1', '2026-11-01T12:00:00.000Z', 8);
@@ -341,7 +350,12 @@ describe('friends who logged a title', () => {
 			.prepare(`EXPLAIN QUERY PLAN ${sql}`)
 			.all(...(bindings as string[]))
 			.map((row) => String((row as { detail: string }).detail));
-		expect(plan.some((line) => line.includes('idx_review_did'))).toBe(true);
+		// Per person and title, not each person's whole history.
+		expect(
+			plan.some((line) =>
+				line.includes('idx_watch_review_did_media (did=? AND <expr>=? AND <expr>=?)')
+			)
+		).toBe(true);
 		expect(plan.some((line) => /SCAN records_(review|listItem)\b(?! USING)/.test(line))).toBe(
 			false
 		);

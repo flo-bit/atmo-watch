@@ -343,8 +343,12 @@ export async function queryMediaFriends(
 	const listType = field('l', 'listType');
 	const listName = field('l', 'name');
 	const placeholders = (values: unknown[]) => values.map(() => '?').join(', ');
+	// The ID is stored as text or a number. `IN (text, number)` matches both
+	// and can use the TMDB ID indexes; the CAST keeps the exact old meaning.
 	const sameTitle = (alias: string) =>
-		`${field(alias, 'creativeWorkType')} = ? AND CAST(${field(alias, 'identifiers.tmdbId')} AS TEXT) = ?`;
+		`${field(alias, 'creativeWorkType')} = ?
+		 AND ${field(alias, 'identifiers.tmdbId')} IN (?, ?)
+		 AND CAST(${field(alias, 'identifiers.tmdbId')} AS TEXT) = ?`;
 
 	const result = await db
 		.prepare(
@@ -404,7 +408,11 @@ export async function queryMediaFriends(
 			JSON.stringify(actors),
 			creativeWorkType,
 			String(tmdbId),
+			tmdbId,
+			String(tmdbId),
 			creativeWorkType,
+			String(tmdbId),
+			tmdbId,
 			String(tmdbId),
 			...WATCHED_LIST_TYPES,
 			...WATCHED_LIST_NAMES
