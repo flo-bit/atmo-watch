@@ -8,12 +8,14 @@ import {
 	RateLimitedOr,
 	writeImportBatch
 } from './import.server';
-import { IMPORT_BATCH_SIZE, MATCH_BATCH_SIZE } from './plan';
+import { d1Ledger } from './ledger.server';
+import { IMPORT_BATCH_SIZE, MATCH_BATCH_SIZE, MAX_LIST_ITEMS, REMEMBER_BATCH_SIZE } from './plan';
 
 function requireSession() {
-	const { locals } = getRequestEvent();
+	const { locals, platform } = getRequestEvent();
 	if (!locals.client || !locals.did) error(401, 'Log in to import');
-	return { client: locals.client, did: locals.did };
+	const db = platform?.env.DB;
+	return { client: locals.client, did: locals.did, ledger: db ? d1Ledger(db) : undefined };
 }
 
 const filmSchema = v.object({
@@ -32,7 +34,6 @@ const mediaEntries = {
 	date: dateSchema
 };
 
-const MAX_LIST_ITEMS = 10_000;
 const listRefSchema = v.object({
 	name: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(100)),
 	date: dateSchema,
@@ -82,9 +83,9 @@ export const matchLetterboxdFilms = command(
 );
 
 export const loadImportState = command(async () => {
-	const { client, did } = requireSession();
+	const { client, did, ledger } = requireSession();
 	try {
-		return await loadExistingState(client, did);
+		return await loadExistingState(client, did, ledger);
 	} catch (cause) {
 		if (cause instanceof ImportError) error(cause.status, cause.message);
 		throw cause;
@@ -94,9 +95,9 @@ export const loadImportState = command(async () => {
 export const importLetterboxdBatch = command(
 	v.pipe(v.array(itemSchema), v.minLength(1), v.maxLength(IMPORT_BATCH_SIZE)),
 	async (items) => {
-		const { client, did } = requireSession();
+		const { client, did, ledger } = requireSession();
 		try {
-			return { ok: true as const, ...(await writeImportBatch(client, did, items)) };
+			return { ok: true as const, ...(await writeImportBatch(client, did, items, ledger)) };
 		} catch (cause) {
 			if (cause instanceof RateLimitedOr && cause.retryAfter !== undefined) {
 				return { ok: false as const, retryAfter: cause.retryAfter };
@@ -104,5 +105,16 @@ export const importLetterboxdBatch = command(
 			if (cause instanceof ImportError) error(cause.status, cause.message);
 			throw cause;
 		}
+	}
+);
+
+const RKEY = /^[234567abcdefghij][234567abcdefghijklmnopqrstuvwxyz]{12}$/;
+
+/** Remembers records an earlier import wrote (see `ImportPlan.known`). */
+export const rememberImported = command(
+	v.pipe(v.array(v.pipe(v.string(), v.regex(RKEY))), v.maxLength(REMEMBER_BATCH_SIZE)),
+	async (keys) => {
+		const { did, ledger } = requireSession();
+		await ledger?.add(did, keys);
 	}
 );

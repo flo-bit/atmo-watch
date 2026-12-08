@@ -16,6 +16,8 @@
 		class: className,
 		placeholder = 'Search movies and TV shows…',
 		inline = false,
+		initialQuery = '',
+		mediaTypes,
 		onSelect,
 		onReview = (item: MediaSummary) => reviewDialog.show(item),
 		onLoginRequired = () => loginDialog.show()
@@ -26,13 +28,18 @@
 		placeholder?: string;
 		/** Show results below the field in the page flow instead of as a floating dropdown. */
 		inline?: boolean;
+		/** Text the field starts with. */
+		initialQuery?: string;
+		/** Only offer these kinds of titles. */
+		mediaTypes?: MediaSummary['creativeWorkType'][];
 		/** Pick a title instead of opening its page; hides the review shortcut. */
 		onSelect?: (item: MediaSummary) => void;
 		onReview?: (item: MediaSummary) => void;
 		onLoginRequired?: () => void;
 	} = $props();
 
-	let query = $state('');
+	// svelte-ignore state_referenced_locally
+	let query = $state(initialQuery);
 	let results = $state<MediaSummary[]>([]);
 	let searching = $state(false);
 	let hasSearched = $state(false);
@@ -107,7 +114,9 @@
 			const items = (await response.json()) as MediaSummary[];
 			if (controller.signal.aborted || term !== query.trim()) return;
 
-			results = items;
+			results = mediaTypes
+				? items.filter((item) => mediaTypes.includes(item.creativeWorkType))
+				: items;
 			hasSearched = true;
 		} catch (cause) {
 			if (controller.signal.aborted) return;

@@ -1,16 +1,30 @@
 import { filmKey, type LetterboxdExport, type LetterboxdFilm } from './export';
+import { importRkey } from './keys';
+import { normalizeName, truncateBytes } from './text';
 
 export const FAVORITES_LIST = { name: 'Favorites', listType: 'favorites' } as const;
 
 export const MATCH_BATCH_SIZE = 20;
 /** applyWrites allows more, but small batches keep progress fine-grained and under PDS write limits. */
 export const IMPORT_BATCH_SIZE = 25;
+export const REMEMBER_BATCH_SIZE = 1000;
+/** The most films one imported list gets; `itemOrder` holds one URI per film. */
+export const MAX_LIST_ITEMS = 10_000;
+/** Lexicon limits, in UTF-8 bytes. */
+export const LIST_NAME_BYTES = 100;
+export const LIST_DESCRIPTION_BYTES = 500;
 
 /** A TMDB movie a Letterboxd film was matched to. */
 export type FilmMatch = {
 	tmdbId: number;
 	title: string;
 	posterUrl?: string;
+	/** Release year, when TMDB has one. */
+	year?: number;
+	/** Not the same title and year: a best guess worth a second look. */
+	doubtful?: true;
+	/** Picked by hand. */
+	manual?: true;
 };
 
 export type ImportReview = {
@@ -82,6 +96,8 @@ export type ExistingList = {
 	name: string;
 	listType?: string;
 	itemOrder?: string[];
+	/** It holds something other than films and shows (books, games…): never add films to it. */
+	otherMedia?: boolean;
 	/** tmdbId → item URI */
 	items: Record<string, string>;
 };
@@ -96,11 +112,32 @@ export type ExistingState = {
 	watchlist: string[];
 	/** tmdbIds already in the Liked list. */
 	liked?: string[];
-	/** The favourites list and lists without a list type. */
+	/** The favourites list and lists without a list type (or popfeed's `default`). */
 	lists?: ExistingList[];
+	/** Record keys of the person's reviews, lists and list items now. */
+	rkeys?: string[];
+	/**
+	 * Record keys an earlier import on this device wrote. Anything with one of
+	 * these keys that is gone now was removed by hand, so it stays removed.
+	 */
+	imported?: string[];
 };
 
-export type ListSummary = { name: string; added: number; total: number; existing: boolean };
+export type PreviewFilm = { tmdbId: number; title: string; posterUrl?: string };
+
+/** How many films of each kind the summary shows posters for. */
+const PREVIEW_SIZE = 8;
+
+export type ListSummary = {
+	name: string;
+	added: number;
+	total: number;
+	existing: boolean;
+	/** Films left out because the list is longer than `MAX_LIST_ITEMS`. */
+	capped: number;
+	/** A few of the films added, for posters. */
+	films: PreviewFilm[];
+};
 
 export type ImportPlan = {
 	items: ImportItem[];
@@ -112,15 +149,32 @@ export type ImportPlan = {
 		watchlist: number;
 		liked: number;
 		existing: number;
+		/** Imported before and removed by hand since: not added again. */
+		removed: number;
 	};
 	/** Favourites to add, or `skipped` when the person already has some. */
 	favorites: { added: number; skipped: boolean };
+	/** A few films of each kind, for posters. */
+	previews: Record<
+		'diary' | 'ratings' | 'watched' | 'watchlist' | 'liked' | 'favorites',
+		PreviewFilm[]
+	>;
 	/** Favourite film links that appear nowhere else in the export. */
 	unresolvedFavorites: string[];
 	/** Lists that get new films. */
 	lists: ListSummary[];
 	unmatched: LetterboxdFilm[];
+	/**
+	 * Record keys of things already here that an earlier import wrote (before
+	 * imports were remembered), so they can be remembered now.
+	 */
+	known: string[];
 };
+
+/** A list without a special purpose: untyped, or popfeed's `default`. */
+export function isPlainList(list: { listType?: string }) {
+	return !list.listType || list.listType === 'default';
+}
 
 export function reviewKey(tmdbId: number | string, date: string) {
 	return `${tmdbId}|${date.slice(0, 10)}`;
@@ -171,6 +225,7 @@ export function planImport(
 ): ImportPlan {
 	const items: ImportItem[] = [];
 	const unmatched = new Map<string, LetterboxdFilm>();
+
 	const reviews = new Set(existing.reviews);
 	const seenIn = {
 		watched: new Set(existing.watched),
@@ -185,8 +240,47 @@ export function planImport(
 		watched: 0,
 		watchlist: 0,
 		liked: 0,
-		existing: 0
+		existing: 0,
+		removed: 0
 	};
+	const previews: ImportPlan['previews'] = {
+		diary: [],
+		ratings: [],
+		watched: [],
+		watchlist: [],
+		liked: [],
+		favorites: []
+	};
+	function preview(kind: keyof ImportPlan['previews'], film: PreviewFilm) {
+		const list = previews[kind];
+		if (list.length >= PREVIEW_SIZE || list.some((other) => other.tmdbId === film.tmdbId)) return;
+		list.push({
+			tmdbId: film.tmdbId,
+			title: film.title,
+			...(film.posterUrl ? { posterUrl: film.posterUrl } : {})
+		});
+	}
+	const imported = new Set(existing.imported ?? []);
+	const present = new Set(existing.rkeys ?? []);
+	const known = new Set<string>();
+	/** Remembers `rkey` as imported when the record with that key is here. */
+	function noteKnown(rkey: string) {
+		if (present.has(rkey) && !imported.has(rkey)) known.add(rkey);
+	}
+
+	/**
+	 * Whether an earlier import already wrote this record: if it is gone, the
+	 * person removed it and it stays removed; if it is there (perhaps edited),
+	 * it is already imported.
+	 */
+	function wasRemoved(key: Parameters<typeof importRkey>[0]) {
+		if (imported.size === 0) return false;
+		const rkey = importRkey(key);
+		if (!imported.has(rkey)) return false;
+		if (present.has(rkey)) counts.existing++;
+		else counts.removed++;
+		return true;
+	}
 
 	function resolve(film: LetterboxdFilm) {
 		const key = filmKey(film);
@@ -203,9 +297,11 @@ export function planImport(
 		const key = reviewKey(item.tmdbId, item.date);
 		if (reviews.has(key)) {
 			counts.existing++;
+			noteKnown(importRkey(item));
 			return false;
 		}
 		reviews.add(key);
+		if (wasRemoved(item)) return false;
 		items.push(item);
 		if (item.text) counts.reviews++;
 		return true;
@@ -216,11 +312,14 @@ export function planImport(
 		const id = String(item.tmdbId);
 		if (seen.has(id)) {
 			counts.existing++;
+			noteKnown(importRkey(item));
 			return;
 		}
 		seen.add(id);
+		if (wasRemoved(item)) return;
 		items.push(item);
 		counts[item.kind]++;
+		preview(item.kind, item);
 	}
 
 	for (const log of data.logs) {
@@ -241,7 +340,10 @@ export function planImport(
 			text: log.review,
 			tags: log.tags
 		});
-		if (added) counts.diary++;
+		if (added) {
+			counts.diary++;
+			preview('diary', media);
+		}
 	}
 
 	const rated = new Set<string>();
@@ -262,7 +364,10 @@ export function planImport(
 			text: '',
 			tags: []
 		});
-		if (added) counts.ratings++;
+		if (added) {
+			counts.ratings++;
+			preview('ratings', match);
+		}
 	}
 
 	for (const entry of data.watched) {
@@ -317,6 +422,9 @@ export function planImport(
 		const entries: ImportListEntry[] = [];
 		const order: Array<string | number> = [];
 		const ids = new Set<string>();
+		// A list the import made before and the person deleted since stays deleted.
+		const deleted = !current && imported.has(importRkey({ kind: 'list', list }));
+		if (current) noteKnown(current.uri.slice(current.uri.lastIndexOf('/') + 1));
 		for (const film of films) {
 			const match = resolve(film);
 			if (!match || ids.has(String(match.tmdbId))) continue;
@@ -324,6 +432,15 @@ export function planImport(
 			const have = current?.items[String(match.tmdbId)];
 			if (have) {
 				order.push(have);
+				noteKnown(have.slice(have.lastIndexOf('/') + 1));
+				continue;
+			}
+			if (deleted) {
+				counts.removed++;
+				continue;
+			}
+			if (wasRemoved({ kind: 'listItem', list, tmdbId: match.tmdbId })) {
+				ids.delete(String(match.tmdbId));
 				continue;
 			}
 			order.push(match.tmdbId);
@@ -337,8 +454,8 @@ export function planImport(
 				note: film.note ?? ''
 			});
 		}
-		counts.existing += ids.size - entries.length;
-		if (entries.length === 0) return 0;
+		counts.existing += deleted ? 0 : ids.size - entries.length;
+		if (entries.length === 0) return entries;
 
 		const record: ImportListRecord = { kind: 'list', list, ...meta, itemOrder: order };
 		if (!current) {
@@ -351,7 +468,7 @@ export function planImport(
 			// An existing list without an order keeps having none.
 			items.push(...entries);
 		}
-		return entries.length;
+		return entries;
 	}
 
 	const favorites = { added: 0, skipped: false };
@@ -372,19 +489,25 @@ export function planImport(
 			favorites.added = addList({ ...FAVORITES_LIST, date: today }, data.favorites, current, {
 				description: '',
 				tags: []
-			});
+			}).length;
 		} else {
 			favorites.added = addList({ ...FAVORITES_LIST, date: today }, data.favorites, current, {
 				description: '',
 				tags: []
-			});
+			}).length;
+		}
+		if (favorites.added > 0) {
+			for (const film of data.favorites) {
+				const match = matches[filmKey(film)];
+				if (match && !skip.has(filmKey(film))) preview('favorites', match);
+			}
 		}
 	}
 
 	// Two Letterboxd lists with the same name become one list here.
 	const byName = new Map<string, (typeof data.lists)[number]>();
 	for (const list of data.lists) {
-		const key = list.name.trim().slice(0, 100);
+		const key = normalizeName(truncateBytes(list.name.trim(), LIST_NAME_BYTES));
 		const same = byName.get(key);
 		if (same) byName.set(key, { ...same, films: [...same.films, ...list.films] });
 		else byName.set(key, list);
@@ -392,16 +515,35 @@ export function planImport(
 
 	const lists: ListSummary[] = [];
 	for (const list of byName.values()) {
-		const name = list.name.slice(0, 100);
-		const current = existing.lists?.find(
-			(candidate) => !candidate.listType && candidate.name.trim() === name.trim()
-		);
-		const added = addList({ name, date: list.date }, list.films, current, {
-			description: list.description.slice(0, 500),
+		const name = truncateBytes(list.name.trim(), LIST_NAME_BYTES);
+		// The list an earlier import made (even if renamed since), else one with the same name.
+		const madeRkey = importRkey({ kind: 'list', list: { name, date: list.date } });
+		const current =
+			existing.lists?.find((candidate) => candidate.uri.endsWith(`/${madeRkey}`)) ??
+			existing.lists?.find(
+				(candidate) =>
+					isPlainList(candidate) &&
+					!candidate.otherMedia &&
+					normalizeName(candidate.name) === normalizeName(name)
+			);
+		const films = list.films.slice(0, MAX_LIST_ITEMS);
+		const entries = addList({ name, date: list.date }, films, current, {
+			description: truncateBytes(list.description, LIST_DESCRIPTION_BYTES),
 			tags: list.tags
 		});
-		if (added > 0) {
-			lists.push({ name, added, total: list.films.length, existing: Boolean(current) });
+		if (entries.length > 0) {
+			lists.push({
+				name,
+				added: entries.length,
+				total: films.length,
+				existing: Boolean(current),
+				capped: list.films.length - films.length,
+				films: entries.slice(0, 8).map(({ tmdbId, title, posterUrl }) => ({
+					tmdbId,
+					title,
+					...(posterUrl ? { posterUrl } : {})
+				}))
+			});
 		}
 	}
 
@@ -409,8 +551,10 @@ export function planImport(
 		items,
 		counts,
 		favorites,
+		previews,
 		unresolvedFavorites: data.unresolvedFavorites,
 		lists,
-		unmatched: [...unmatched.values()]
+		unmatched: [...unmatched.values()],
+		known: [...known]
 	};
 }

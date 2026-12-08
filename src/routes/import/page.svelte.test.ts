@@ -12,7 +12,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock('$lib/letterboxd/import.remote', () => ({
 	matchLetterboxdFilms: mocks.match,
 	loadImportState: mocks.state,
-	importLetterboxdBatch: mocks.batch
+	importLetterboxdBatch: mocks.batch,
+	rememberImported: vi.fn(async () => {})
 }));
 
 import ImportPage from './+page.svelte';
@@ -28,7 +29,11 @@ beforeEach(() => {
 		Object.fromEntries(
 			films.map((film) => [
 				`${film.name.toLocaleLowerCase('en-US')}|${film.year ?? ''}`,
-				film.name.startsWith('Zzyzx') ? null : { tmdbId: id++, title: film.name }
+				film.name.startsWith('Zzyzx')
+					? null
+					: film.name === 'Hancock'
+						? { tmdbId: id++, title: 'Hancock Park', doubtful: true }
+						: { tmdbId: id++, title: film.name }
 			])
 		)
 	);
@@ -63,17 +68,23 @@ it('summarizes the export, then imports it in batches', async () => {
 
 	await expect.element(page.getByText('5 diary entries')).toBeVisible();
 	await expect.element(page.getByText('2 reviews with text')).toBeVisible();
-	await expect.element(page.getByText('1 rating without a diary entry')).toBeVisible();
-	await expect.element(page.getByText('2 films marked as watched')).toBeVisible();
-	await expect.element(page.getByText('2 watchlist films')).toBeVisible();
-	await expect.element(page.getByText('1 film not found, will be skipped')).toBeVisible();
+	await expect.element(page.getByText('1 rating', { exact: true })).toBeVisible();
+	await expect.element(page.getByText('2 watched films')).toBeVisible();
+	await expect.element(page.getByText('2 films', { exact: true })).toBeVisible();
 	await expect.element(page.getByText('2 liked films')).toBeVisible();
-	await expect.element(page.getByText('3 favourite films')).toBeVisible();
-	await expect.element(page.getByText('List “Comfort films” with 3 films')).toBeVisible();
-	await expect.element(page.getByText(/1 favourite film not in the export/)).toBeVisible();
+	await expect.element(page.getByText('3 favourites')).toBeVisible();
+	await expect.element(page.getByText('Comfort films')).toBeVisible();
+	await expect.element(page.getByText('list, 3 films')).toBeVisible();
+	await expect.element(page.getByText(/1 favourite not in the export/)).toBeVisible();
+	// One film not found, one matched by a guess.
+	await expect.element(page.getByText('2 films to check')).toBeVisible();
+	await expect.element(page.getByText('Not found', { exact: true })).toBeVisible();
+	await expect.element(page.getByText('→ Hancock Park')).toBeVisible();
 
-	await page.getByRole('button', { name: 'Import' }).click();
+	await page.getByRole('button', { name: 'Import 18 entries' }).click();
 	await expect.element(page.getByText('Done. 20 entries imported.')).toBeVisible();
+	await expect.element(page.getByRole('link', { name: 'Diary' })).toBeVisible();
+	await expect.element(page.getByRole('link', { name: 'Lists' })).toBeVisible();
 	expect(written).toHaveLength(20);
 	expect(mocks.batch).toHaveBeenCalledTimes(2);
 	expect(localStorage.getItem('atmo-watch:letterboxd-import')).toBeNull();
@@ -83,7 +94,7 @@ it('offers to continue an import that stopped', async () => {
 	mocks.batch.mockRejectedValueOnce(new Error('offline'));
 	render(ImportPage, { data });
 	await pickFixture();
-	await page.getByRole('button', { name: 'Import' }).click();
+	await page.getByRole('button', { name: 'Import 18 entries' }).click();
 	await expect.element(page.getByText(/An import stopped at 0 of\s+20\./)).toBeVisible();
 
 	mocks.batch.mockImplementation(async (items: ImportItem[]) => ({
@@ -94,4 +105,50 @@ it('offers to continue an import that stopped', async () => {
 	}));
 	await page.getByRole('button', { name: 'Continue' }).click();
 	await expect.element(page.getByText('Done. 20 entries imported.')).toBeVisible();
+});
+
+it('lets a film be matched by hand or skipped', async () => {
+	const written: ImportItem[] = [];
+	mocks.batch.mockImplementation(async (items: ImportItem[]) => {
+		written.push(...items);
+		return { ok: true, written: items.length, skipped: 0, failed: 0 };
+	});
+	const realFetch = window.fetch;
+	vi.spyOn(window, 'fetch').mockImplementation(async (input, init) =>
+		String(input).startsWith('/api/search')
+			? new Response(
+					JSON.stringify([
+						{ tmdbId: 1, creativeWorkType: 'tv_show', title: 'Zzyzx Show', poster: null },
+						{
+							tmdbId: 4242,
+							creativeWorkType: 'movie',
+							title: 'Zzyzx',
+							poster: { source: 'tmdb', path: '/z.jpg' }
+						}
+					])
+				)
+			: realFetch(input, init)
+	);
+	render(ImportPage, { data });
+	await pickFixture();
+
+	await page.getByRole('button', { name: 'Find' }).click();
+	// Only films are offered.
+	await expect.element(page.getByText('Zzyzx', { exact: true })).toBeVisible();
+	expect(page.getByText('Zzyzx Show').elements()).toHaveLength(0);
+	await page.getByText('Zzyzx', { exact: true }).click();
+	await expect.element(page.getByText('→ Zzyzx')).toBeVisible();
+
+	// Skip the guessed match.
+	await page.getByRole('button', { name: 'Skip' }).click();
+	await expect.element(page.getByText('Skipped', { exact: true })).toBeVisible();
+
+	await page.getByRole('button', { name: /^Import \d+ entries$/ }).click();
+	await expect.element(page.getByText(/^Done\./)).toBeVisible();
+	expect(written.some((item) => 'tmdbId' in item && item.tmdbId === 4242)).toBe(true);
+	expect(written.some((item) => 'title' in item && item.title === 'Hancock Park')).toBe(false);
+	// The choices are kept for the next run.
+	expect(JSON.parse(localStorage.getItem('atmo-watch:letterboxd-matches')!)).toMatchObject({
+		'zzyzx unmatchable film|1888': { tmdbId: 4242, manual: true }
+	});
 });

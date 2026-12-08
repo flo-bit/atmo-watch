@@ -816,7 +816,7 @@ function normalizeTitle(value: string) {
 export async function findMovieByTitle(
 	title: string,
 	year: number | null
-): Promise<MediaSummary | null> {
+): Promise<(MediaSummary & { year: number | null; exact: boolean }) | null> {
 	const query = title.trim();
 	if (!query) return null;
 	const cache = getPublicDataCache(WEEK);
@@ -857,14 +857,17 @@ export async function findMovieByTitle(
 		match = any.find(sameTitle) ?? any[0];
 	}
 
-	return match
-		? {
-				tmdbId: match.id,
-				creativeWorkType: 'movie',
-				title: match.title,
-				poster: toTmdbImage(match.poster_path)
-			}
-		: null;
+	if (!match) return null;
+	const matchYear = yearOf(match.release_date);
+	return {
+		tmdbId: match.id,
+		creativeWorkType: 'movie',
+		title: match.title,
+		poster: toTmdbImage(match.poster_path),
+		year: matchYear,
+		// Same title and (within a year) the same year; anything else is a best guess.
+		exact: sameTitle(match) && (!year || (matchYear !== null && Math.abs(matchYear - year) <= 1))
+	};
 }
 
 export async function getDetails(
