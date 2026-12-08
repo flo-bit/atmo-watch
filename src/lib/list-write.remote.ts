@@ -30,6 +30,7 @@ import {
 	type MediaListState,
 	type StateReview
 } from '$lib/server/media-state';
+import { findOrCreateList, oldestFirst } from '$lib/server/find-or-create-list';
 import { getReviewRecordMetadata } from '$lib/tmdb.server';
 
 const LIST_COLLECTION = 'social.popfeed.feed.list';
@@ -227,6 +228,10 @@ function toStoredListItems(records: RepoRecord[], did: Did) {
 			}
 		];
 	});
+}
+
+async function loadOwnLists(client: Client, did: Did) {
+	return toStoredLists(await loadRepoRecords(client, did, LIST_COLLECTION), did);
 }
 
 async function loadMediaListItems(did: Did, media: v.InferOutput<typeof mediaIdentitySchema>) {
@@ -545,16 +550,20 @@ export const setWatchedStatus = command(setWatchedSchema, async ({ media, watche
 		}
 		await deleteListItems(client, did, matchingItems);
 	} else if (matchingItems.length === 0) {
-		const list =
-			watchedLists.find((candidate) => candidate.listType === 'watched') ??
-			watchedLists[0] ??
-			(await createList(
-				client,
-				did,
-				defaultWatchedListName(media.creativeWorkType),
-				'',
-				'watched'
-			));
+		const list = await findOrCreateList({
+			known: lists,
+			load: () => loadOwnLists(client, did),
+			pick: (candidates) => {
+				const watchedLists = oldestFirst(
+					candidates.filter((candidate) => isWatchedList(candidate, media.creativeWorkType))
+				);
+				return (
+					watchedLists.find((candidate) => candidate.listType === 'watched') ?? watchedLists[0]
+				);
+			},
+			create: () =>
+				createList(client, did, defaultWatchedListName(media.creativeWorkType), '', 'watched')
+		});
 		await createListItem(client, did, list, media, await prepareListItem(client, media));
 	}
 
@@ -583,7 +592,12 @@ async function setSpecialListStatus(
 
 	if (selected && matchingItems.length === 0) {
 		const prepared = await prepareListItem(client, media);
-		const list = pick(lists) ?? (await createList(client, did, create.name, '', create.listType));
+		const list = await findOrCreateList({
+			known: lists,
+			load: () => loadOwnLists(client, did),
+			pick: (candidates) => pick(oldestFirst(candidates)),
+			create: () => createList(client, did, create.name, '', create.listType)
+		});
 		await createListItem(client, did, list, media, prepared);
 	} else if (!selected && matchingItems.length > 0) {
 		await deleteListItems(client, did, matchingItems);
@@ -606,12 +620,17 @@ export const setWatchlistStatus = command(setStatusSchema, ({ media, selected })
 	)
 );
 
-/** The person's Liked list (`listType: "liked"`), created on first use. */
+/**
+ * The person's Liked list (`listType: "liked"`), created on first use. With
+ * several (two tabs, a heart pressed during an import), the oldest.
+ */
 async function ensureLikedList(client: Client, did: Did, lists?: StoredList[]) {
-	const own = lists ?? toStoredLists(await loadRepoRecords(client, did, LIST_COLLECTION), did);
-	return (
-		own.find(isLikedList) ?? (await createList(client, did, LIKED_LIST_NAME, '', LIKED_LIST_TYPE))
-	);
+	return findOrCreateList({
+		known: lists,
+		load: () => loadOwnLists(client, did),
+		pick: (candidates) => oldestFirst(candidates).find(isLikedList),
+		create: () => createList(client, did, LIKED_LIST_NAME, '', LIKED_LIST_TYPE)
+	});
 }
 
 /**
@@ -678,7 +697,13 @@ export const saveFavorites = command(saveFavoritesSchema, async ({ items }) => {
 			listType: typeof listValue.listType === 'string' ? listValue.listType : FAVORITES_LIST_TYPE
 		};
 	} else {
-		list = await createList(client, did, FAVORITES_LIST_NAME, '', FAVORITES_LIST_TYPE, true);
+		// The favourites are the newest favorites list (`pickFavoritesList`, as on the profile).
+		list = await findOrCreateList({
+			load: () => loadOwnLists(client, did),
+			pick: (candidates) =>
+				pickFavoritesList(candidates.map((candidate) => ({ ...candidate, value: candidate }))),
+			create: () => createList(client, did, FAVORITES_LIST_NAME, '', FAVORITES_LIST_TYPE, true)
+		});
 		const created = await client.get('com.atproto.repo.getRecord', {
 			params: {
 				repo: did,

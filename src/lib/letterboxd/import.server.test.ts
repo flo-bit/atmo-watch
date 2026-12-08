@@ -169,6 +169,110 @@ function fakePds(options: {
 	return { client: client as unknown as Client, lists, items, puts };
 }
 
+describe('lists the import adds to', () => {
+	const list = (rkey: string, value: Record<string, unknown>) => ({
+		uri: `at://${did}/social.popfeed.feed.list/${rkey}`,
+		cid: 'c',
+		value: { $type: 'social.popfeed.feed.list', ...value }
+	});
+
+	it('uses the oldest Liked list when there are two, and creates no third', async () => {
+		const added: string[] = [];
+		const { client } = fakeClient({
+			records: {
+				'social.popfeed.feed.list': [
+					list('3kzzz', { name: 'Liked', listType: 'liked' }),
+					list('3kaaa', { name: 'Liked', listType: 'liked' })
+				]
+			},
+			applyWrites: ({ input }) => {
+				for (const write of input!.writes as unknown as { value: { listUri: string } }[]) {
+					added.push(write.value.listUri);
+				}
+				return { ok: true, status: 200, data: { results: [] } };
+			}
+		});
+		await writeImportBatch(client, did, [{ ...watched, kind: 'liked' }]);
+		expect(added).toEqual([`at://${did}/social.popfeed.feed.list/3kaaa`]);
+		expect(mocks.authenticatedPost).not.toHaveBeenCalled();
+	});
+
+	it('reads the lists again before creating one, so a list made meanwhile is used', async () => {
+		let reads = 0;
+		const added: string[] = [];
+		const client = {
+			get: vi.fn(async (_method: string, { params }: { params: Record<string, string> }) => {
+				if (params.collection !== 'social.popfeed.feed.list') {
+					return { ok: true, data: { records: [] } };
+				}
+				reads++;
+				// Made by a heart pressed in another tab after the first read.
+				return {
+					ok: true,
+					data: {
+						records: reads === 1 ? [] : [list('3kheart', { name: 'Liked', listType: 'liked' })]
+					}
+				};
+			}),
+			post: vi.fn(
+				async (
+					_method: string,
+					{ input }: { input: { writes: { value: { listUri: string } }[] } }
+				) => {
+					added.push(...input.writes.map((write) => write.value.listUri));
+					return { ok: true, data: { results: [] } };
+				}
+			)
+		} as unknown as Client;
+		await writeImportBatch(client, did, [{ ...watched, kind: 'liked' }]);
+		expect(mocks.authenticatedPost).not.toHaveBeenCalled();
+		expect(added).toEqual([`at://${did}/social.popfeed.feed.list/3kheart`]);
+	});
+
+	it('finds popfeed default lists and marks lists holding books', async () => {
+		const { client } = fakeClient({
+			records: {
+				'social.popfeed.feed.list': [
+					list('3kdef', { name: 'Comfort', listType: 'default' }),
+					list('3kbook', { name: 'Reads' }),
+					list('3kwl', { name: 'Later', listType: 'movie_watchlist' })
+				],
+				'social.popfeed.feed.listItem': [
+					{
+						uri: `at://${did}/social.popfeed.feed.listItem/3kb1`,
+						cid: 'c',
+						value: {
+							listUri: `at://${did}/social.popfeed.feed.list/3kbook`,
+							creativeWorkType: 'book',
+							identifiers: { isbn13: '1' }
+						}
+					}
+				]
+			}
+		});
+		const ledger = { load: vi.fn(async () => ['3kold']), add: vi.fn() };
+		const state = await loadExistingState(client, did, ledger);
+		expect(state.lists).toEqual([
+			expect.objectContaining({ name: 'Comfort', listType: 'default' }),
+			expect.objectContaining({ name: 'Reads', otherMedia: true })
+		]);
+		expect(state.imported).toEqual(['3kold']);
+		expect(state.rkeys).toEqual(expect.arrayContaining(['3kdef', '3kbook', '3kwl', '3kb1']));
+	});
+
+	it('remembers what a batch wrote', async () => {
+		const { client } = fakeClient({
+			records: {
+				'social.popfeed.feed.list': [list('3kw', { name: 'Watched Movies', listType: 'watched' })]
+			},
+			applyWrites: () => ({ ok: true, status: 200, data: { results: [] } })
+		});
+		const ledger = { load: vi.fn(), add: vi.fn(async () => {}) };
+		await writeImportBatch(client, did, [review, watched], ledger);
+		expect(ledger.add).toHaveBeenCalledWith(did, [importRkey(review), importRkey(watched)]);
+	});
+});
+
 describe('writeImportBatch', () => {
 	it('writes one applyWrites call into the existing watched list and notifies the index', async () => {
 		const { client, calls } = fakeClient({
@@ -576,12 +680,13 @@ describe('loadExistingState', () => {
 				]
 			}
 		});
-		expect(await loadExistingState(client, did)).toEqual({
+		expect(await loadExistingState(client, did)).toMatchObject({
 			reviews: ['603|2024-02-10'],
 			watched: ['129'],
 			watchlist: ['346'],
 			liked: [],
-			lists: []
+			lists: [],
+			imported: []
 		});
 	});
 
