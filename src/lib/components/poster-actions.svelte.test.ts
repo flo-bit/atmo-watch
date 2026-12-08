@@ -45,8 +45,12 @@ it('loads state for visible posters in one request and toggles optimistically', 
 
 	const like = page.getByRole('button', { name: 'Like' }).first();
 	await expect.element(like).toBeEnabled();
+	// Posters that come into view together share one request.
 	expect(remote.loadPosterStatesFor).toHaveBeenCalledTimes(1);
-	expect(remote.loadPosterStatesFor.mock.calls[0][0]).toHaveLength(2);
+	expect(remote.loadPosterStatesFor.mock.calls[0][0]).toEqual([
+		{ creativeWorkType: 'movie', tmdbId: 348 },
+		{ creativeWorkType: 'movie', tmdbId: 1 }
+	]);
 	await expect
 		.element(page.getByRole('button', { name: 'Like' }).nth(1))
 		.toHaveAttribute('aria-pressed', 'true');
@@ -54,6 +58,7 @@ it('loads state for visible posters in one request and toggles optimistically', 
 	await page.getByRole('link', { name: 'Alien' }).hover();
 	await like.click();
 	await expect.element(like).toHaveAttribute('aria-pressed', 'true');
+	await expect.poll(() => lists.setLikedStatus.mock.calls.length).toBe(1);
 	expect(lists.setLikedStatus).toHaveBeenCalledWith({
 		media: { creativeWorkType: 'movie', tmdbId: 348, title: 'Alien' },
 		liked: true
