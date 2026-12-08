@@ -11,6 +11,7 @@
 	import type { ReviewCardModel } from '$lib/types';
 	import { cn, slugify, toMediaRouteKind } from '$lib/utils';
 	import Avatar from './Avatar.svelte';
+	import PosterActions from './PosterActions.svelte';
 	import PosterPlaceholder from './PosterPlaceholder.svelte';
 	import Rating from './Rating.svelte';
 
@@ -138,26 +139,30 @@
 	)}
 >
 	{#if showItem}
-		<a
-			href={itemUrl}
-			aria-label={review.media.title}
-			class="block aspect-2/3 w-16 shrink-0 self-start overflow-hidden rounded-md border border-white/10 bg-base-900 transition-opacity hover:opacity-75 sm:w-20"
-		>
-			{#if imageUrl}
-				<img
-					src={imageUrl}
-					alt={`Poster for ${review.media.title}`}
-					class="size-full object-cover"
-					loading="lazy"
-				/>
-			{:else}
-				<PosterPlaceholder
-					title={review.media.title}
-					year={review.media.year}
-					class="p-1 text-[10px] leading-tight"
-				/>
-			{/if}
-		</a>
+		<!-- A small poster: only "More" on hover, the full sheet on long-press. -->
+		<PosterActions item={review.media} variant="more" class="w-16 shrink-0 self-start sm:w-20">
+			<a
+				href={itemUrl}
+				aria-label={review.media.title}
+				class="block aspect-2/3 w-full overflow-hidden rounded-md border border-white/10 bg-base-900 transition-opacity hover:opacity-75"
+			>
+				{#if imageUrl}
+					<img
+						src={imageUrl}
+						alt={`Poster for ${review.media.title}`}
+						class="size-full object-cover"
+						loading="lazy"
+						draggable="false"
+					/>
+				{:else}
+					<PosterPlaceholder
+						title={review.media.title}
+						year={review.media.year}
+						class="p-1 text-[10px] leading-tight"
+					/>
+				{/if}
+			</a>
+		</PosterActions>
 	{/if}
 
 	<div class={cn('min-w-0 flex-1 py-0.5', compact && 'flex flex-col')}>

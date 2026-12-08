@@ -4,6 +4,8 @@ import { render } from 'vitest-browser-svelte';
 import { posterSheet, posterStates, DIARY_HINT } from '../poster-state.svelte';
 import ItemCard from './ItemCard.svelte';
 import ItemsGrid from './ItemsGrid.svelte';
+import PosterActions from './PosterActions.svelte';
+import { createRawSnippet } from 'svelte';
 import '../../routes/layout.css';
 
 const lists = vi.hoisted(() => ({
@@ -133,4 +135,20 @@ it('opens the sheet on a long press, not on a tap', async () => {
 	const click = new MouseEvent('click', { bubbles: true, cancelable: true });
 	page.getByRole('link', { name: 'Alien' }).element().dispatchEvent(click);
 	expect(click.defaultPrevented).toBe(true);
+});
+
+it('gives small posters only the "More" button, which opens the sheet', async () => {
+	posterStates.setViewer('did:plc:me');
+	render(PosterActions, {
+		item,
+		variant: 'more',
+		children: createRawSnippet(() => ({ render: () => '<a href="/movie/348">Alien</a>' }))
+	});
+	const more = page.getByRole('button', { name: 'Quick actions for Alien' });
+	await expect.element(more).toBeInTheDocument();
+	expect(page.getByRole('button', { name: 'Like' }).elements()).toHaveLength(0);
+	await more.click();
+	expect(posterSheet.open).toBe(true);
+	// It needs no state of its own; the sheet loads it.
+	expect(remote.loadPosterStatesFor).not.toHaveBeenCalled();
 });

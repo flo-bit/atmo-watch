@@ -12,6 +12,7 @@
 	import { posterUrl } from '$lib/images';
 	import { mediaKey, slugify, toMediaRouteKind } from '$lib/utils';
 	import FriendActivityCard from './FriendActivityCard.svelte';
+	import PosterActions from '$lib/components/PosterActions.svelte';
 
 	let {
 		data
@@ -177,24 +178,27 @@
 				<!-- eslint-enable svelte/no-navigation-without-resolve -->
 				<HorizontalScroller class="mt-4 gap-3 pb-1" label="Your watchlist">
 					{#each watchlist as item (mediaKey(item))}
-						<a
-							href={mediaUrl(item)}
-							aria-label={item.title}
-							class="block w-24 shrink-0 snap-start overflow-hidden rounded-md border border-base-800 bg-base-900/50 transition-opacity hover:opacity-75 sm:w-28"
-						>
-							<span class="block aspect-2/3">
-								{#if item.poster}
-									<img
-										src={posterUrl(item.poster, 'w185')}
-										alt=""
-										class="size-full object-cover"
-										loading="lazy"
-									/>
-								{:else}
-									<PosterPlaceholder title={item.title} year={item.year} />
-								{/if}
-							</span>
-						</a>
+						<PosterActions {item} class="w-24 shrink-0 snap-start sm:w-28">
+							<a
+								href={mediaUrl(item)}
+								aria-label={item.title}
+								class="block overflow-hidden rounded-md border border-base-800 bg-base-900/50 transition-opacity hover:opacity-75"
+							>
+								<span class="block aspect-2/3">
+									{#if item.poster}
+										<img
+											src={posterUrl(item.poster, 'w185')}
+											alt=""
+											class="size-full object-cover"
+											loading="lazy"
+											draggable="false"
+										/>
+									{:else}
+										<PosterPlaceholder title={item.title} year={item.year} />
+									{/if}
+								</span>
+							</a>
+						</PosterActions>
 					{/each}
 				</HorizontalScroller>
 			</section>
