@@ -134,6 +134,30 @@ it('opens login for every action when signed out', async () => {
 	}
 });
 
+it('dims the controls until the first state load, without changing their size', async () => {
+	const { rerender } = render(MediaActions, { item, did: 'did:plc:me', loading: true });
+	const panel = page.getByTestId('media-actions');
+	await expect.element(panel).toHaveAttribute('aria-busy', 'true');
+	const loadingHeight = panel.element().getBoundingClientRect().height;
+
+	await rerender({ loading: false, state: empty });
+	await expect.element(panel).toHaveAttribute('aria-busy', 'false');
+	expect(panel.element().getBoundingClientRect().height).toBe(loadingHeight);
+});
+
+it('offers a retry when the state could not be loaded', async () => {
+	const onRefresh = vi.fn().mockResolvedValue(undefined);
+	render(MediaActions, {
+		item,
+		did: 'did:plc:me',
+		stateError: 'Could not load your lists.',
+		onRefresh
+	});
+	await expect.element(page.getByRole('alert')).toHaveTextContent('Could not load your lists.');
+	await page.getByRole('button', { name: 'retry' }).click();
+	expect(onRefresh).toHaveBeenCalledTimes(1);
+});
+
 it('fits a 390px screen', async () => {
 	render(MediaActions, {
 		item,
@@ -142,5 +166,9 @@ it('fits a 390px screen', async () => {
 		state: empty
 	});
 	await expect.element(page.getByRole('button', { name: 'Log', exact: true })).toBeVisible();
+	await expect.element(page.getByRole('button', { name: 'add to list' })).toBeVisible();
+	await expect
+		.element(page.getByRole('button', { name: 'Play the trailer for Alien' }))
+		.toBeVisible();
 	expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
 });

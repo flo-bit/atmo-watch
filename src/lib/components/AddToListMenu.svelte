@@ -2,7 +2,6 @@
 	import { DropdownMenu } from 'bits-ui';
 	import { Icon } from '@atmo-dev/kit';
 	import { BookmarkPlus, LoaderCircle, Check, Plus } from '@sketchyicons/svelte';
-	import ActionTooltip from './ActionTooltip.svelte';
 	import { posterUrl } from '$lib/images';
 	import { createListDialog } from '$lib/list.svelte';
 	import { toggleListMembership, type MediaListState } from '$lib/list-write.remote';
@@ -23,19 +22,17 @@
 		loading = false,
 		stateError = '',
 		onStateChange = () => {},
-		onRefresh = async () => {},
-		compact = false
+		onRefresh = async () => {}
 	}: {
 		item: MediaSummary;
 		did: string | null;
-		variant?: 'icon' | 'action';
+		/** `row` is a quiet text row for the film page's action panel. */
+		variant?: 'icon' | 'row';
 		state?: MediaListState | null;
 		loading?: boolean;
 		stateError?: string;
 		onStateChange?: (state: MediaListState) => void;
 		onRefresh?: () => Promise<void>;
-		/** A smaller, icon-only action. */
-		compact?: boolean;
 	} = $props();
 	let open = $state(false);
 	let lists = $derived<ListOption[]>(mediaState?.lists ?? []);
@@ -101,28 +98,19 @@
 
 <DropdownMenu.Root bind:open onOpenChange={handleOpenChange}>
 	<DropdownMenu.Trigger
-		title={variant === 'action' ? undefined : 'Add to list'}
-		class={variant === 'action'
-			? 'group relative flex min-w-0 flex-col items-center gap-2 rounded-xl px-1 py-2 text-center text-white transition-colors hover:text-accent-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70 lg:gap-0 lg:p-0'
+		title={variant === 'row' ? undefined : 'Add to list'}
+		class={variant === 'row'
+			? 'flex h-11 min-w-0 flex-1 items-center justify-center gap-1.5 text-xs font-medium text-base-300 transition-colors hover:bg-white/5 hover:text-white focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white/70 data-[state=open]:bg-white/5 data-[state=open]:text-white'
 			: 'inline-flex size-9 items-center justify-center rounded-full border border-white/15 bg-white/[0.07] text-white backdrop-blur-sm transition-colors hover:bg-white/[0.12] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70 data-[state=open]:bg-white/[0.12]'}
 	>
-		<span
-			class={variant === 'action'
-				? `inline-flex items-center justify-center rounded-full border border-white/10 bg-white/10 text-white shadow-lg shadow-black/10 backdrop-blur-sm transition-colors group-hover:bg-white/15 group-data-[state=open]:bg-white/15 ${compact ? 'mt-0.5 size-9 lg:mt-0 lg:size-8' : 'size-10 lg:size-9'}`
-				: 'contents'}
-		>
-			<Icon
-				img={BookmarkPlus}
-				class={variant === 'action' ? 'size-4' : 'size-4 text-accent-400'}
-				strokeWidth={1.8}
-				aria-hidden="true"
-			/>
-		</span>
-		{#if variant === 'action'}
-			<span class={compact ? 'sr-only' : 'text-xs leading-4 font-medium text-base-200 lg:sr-only'}
-				>add to list</span
-			>
-			<ActionTooltip label="add to list" />
+		<Icon
+			img={BookmarkPlus}
+			class={variant === 'row' ? 'size-4' : 'size-4 text-accent-400'}
+			strokeWidth={1.8}
+			aria-hidden="true"
+		/>
+		{#if variant === 'row'}
+			add to list
 		{:else}
 			<span class="sr-only">Add to list</span>
 		{/if}
@@ -131,11 +119,11 @@
 	<DropdownMenu.Portal>
 		<DropdownMenu.Content
 			side="bottom"
-			align={variant === 'action' ? 'center' : 'end'}
+			align={variant === 'row' ? 'start' : 'end'}
 			sideOffset={8}
 			avoidCollisions={false}
 			loop={true}
-			class="z-100 w-64 max-w-[calc(100vw-2rem)] rounded-xl border border-white/10 bg-base-950/95 p-1.5 text-white shadow-2xl shadow-black/50 backdrop-blur-xl outline-none"
+			class="z-100 w-60 max-w-[calc(100vw-2rem)] rounded-xl border border-white/10 bg-base-950/95 p-1.5 text-white shadow-2xl shadow-black/50 backdrop-blur-xl outline-none"
 		>
 			<DropdownMenu.Group aria-label="Your lists">
 				<DropdownMenu.GroupHeading class="px-2.5 py-2 text-xs font-semibold text-base-400">

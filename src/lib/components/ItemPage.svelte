@@ -301,12 +301,15 @@
 			backdrop={data.item.backdrop}
 			fallbackPoster={data.item.poster}
 			logo={data.logo}
+			align="start"
 		/>
 
-		<div class="mx-auto w-full max-w-4xl px-4 sm:px-8 md:pl-24 lg:px-8">
-			<div class="mx-auto max-w-3xl min-w-0 text-center">
+		<div
+			class="mx-auto w-full max-w-4xl px-4 sm:px-8 md:pl-24 lg:grid lg:grid-cols-[minmax(0,1fr)_15rem] lg:items-start lg:gap-x-10 lg:px-12"
+		>
+			<div class="mx-auto max-w-3xl min-w-0 text-center lg:mx-0 lg:text-left">
 				<div
-					class="mt-4 flex flex-wrap items-center justify-center gap-x-2 gap-y-1.5 text-xs font-medium text-base-200 lg:text-sm"
+					class="mt-4 flex flex-wrap items-center justify-center gap-x-2 gap-y-1.5 text-xs font-medium text-base-200 lg:justify-start lg:text-sm"
 				>
 					{#each mediaFacts as fact, index (fact)}
 						{#if index > 0}
@@ -330,7 +333,7 @@
 				{/if}
 
 				<MediaRatings
-					class="mt-5 lg:mt-4"
+					class="mt-5 lg:mt-4 lg:items-start"
 					summary={data.ratingSummary}
 					friendsScore={friendsData?.score ?? null}
 					friendsCount={friendsData?.ratingCount ?? 0}
@@ -342,35 +345,36 @@
 					{tmdbUrl}
 				/>
 
-				<div class="mt-7 flex flex-col items-center lg:mt-5">
-					<MediaActions
-						item={data.item}
-						did={data.did}
-						trailerUrl={data.trailer_url}
-						state={listState}
-						loading={listStateLoading}
-						stateError={listStateError}
-						onStateChange={(nextState) => (listState = nextState)}
-						onRefresh={refreshListState}
-					/>
-				</div>
-
 				{#if data.item.overview}
-					<div class="mt-7 hidden max-w-3xl text-left lg:mt-5 lg:block">
+					<div class="hidden lg:mt-5 lg:block">
 						<p class="text-sm leading-6 text-base-100">{data.item.overview}</p>
 					</div>
 				{/if}
 			</div>
+
+			<!-- Beside the title on desktop: pulled up over the backdrop's fade. -->
+			<aside
+				class={`mx-auto mt-6 w-full max-w-sm ${data.item.backdrop || data.item.poster ? 'lg:-mt-20' : 'lg:-mt-12'}`}
+				aria-label="Your activity"
+			>
+				<MediaActions
+					item={data.item}
+					did={data.did}
+					trailerUrl={data.trailer_url}
+					state={listState}
+					loading={listStateLoading}
+					stateError={listStateError}
+					onStateChange={(nextState) => (listState = nextState)}
+					onRefresh={refreshListState}
+				/>
+			</aside>
 		</div>
 	</section>
 
 	<Container class="relative z-10 pb-12">
 		<div class="px-4">
 			{#if data.item.overview}
-				<section
-					aria-label="Overview"
-					class="border-t border-white/10 pt-6 text-sm text-white lg:hidden"
-				>
+				<section aria-label="Overview" class="pt-6 text-sm text-white lg:hidden">
 					<p class="leading-6 text-base-200 sm:text-base sm:leading-7">{data.item.overview}</p>
 				</section>
 			{/if}
