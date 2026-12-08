@@ -181,7 +181,7 @@
 		</div>
 
 		<div
-			class="mx-4 flex flex-col items-center gap-2 border-t border-white/10 pt-4 pb-3"
+			class={`mx-4 flex flex-col items-center gap-2 border-t border-white/10 pt-4 ${rating > 0 ? 'pb-3' : 'pb-4'}`}
 			aria-busy={ratingSaving}
 		>
 			<RatingInput
@@ -190,8 +190,8 @@
 				disabled={waiting || ratingSaving}
 				starClass="size-10 lg:size-8"
 			/>
-			<p class="flex h-4 items-center gap-1.5 text-xs leading-none text-base-400">
-				{#if rating > 0}
+			{#if rating > 0}
+				<p class="flex h-4 items-center gap-1.5 text-xs leading-none text-base-400">
 					<span>rated <span class="font-semibold text-white tabular-nums">{ratingLabel}</span></span
 					>
 					<span aria-hidden="true">·</span>
@@ -204,10 +204,8 @@
 					>
 						clear
 					</button>
-				{:else}
-					rate
-				{/if}
-			</p>
+				</p>
+			{/if}
 		</div>
 	</div>
 

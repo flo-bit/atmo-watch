@@ -108,7 +108,10 @@ it('rates with half stars, clears, and opens the log with the rating', async () 
 	expect(onStateChange.mock.calls[0][0]).toMatchObject({ rating: 7, watched: true });
 	await expect.poll(() => onRefresh.mock.calls.length).toBe(1);
 
+	// Unrated shows only the stars; the rating line appears once there is one.
+	await expect.element(page.getByText('rated')).not.toBeInTheDocument();
 	await rerender({ state: { ...empty, watched: true, rating: 7, diaryEntries: 1 } });
+	await expect.element(page.getByText('rated 3.5')).toBeVisible();
 	await page.getByRole('button', { name: 'Clear rating' }).click();
 	await expect.poll(() => reviews.rateMedia.mock.calls.length).toBe(2);
 	expect(reviews.rateMedia.mock.calls[1][0].rating).toBe(0);
