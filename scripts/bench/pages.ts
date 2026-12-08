@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 /**
- * Times public page loads end to end against a running local dev server
- * (`corepack pnpm dev`) after `seed.ts`.
+ * Times public page loads end to end against running local dev servers
+ * (`corepack pnpm dev`) after `seed.ts`. With two origins (e.g. main and a
+ * branch, each with its own `.wrangler` state) requests alternate, so a busy
+ * machine slows both alike.
  *
- *   node scripts/bench/pages.ts [origin] [--runs 5]
+ *   node scripts/bench/pages.ts http://127.0.0.1:5173 [http://127.0.0.1:5174] [--runs 5]
  */
 import { parseArgs } from 'node:util';
 import { heavyDid } from './accounts.ts';
@@ -12,7 +14,7 @@ const { values: args, positionals } = parseArgs({
 	allowPositionals: true,
 	options: { runs: { type: 'string', default: '5' } }
 });
-const origin = positionals[0] ?? 'http://127.0.0.1:5173';
+const origins = positionals.length ? positionals : ['http://127.0.0.1:5173'];
 const RUNS = Number(args.runs);
 const heavy = heavyDid(0);
 
@@ -25,19 +27,28 @@ const pages = [
 	['home (signed out)', `/`]
 ];
 
-console.log('| page | median ms | min ms |');
-console.log('| --- | ---: | ---: |');
+async function time(url: string) {
+	const start = performance.now();
+	const response = await fetch(url);
+	await response.arrayBuffer();
+	if (!response.ok) throw new Error(`${url}: ${response.status}`);
+	return performance.now() - start;
+}
+
+const median = (values: number[]) =>
+	[...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
+
+console.log(`| page | ${origins.map((origin) => `${origin} median / min ms`).join(' | ')} |`);
+console.log(`| --- | ${origins.map(() => '---:').join(' | ')} |`);
 for (const [name, path] of pages) {
-	const times: number[] = [];
-	for (let run = 0; run <= RUNS; run++) {
-		const start = performance.now();
-		const response = await fetch(origin + path);
-		await response.arrayBuffer();
-		if (!response.ok) throw new Error(`${path}: ${response.status}`);
-		// The first load compiles the route and warms caches.
-		if (run > 0) times.push(performance.now() - start);
+	const times = origins.map(() => [] as number[]);
+	// The first load compiles the route and warms caches.
+	for (const origin of origins) await time(origin + path);
+	for (let run = 0; run < RUNS; run++) {
+		for (const [index, origin] of origins.entries()) times[index].push(await time(origin + path));
 	}
-	times.sort((a, b) => a - b);
-	const median = times[Math.floor(times.length / 2)];
-	console.log(`| ${name} | ${median.toFixed(0)} | ${times[0].toFixed(0)} |`);
+	const cells = times.map(
+		(values) => `${median(values).toFixed(0)} / ${Math.min(...values).toFixed(0)}`
+	);
+	console.log(`| ${name} | ${cells.join(' | ')} |`);
 }

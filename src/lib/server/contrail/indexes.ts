@@ -44,8 +44,10 @@ export function itemWatchedDay(db: Database, alias?: string) {
 }
 
 const INDEX_PREFIX = 'idx_watch_';
-/** Named by `listWrittenByActors`. */
+/** Named by `listWrittenByActors` and friends' activity. */
 export const WRITTEN_REVIEWS_INDEX = `${INDEX_PREFIX}review_did_written`;
+export const REVIEW_DAY_INDEX = `${INDEX_PREFIX}review_did_day`;
+export const ITEM_LATEST_INDEX = `${INDEX_PREFIX}listItem_did_latest`;
 
 /** Non-empty `text` after trimming, as `listWrittenRecords` defines it. */
 export function hasTextSql(text: string) {
@@ -78,11 +80,11 @@ export function watchIndexStatements(db: Database) {
 		`CREATE INDEX IF NOT EXISTS ${WRITTEN_REVIEWS_INDEX} ON ${review}
 		   (did, time_us DESC, uri) WHERE ${hasTextSql(field('text'))}`,
 		// Diary and friends' activity: one person's logs by watched day.
-		`CREATE INDEX IF NOT EXISTS ${INDEX_PREFIX}review_did_day ON ${review}
+		`CREATE INDEX IF NOT EXISTS ${REVIEW_DAY_INDEX} ON ${review}
 		   (did, ${reviewWatchedDay(db)}, uri)`,
 		`CREATE INDEX IF NOT EXISTS ${INDEX_PREFIX}listItem_did_day ON ${listItem}
 		   (did, ${itemWatchedDay(db)}, uri)`,
-		`CREATE INDEX IF NOT EXISTS ${INDEX_PREFIX}listItem_did_latest ON ${listItem}
+		`CREATE INDEX IF NOT EXISTS ${ITEM_LATEST_INDEX} ON ${listItem}
 		   (did, ${itemLatestDay(db)})`,
 		// Profile films/stats and "has a review": one person's logs of each
 		// title, with the fields those queries read, so SQLite answers from the

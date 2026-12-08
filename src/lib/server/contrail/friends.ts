@@ -5,7 +5,14 @@ import {
 	type ContrailConfig,
 	type Database
 } from '@atmo-dev/contrail';
-import { WRITTEN_REVIEWS_INDEX, hasTextSql, itemLatestDay, reviewWatchedDay } from './indexes';
+import {
+	ITEM_LATEST_INDEX,
+	REVIEW_DAY_INDEX,
+	WRITTEN_REVIEWS_INDEX,
+	hasTextSql,
+	itemLatestDay,
+	reviewWatchedDay
+} from './indexes';
 import { latestFirst } from './ratings';
 import {
 	WATCHED_LIST_NAMES,
@@ -144,8 +151,12 @@ async function activityRows(db: Database, actors: string[], limit: number, since
 	const actorsJson = JSON.stringify(actors);
 	// Index-backed prefilters: a review's day, and an upper bound on an item's.
 	const from = since === null ? null : since - SAME_MOMENT_DAYS;
+	// The window is narrow, so read it through the day indexes, named: with
+	// some statistics the planner would read everyone's whole history instead.
 	const reviewWindow = from === null ? '' : `AND ${reviewWatchedDay(db, 'r')} >= ?`;
 	const itemWindow = from === null ? '' : `AND ${itemLatestDay(db, 'li')} >= ?`;
+	const reviewIndex = from === null ? '' : `INDEXED BY ${REVIEW_DAY_INDEX}`;
+	const itemIndex = from === null ? '' : `INDEXED BY ${ITEM_LATEST_INDEX}`;
 	const dayWindow = from === null ? '' : `AND julianday(watched_at) >= ?`;
 	const windowBindings = from === null ? [] : [from];
 
@@ -159,7 +170,7 @@ async function activityRows(db: Database, actors: string[], limit: number, since
 			               THEN ${rating} END AS rating,
 			          CASE WHEN ${field('r', 'isRevisit')} = 1 THEN 1 ELSE 0 END AS is_revisit,
 			          CASE WHEN ${hasTextSql(field('r', 'text'))} THEN 1 ELSE 0 END AS has_text
-			     FROM ${recordsTableName('review')} r
+			     FROM ${recordsTableName('review')} r ${reviewIndex}
 			    WHERE r.did IN (SELECT did FROM actors) AND ${mediaConditions(db, 'r')}
 			      ${reviewWindow}
 			   UNION ALL
@@ -173,7 +184,7 @@ async function activityRows(db: Database, actors: string[], limit: number, since
 			               THEN ${addedAt}
 			               ELSE COALESCE(${completedAt}, ${addedAt}) END AS watched_at,
 			          NULL AS rating, 0 AS is_revisit, 0 AS has_text
-			     FROM ${recordsTableName('listItem')} li
+			     FROM ${recordsTableName('listItem')} li ${itemIndex}
 			     JOIN ${recordsTableName('list')} l
 			       ON l.uri = ${field('li', 'listUri')} AND l.did = li.did AND l.record IS NOT NULL
 			    WHERE li.did IN (SELECT did FROM actors) AND ${mediaConditions(db, 'li')}

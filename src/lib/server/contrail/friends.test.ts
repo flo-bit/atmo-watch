@@ -8,6 +8,7 @@ import {
 	readActors,
 	writtenByActorsSource
 } from './friends';
+import { watchIndexStatements } from './indexes';
 
 const ALICE = 'did:plc:alice';
 const BOB = 'did:plc:bob';
@@ -36,6 +37,7 @@ beforeEach(() => {
 			time_us INTEGER, indexed_at INTEGER)`);
 		sqlite.exec(`CREATE INDEX idx_${collection}_did ON ${recordsTableName(collection)}(did)`);
 	}
+	for (const statement of watchIndexStatements(db)) sqlite.exec(statement);
 	sqlite.exec(`CREATE TABLE moderation_hidden (
 		subject TEXT NOT NULL, kind TEXT NOT NULL, cid TEXT NOT NULL DEFAULT '',
 		starts_at INTEGER, exp INTEGER)`);
@@ -217,8 +219,8 @@ describe('friends activity', () => {
 			.prepare(`EXPLAIN QUERY PLAN ${sql}`)
 			.all(...(bindings as string[]))
 			.map((row) => String((row as { detail: string }).detail));
-		expect(plan.some((line) => line.includes('idx_review_did'))).toBe(true);
-		expect(plan.some((line) => line.includes('idx_listItem_did'))).toBe(true);
+		expect(plan.some((line) => line.includes('idx_watch_review_did_day (did=?'))).toBe(true);
+		expect(plan.some((line) => line.includes('idx_watch_listItem_did_latest (did=?'))).toBe(true);
 		expect(plan.some((line) => /SCAN records_(review|listItem)\b(?! USING)/.test(line))).toBe(
 			false
 		);
