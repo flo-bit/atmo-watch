@@ -24,7 +24,7 @@ import {
  * (`reviewWatchedDay`, `itemWatchedDay`), or SQLite cannot use them.
  */
 export const INDEX_VERSION = '1';
-const META_KEY = 'watch_indexes_version';
+export const INDEX_META_KEY = 'watch_indexes_version';
 
 /** `julianday` of a review's watched time (`createdAt`). */
 export function reviewWatchedDay(db: Database, alias?: string) {
@@ -110,7 +110,7 @@ async function existingWatchIndexes(db: Database) {
 }
 
 export const applyWatchIndexes: SchemaModule = async (db) => {
-	if ((await getMeta(db, META_KEY)) === INDEX_VERSION) return;
+	if ((await getMeta(db, INDEX_META_KEY)) === INDEX_VERSION) return;
 	const statements = watchIndexStatements(db);
 	const wanted = new Set(statements.map(indexName));
 	for (const name of await existingWatchIndexes(db)) {
@@ -120,7 +120,7 @@ export const applyWatchIndexes: SchemaModule = async (db) => {
 	// New indexes have no planner statistics until the next scheduled
 	// `PRAGMA optimize`; without them SQLite may pick a worse index.
 	await optimizeDatabase(db);
-	await setMeta(db, META_KEY, INDEX_VERSION);
+	await setMeta(db, INDEX_META_KEY, INDEX_VERSION);
 };
 
 /** Removes Watch's indexes (benchmark baselines and tests). */
@@ -128,5 +128,5 @@ export async function dropWatchIndexes(db: Database) {
 	for (const name of await existingWatchIndexes(db)) {
 		await db.prepare(`DROP INDEX IF EXISTS ${name}`).run();
 	}
-	await db.prepare(`DELETE FROM _contrail_meta WHERE key = ?`).bind(META_KEY).run();
+	await db.prepare(`DELETE FROM _contrail_meta WHERE key = ?`).bind(INDEX_META_KEY).run();
 }

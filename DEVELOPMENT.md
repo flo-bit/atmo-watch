@@ -87,6 +87,23 @@ pnpm exec vitest run --project server
 
 The SQL tests use Node's built-in SQLite, including query-plan assertions for identifier index usage.
 
+### Query performance
+
+Watch's own queries (diary, profile films/stats/watchlist, friends' activity) read one person's history at a time. Contrail's `queryable` fields only index single JSON fields across everyone, so `src/lib/server/contrail/indexes.ts` adds per-person indexes (`idx_watch_*`). `ensureInit` applies them right after `contrail.init`, once per database (tracked by `watch_indexes_version` in `_contrail_meta`), then runs `PRAGMA optimize` so the planner has statistics for them. Query expressions must match the index expressions exactly; use the helpers exported there. `indexes.test.ts` checks that the queries' plans use them.
+
+To measure on a large local dataset (5 imported-scale accounts with 5,000 reviews, 3,000 watched items, 500 watchlist and 300 liked items, plus 2,000 light accounts and 2,500 follows):
+
+```sh
+node scripts/bench/seed.ts              # local Wrangler D1 only; ~10 min. --clear removes it
+node scripts/bench/bench.ts --direct    # per-query timings on a copy of the local D1 file
+node scripts/bench/bench.ts --plans     # through the local D1 binding, with EXPLAIN QUERY PLAN
+node scripts/bench/pages.ts http://127.0.0.1:5173   # page loads against `pnpm dev`
+```
+
+Synthetic accounts use `did:plc:bench…` DIDs. `BENCH_NO_INDEXES=1` measures without Watch's indexes. CPU time in `--direct` mode is the steadiest number on a busy machine.
+
+Median CPU per query for the heaviest account, before → after (2026-12-08): friends' activity over 2,500 follows 2,778 → 70 ms, profile stats 371 → 32 ms, profile films 317 → 67 ms (page 50: 269 → 96 ms), diary 281 → 24 ms (deep page 125 → 21 ms), profile reviews tab 26 → 7 ms. Top rated (≈90 ms, all recent reviews, cached six hours) is unchanged. Wall times through the local D1 proxy are several times higher; local D1 runs one statement at a time, so a page's parallel queries queue.
+
 ## Cloudflare deployment
 
 The web app uses `@sveltejs/adapter-cloudflare` and [`wrangler.jsonc`](wrangler.jsonc), with `ORIGIN` set to `https://atmo.watch`.
@@ -122,6 +139,19 @@ The root `wrangler.jsonc` retains `atmo-watch-contrail-g20261026` (`93dbdac8-57a
 Production cutover completed on 2026-11-01 using the existing D1, with no backfill. The legacy `api.atmo.watch` Worker now has **no database binding or cron**: GET/HEAD requests redirect to the same path on `atmo.watch`, and mutations return 410. Its redirect source/config and cutover metadata are archived alongside the pre-upgrade database export outside the repository.
 
 Do not roll an old Worker back onto an upgraded database. For rollback, restore the backup to a separate database and bind the old Worker to that copy.
+
+### Creating Watch's indexes on production
+
+The first request after deploying a new `INDEX_VERSION` creates the `idx_watch_*` indexes inline. On the production D1 that can take a while and holds up that request, so create them before merging (merging deploys). They only add indexes; the running version works with them and may use them:
+
+```sh
+node scripts/watch-indexes-sql.ts > /tmp/watch-indexes.sql   # prints SQL, touches nothing
+pnpm exec wrangler d1 execute DB --remote --file /tmp/watch-indexes.sql
+pnpm exec wrangler d1 execute DB --remote --command "SELECT name FROM sqlite_master WHERE name LIKE 'idx_watch_%'"
+# then merge (or `pnpm deploy`)
+```
+
+The file ends by recording the index version, so the deployed Worker skips its own index step. No backfill or data change is needed. The indexes cost roughly 0.45 KB per review or list item (≈37 MB on the 80,000-record benchmark). To undo, drop the `idx_watch_*` indexes and delete the `watch_indexes_version` key; a deployed Worker recreates them on its next cold start.
 
 ### Fresh databases and ingestion recovery
 
