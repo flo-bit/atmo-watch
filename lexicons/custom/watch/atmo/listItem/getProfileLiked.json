@@ -1,0 +1,43 @@
+{
+  "lexicon": 1,
+  "id": "watch.atmo.listItem.getProfileLiked",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "One person's liked titles, newest first, one entry per title.",
+      "parameters": {
+        "type": "params",
+        "required": ["actor"],
+        "properties": {
+          "actor": { "type": "string", "format": "did" },
+          "limit": { "type": "integer", "minimum": 1, "maximum": 100, "default": 60 },
+          "cursor": { "type": "string" }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["items"],
+          "properties": {
+            "items": { "type": "array", "items": { "type": "ref", "ref": "#item" } },
+            "cursor": { "type": "string" }
+          }
+        }
+      }
+    },
+    "item": {
+      "type": "object",
+      "required": ["creativeWorkType", "tmdbId", "title", "addedAt"],
+      "properties": {
+        "creativeWorkType": { "type": "string", "knownValues": ["movie", "tv_show"] },
+            "tmdbId": { "type": "integer", "minimum": 1 },
+            "title": { "type": "string" },
+            "posterUrl": { "type": "string" },
+            "posterCid": { "type": "string", "description": "CID of the poster blob on the record, if any." },
+            "releaseDate": { "type": "string" },
+        "addedAt": { "type": "string" }
+      }
+    }
+  }
+}

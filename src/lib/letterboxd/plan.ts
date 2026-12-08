@@ -49,13 +49,16 @@ export type ImportListRef = {
 	uri?: string;
 };
 
-/** Creates a list, or sets the order of an existing one that gets new films. */
+/** Creates a list, or adds the new films to the order of an existing one. */
 export type ImportListRecord = {
 	kind: 'list';
 	list: ImportListRef;
 	description: string;
 	tags: string[];
-	/** Item URIs, or the TMDB id of an item this import creates. */
+	/**
+	 * The films in Letterboxd's order: item URIs, or the TMDB id of an item
+	 * this import creates.
+	 */
 	itemOrder: Array<string | number>;
 };
 
@@ -302,7 +305,7 @@ export function planImport(
 
 	/**
 	 * Adds the films a list is missing. A new list gets the films in order;
-	 * an existing one keeps its order and gets the new films at the end.
+	 * an existing one keeps its order (see `writeImportBatch`).
 	 */
 	function addList(
 		ref: ImportListRef,
@@ -337,15 +340,12 @@ export function planImport(
 		counts.existing += ids.size - entries.length;
 		if (entries.length === 0) return 0;
 
-		if (!current) {
-			items.push({ kind: 'list', list, ...meta, itemOrder: order });
-		} else if (current.itemOrder?.length) {
-			const itemOrder = [...current.itemOrder, ...entries.map((entry) => entry.tmdbId)];
-			items.push({ kind: 'list', list, ...meta, itemOrder });
-		} else if (Object.keys(current.items).length === 0) {
+		// The import reads an existing list's order again when it writes, and
+		// adds the new films to it then; an existing list without an order keeps
+		// having none.
+		if (!current || current.itemOrder?.length || Object.keys(current.items).length === 0) {
 			items.push({ kind: 'list', list, ...meta, itemOrder: order });
 		}
-		// An existing list without an order keeps having none.
 		items.push(...entries);
 		return entries.length;
 	}
@@ -354,14 +354,21 @@ export function planImport(
 	if (data.favorites.length > 0) {
 		const current = existing.lists?.find((list) => list.listType === FAVORITES_LIST.listType);
 		const have = Object.keys(current?.items ?? {});
-		if (have.length > 0) {
-			// Already the same films (a re-run): nothing to say. Otherwise keep theirs.
-			const same = data.favorites.every((film) => {
+		const wanted = new Set(
+			data.favorites.flatMap((film) => {
 				const match = matches[filmKey(film)];
-				return !match || have.includes(String(match.tmdbId));
+				return match ? [String(match.tmdbId)] : [];
+			})
+		);
+		if (have.length > 0 && !have.every((id) => wanted.has(id))) {
+			// They have favourites of their own: keep them.
+			favorites.skipped = true;
+		} else if (current && have.length > 0) {
+			// Some of these favourites already (an interrupted import): add the rest.
+			favorites.added = addList({ ...FAVORITES_LIST, date: today }, data.favorites, current, {
+				description: '',
+				tags: []
 			});
-			if (same) counts.existing += data.favorites.length;
-			else favorites.skipped = true;
 		} else {
 			favorites.added = addList({ ...FAVORITES_LIST, date: today }, data.favorites, current, {
 				description: '',

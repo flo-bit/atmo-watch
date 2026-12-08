@@ -5,6 +5,7 @@ import { activityResponse, writtenByActorsSource } from './server/contrail/frien
 import {
 	profileFilmsResponse,
 	profileStatsResponse,
+	profileLikedResponse,
 	profileWatchlistResponse
 } from './server/contrail/profile';
 import { ratingSummaryResponse, topRatedResponse } from './server/contrail/ratings';
@@ -167,7 +168,8 @@ export const config: ContrailConfig = {
 				addedAt: { type: 'range' }
 			},
 			queries: {
-				getProfileWatchlist: profileWatchlistResponse
+				getProfileWatchlist: profileWatchlistResponse,
+				getProfileLiked: profileLikedResponse
 			},
 			references: {
 				list: {

@@ -7,6 +7,7 @@ import { getDialect, recordsTableName, visibleRecordSql, type Database } from '@
  */
 
 import { PROFILE_FILM_SORTS, type ProfileFilmSort } from '../../profile';
+import { LIKED_LIST_TYPE } from '../../liked';
 import { latestFirst } from './ratings';
 
 const MAX_LIMIT = 100;
@@ -286,6 +287,48 @@ export async function profileWatchlistResponse(db: Database, params: URLSearchPa
 			  LIMIT ? OFFSET ?`
 		)
 		.bind(...watchlists.bindings(actor), actor, page.limit, page.offset)
+		.all<WatchlistRow>();
+
+	const total = result.results[0]?.total ?? 0;
+	return Response.json({
+		items: result.results.map((row) => ({ ...toMedia(row), addedAt: row.added_at ?? '' })),
+		...nextCursor(page.offset, page.limit, total)
+	});
+}
+
+/** `watch.atmo.listItem.getProfileLiked`: one person's liked titles, newest first, paged. */
+export async function profileLikedResponse(db: Database, params: URLSearchParams) {
+	const actor = readActor(params);
+	const page = readPage(params);
+	if (!actor) return invalid('actor must be a DID');
+	if (!page) return invalid('Invalid limit or cursor');
+
+	const dialect = getDialect(db);
+	const listUri = dialect.jsonExtract('li.record', 'listUri');
+	const addedAt = dialect.jsonExtract('li.record', 'addedAt');
+	const lists = listUris(db, [LIKED_LIST_TYPE], []);
+	const result = await db
+		.prepare(
+			`WITH lists AS (${lists.sql}),
+			 items AS (
+			   SELECT li.uri, ${mediaColumns(db, 'li')}, ${addedAt} AS added_at
+			     FROM ${recordsTableName('listItem')} li
+			    WHERE li.did = ? AND ${mediaConditions(db, 'li')}
+			      AND ${listUri} IN (SELECT uri FROM lists)
+			 ),
+			 ranked AS (
+			   SELECT items.*, ROW_NUMBER() OVER (
+			            PARTITION BY creative_work_type, tmdb_id ORDER BY added_at DESC, uri ASC
+			          ) AS film_rank
+			     FROM items
+			 )
+			 SELECT ranked.*, COUNT(*) OVER () AS total
+			   FROM ranked
+			  WHERE film_rank = 1
+			  ORDER BY added_at DESC, uri ASC
+			  LIMIT ? OFFSET ?`
+		)
+		.bind(...lists.bindings(actor), actor, page.limit, page.offset)
 		.all<WatchlistRow>();
 
 	const total = result.results[0]?.total ?? 0;

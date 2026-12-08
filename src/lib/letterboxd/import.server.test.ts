@@ -2,12 +2,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
 	contrailPost: vi.fn(),
+	contrailGet: vi.fn(),
 	authenticatedPost: vi.fn(),
 	metadata: vi.fn()
 }));
 vi.mock('$lib/contrail-client.server', () => ({
 	contrail: {
 		post: mocks.contrailPost,
+		get: mocks.contrailGet,
 		authenticated: () => ({ post: mocks.authenticatedPost })
 	}
 }));
@@ -19,7 +21,7 @@ vi.mock('$lib/tmdb.server', () => ({
 import type { Client } from '@atcute/client';
 import { loadExistingState, retryAfterSeconds, writeImportBatch } from './import.server';
 import type { ImportItem } from './plan';
-import { importRkey } from './records';
+import { importListItemUri, importRkey } from './records';
 
 const did = 'did:plc:viewer';
 const listUri = `at://${did}/social.popfeed.feed.list/3kwatched`;
@@ -79,7 +81,93 @@ beforeEach(() => {
 		backdrop: null
 	}));
 	mocks.contrailPost.mockResolvedValue({ ok: true, data: { indexed: 1, deleted: 0 } });
+	mocks.contrailGet.mockResolvedValue({ ok: true, data: { records: [] } });
 });
+
+/** Index contents for `watch.atmo.listItem.listRecords`, by list URI. */
+function indexItems(byList: Record<string, { uri: string; tmdbId: string; type?: string }[]>) {
+	mocks.contrailGet.mockImplementation(
+		async (_method: string, { params }: { params: { listUri: string } }) => ({
+			ok: true,
+			data: {
+				records: (byList[params.listUri] ?? []).map((item) => ({
+					uri: item.uri,
+					value: {
+						creativeWorkType: item.type ?? 'movie',
+						identifiers: { tmdbId: item.tmdbId }
+					}
+				}))
+			}
+		})
+	);
+}
+
+/**
+ * A PDS with list records (by rkey) that answers getRecord, putRecord (with
+ * swapRecord) and applyWrites, and keeps the records it is given.
+ */
+function fakePds(options: {
+	lists: Record<string, Record<string, unknown>>;
+	items?: Set<string>;
+	/** Changes a list right before the given putRecord attempt (1-based). */
+	changeBefore?: { attempt: number; rkey: string; value: Record<string, unknown> };
+}) {
+	const lists = new Map(
+		Object.entries(options.lists).map(([rkey, value], index) => [
+			rkey,
+			{ value, cid: `cid-${index}-0` }
+		])
+	);
+	const items = options.items ?? new Set<string>();
+	const puts: { rkey: string; swapRecord?: string; record: Record<string, unknown> }[] = [];
+	let putAttempts = 0;
+	const client = {
+		get: vi.fn(async (method: string, { params }: { params: Record<string, string> }) => {
+			if (method === 'com.atproto.repo.listRecords') {
+				const records =
+					params.collection === 'social.popfeed.feed.list'
+						? [...lists].map(([rkey, { value, cid }]) => ({
+								uri: `at://${did}/social.popfeed.feed.list/${rkey}`,
+								cid,
+								value: { $type: 'social.popfeed.feed.list', ...value }
+							}))
+						: [];
+				return { ok: true, data: { records } };
+			}
+			if (params.collection === 'social.popfeed.feed.list') {
+				const list = lists.get(params.rkey);
+				return list
+					? { ok: true, data: { cid: list.cid, value: list.value } }
+					: { ok: false, status: 400, data: { error: 'RecordNotFound' } };
+			}
+			return items.has(params.rkey)
+				? { ok: true, data: {} }
+				: { ok: false, status: 400, data: { error: 'RecordNotFound' } };
+		}),
+		post: vi.fn(async (method: string, { input }: { input: Record<string, unknown> }) => {
+			if (method === 'com.atproto.repo.applyWrites') {
+				for (const write of input.writes as { collection: string; rkey: string }[]) {
+					if (write.collection === 'social.popfeed.feed.listItem') items.add(write.rkey);
+				}
+				return { ok: true, data: { results: [] } };
+			}
+			putAttempts++;
+			const change = options.changeBefore;
+			if (change && change.attempt === putAttempts) {
+				lists.set(change.rkey, { value: change.value, cid: `cid-changed-${putAttempts}` });
+			}
+			const put = input as (typeof puts)[number];
+			puts.push(put);
+			const list = lists.get(put.rkey)!;
+			if (put.swapRecord !== list.cid) {
+				return { ok: false, status: 400, data: { error: 'InvalidSwap' } };
+			}
+			lists.set(put.rkey, { value: put.record, cid: `cid-put-${putAttempts}` });
+			return { ok: true, data: {} };
+		})
+	};
+	return { client: client as unknown as Client, lists, items, puts };
+}
 
 describe('writeImportBatch', () => {
 	it('writes one applyWrites call into the existing watched list and notifies the index', async () => {
@@ -192,40 +280,173 @@ describe('writeImportBatch', () => {
 		expect(mocks.authenticatedPost).not.toHaveBeenCalled();
 	});
 
-	it('updates an existing list order and keeps its other fields', async () => {
+	it('adds new films to the order the list has now, with a compare-and-swap', async () => {
 		const uri = `at://${did}/social.popfeed.feed.list/3kcomfort`;
 		const list = { name: 'Comfort films', date: '2024-07-01', uri };
-		const { client, calls } = fakeClient({
-			applyWrites: () => ({ ok: true, status: 200, data: { results: [] } })
+		// Planned when the order was [kept]; since then the person put `mine` first.
+		const { client, lists, puts } = fakePds({
+			lists: {
+				'3kcomfort': {
+					name: 'Comfort films',
+					description: 'mine',
+					ordered: true,
+					itemOrder: ['at://other/x/mine', 'at://other/x/kept']
+				}
+			}
 		});
-		(client.get as ReturnType<typeof vi.fn>).mockImplementation(async (method: string) =>
-			method === 'com.atproto.repo.getRecord'
-				? {
-						ok: true,
-						data: {
-							value: {
-								$type: 'social.popfeed.feed.list',
-								name: 'Comfort films',
-								description: 'mine',
-								itemOrder: ['at://kept']
-							}
-						}
-					}
-				: { ok: true, data: { records: [] } }
-		);
 		await writeImportBatch(client, did, [
-			{ kind: 'list', list, description: 'theirs', tags: [], itemOrder: ['at://kept', 129] }
+			{
+				kind: 'list',
+				list,
+				description: 'theirs',
+				tags: [],
+				itemOrder: [129, 'at://other/x/kept']
+			},
+			{ kind: 'listItem', list, tmdbId: 129, title: 'Spirited Away', date: list.date, note: '' }
 		]);
-		const [write] = calls.find((call) => call.method === 'com.atproto.repo.applyWrites')!.input!
-			.writes as unknown as { $type: string; rkey: string; value: Record<string, unknown> }[];
-		expect(write).toMatchObject({
-			$type: 'com.atproto.repo.applyWrites#update',
-			rkey: '3kcomfort',
-			value: { description: 'mine', ordered: true }
+		expect(puts).toHaveLength(1);
+		expect(puts[0]).toMatchObject({ rkey: '3kcomfort', swapRecord: 'cid-0-0' });
+		expect(lists.get('3kcomfort')!.value).toEqual({
+			name: 'Comfort films',
+			description: 'mine',
+			ordered: true,
+			itemOrder: [
+				'at://other/x/mine',
+				'at://other/x/kept',
+				importListItemUri(did, { list, tmdbId: 129 })
+			]
 		});
-		expect(write.value.itemOrder).toEqual([
-			'at://kept',
-			expect.stringMatching(/^at:\/\/did:plc:viewer\/social\.popfeed\.feed\.listItem\//)
+	});
+
+	it('reads the list again when it changed while saving', async () => {
+		const uri = `at://${did}/social.popfeed.feed.list/3kcomfort`;
+		const list = { name: 'Comfort films', date: '2024-07-01', uri };
+		const { client, lists, puts } = fakePds({
+			lists: { '3kcomfort': { name: 'Comfort films', itemOrder: ['at://other/x/a'] } },
+			changeBefore: {
+				attempt: 1,
+				rkey: '3kcomfort',
+				value: { name: 'Comfort films', itemOrder: ['at://other/x/b', 'at://other/x/a'] }
+			}
+		});
+		await writeImportBatch(client, did, [
+			{ kind: 'list', list, description: '', tags: [], itemOrder: ['at://other/x/a', 129] },
+			{ kind: 'listItem', list, tmdbId: 129, title: 'Spirited Away', date: list.date, note: '' }
+		]);
+		expect(puts.map((put) => put.swapRecord)).toEqual(['cid-0-0', 'cid-changed-1']);
+		expect(lists.get('3kcomfort')!.value.itemOrder).toEqual([
+			'at://other/x/b',
+			'at://other/x/a',
+			importListItemUri(did, { list, tmdbId: 129 })
+		]);
+	});
+
+	it('leaves out the favourites when the person picked some after planning', async () => {
+		const favUri = `at://${did}/social.popfeed.feed.list/3kfav`;
+		const list = { name: 'Favorites', listType: 'favorites' as const, date: '2026-12-07' };
+		const { client, puts } = fakePds({
+			lists: { '3kfav': { name: 'Favorites', listType: 'favorites', itemOrder: [] } }
+		});
+		indexItems({
+			[favUri]: [{ uri: `at://${did}/social.popfeed.feed.listItem/3kpick`, tmdbId: '7' }]
+		});
+		const writes: unknown[] = [];
+		(client.post as ReturnType<typeof vi.fn>).mockImplementation(
+			async (method: string, { input }: { input: { writes?: unknown[] } }) => {
+				if (method === 'com.atproto.repo.applyWrites') writes.push(...input.writes!);
+				return { ok: true, data: { results: [] } };
+			}
+		);
+		const result = await writeImportBatch(client, did, [
+			{ kind: 'list', list: { ...list, uri: favUri }, description: '', tags: [], itemOrder: [129] },
+			{
+				kind: 'listItem',
+				list: { ...list, uri: favUri },
+				tmdbId: 129,
+				title: 'x',
+				date: list.date,
+				note: ''
+			},
+			review
+		]);
+		expect(writes).toHaveLength(1); // only the review
+		expect(puts).toEqual([]);
+		expect(result).toMatchObject({ written: 1, skipped: 2 });
+	});
+
+	it('fills an empty favourites list that someone else made', async () => {
+		const favUri = `at://${did}/social.popfeed.feed.list/3kfav`;
+		const list = {
+			name: 'Favorites',
+			listType: 'favorites' as const,
+			date: '2026-12-07',
+			uri: favUri
+		};
+		const { client, lists } = fakePds({
+			lists: { '3kfav': { name: 'Favorites', listType: 'favorites' } }
+		});
+		await writeImportBatch(client, did, [
+			{ kind: 'list', list, description: '', tags: [], itemOrder: [129, 603] },
+			{ kind: 'listItem', list, tmdbId: 129, title: 'x', date: list.date, note: '' },
+			{ kind: 'listItem', list, tmdbId: 603, title: 'y', date: list.date, note: '' }
+		]);
+		expect(lists.get('3kfav')!.value.itemOrder).toEqual([
+			importListItemUri(did, { list, tmdbId: 129 }),
+			importListItemUri(did, { list, tmdbId: 603 })
+		]);
+	});
+
+	it('finishes an interrupted list in Letterboxd order without dangling items', async () => {
+		const fresh = { name: 'Comfort films', date: '2024-07-01' };
+		const rkey = importRkey({ kind: 'list', list: fresh });
+		const uri = `at://${did}/social.popfeed.feed.list/${rkey}`;
+		const resumed = { ...fresh, uri };
+		const itemUri = (tmdbId: number) => importListItemUri(did, { list: fresh, tmdbId });
+		const itemRkey = (tmdbId: number) => itemUri(tmdbId).split('/').pop()!;
+		// The first run stopped after film 1. Since then the person added their
+		// own film at the end; the order also names an item that is gone.
+		const mine = `at://${did}/social.popfeed.feed.listItem/3kmine`;
+		const stale = `at://${did}/social.popfeed.feed.listItem/3kstale`;
+		const { client, lists } = fakePds({
+			lists: {
+				[rkey]: { name: 'Comfort films', ordered: true, itemOrder: [itemUri(1), stale, mine] }
+			},
+			items: new Set([itemRkey(1), '3kmine'])
+		});
+		indexItems({
+			[uri]: [
+				{ uri: itemUri(1), tmdbId: '1' },
+				{ uri: mine, tmdbId: '9' }
+			]
+		});
+		// Item keys don't depend on whether the list is new or found by URI.
+		expect(importListItemUri(did, { list: resumed, tmdbId: 2 })).toBe(itemUri(2));
+
+		// The re-run's plan, in Letterboxd order: 2 (new), 1 (exists), 3 (new).
+		await writeImportBatch(client, did, [
+			{ kind: 'list', list: resumed, description: '', tags: [], itemOrder: [2, itemUri(1), 3] },
+			{ kind: 'listItem', list: resumed, tmdbId: 2, title: 'b', date: fresh.date, note: '' },
+			{ kind: 'listItem', list: resumed, tmdbId: 3, title: 'c', date: fresh.date, note: '' }
+		]);
+		expect(lists.get(rkey)!.value.itemOrder).toEqual([itemUri(2), itemUri(1), itemUri(3), mine]);
+	});
+
+	it('drops order entries whose items were deleted', async () => {
+		const uri = `at://${did}/social.popfeed.feed.list/3kcomfort`;
+		const list = { name: 'Comfort films', date: '2024-07-01', uri };
+		const gone = `at://${did}/social.popfeed.feed.listItem/3kgone`;
+		const kept = `at://${did}/social.popfeed.feed.listItem/3kkept`;
+		const { client, lists } = fakePds({
+			lists: { '3kcomfort': { name: 'Comfort films', itemOrder: [gone, kept] } },
+			items: new Set(['3kkept'])
+		});
+		await writeImportBatch(client, did, [
+			{ kind: 'list', list, description: '', tags: [], itemOrder: [kept, 129] },
+			{ kind: 'listItem', list, tmdbId: 129, title: 'x', date: list.date, note: '' }
+		]);
+		expect(lists.get('3kcomfort')!.value.itemOrder).toEqual([
+			kept,
+			importListItemUri(did, { list, tmdbId: 129 })
 		]);
 	});
 
