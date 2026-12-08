@@ -102,7 +102,7 @@ node scripts/bench/pages.ts http://127.0.0.1:5173   # page loads against `pnpm d
 
 Synthetic accounts use `did:plc:bench…` DIDs. `BENCH_NO_INDEXES=1` measures without Watch's indexes. CPU time in `--direct` mode is the steadiest number on a busy machine.
 
-Median CPU per query for the heaviest account, before → after (2026-12-08): friends' activity over 2,500 follows 2,778 → 70 ms, profile stats 371 → 32 ms, profile films 317 → 67 ms (page 50: 269 → 96 ms), diary 281 → 24 ms (deep page 125 → 21 ms), profile reviews tab 26 → 7 ms. Top rated (≈90 ms, all recent reviews, cached six hours) is unchanged. Wall times through the local D1 proxy are several times higher; local D1 runs one statement at a time, so a page's parallel queries queue.
+Median time per query for the heaviest account, `main` → with these indexes (2026-12-09, `--direct`): friends' activity over 2,500 follows 1,276 → 49 ms, film page friends over 2,500 follows 408 → 26 ms, profile stats 181 → 18 ms, profile films 144 → 39 ms (page 50 the same), diary 122 → 12 ms (deep page 48 → 9 ms), profile reviews tab 14 → 5 ms. Rating summary with histogram (8 ms), liked (15 ms) and watchlist (15 ms) were already fast. Top rated (≈58 ms, all recent reviews, cached six hours) is unchanged. Wall times through the local D1 proxy are several times higher; local D1 runs one statement at a time, so a page's parallel queries queue.
 
 ## Cloudflare deployment
 
