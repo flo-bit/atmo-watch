@@ -14,7 +14,7 @@
 		className
 	)}
 >
-	<span class="line-clamp-4 break-words">{title}</span>
+	<span class="line-clamp-4 break-words">{title || 'Untitled'}</span>
 	{#if year}
 		<span class="text-base-500">{year}</span>
 	{/if}

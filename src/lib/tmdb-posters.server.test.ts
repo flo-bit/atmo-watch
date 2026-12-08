@@ -16,15 +16,16 @@ describe('fillMissingPosters', () => {
 		const fetcher = vi.fn(async (url: URL) =>
 			Response.json(
 				url.pathname.endsWith('/tv/1002')
-					? { poster_path: '/show.jpg', first_air_date: '2019-04-01' }
-					: { poster_path: '/film.jpg', release_date: '2001-05-01' }
+					? { name: 'Show', poster_path: '/show.jpg', first_air_date: '2019-04-01' }
+					: { title: 'Film', poster_path: '/film.jpg', release_date: '2001-05-01' }
 			)
 		);
 		vi.stubGlobal('fetch', fetcher);
 		const own = item(1000, { poster: { source: 'remote', url: 'https://example.com/p.jpg' } });
 		const first = item(1001);
 		const again = item(1001, { year: '1999' });
-		const show = item(1002, { creativeWorkType: 'tv_show' });
+		// popfeed's own list items may have only the id.
+		const show = item(1002, { creativeWorkType: 'tv_show', title: '' });
 
 		await fillMissingPosters([own, first, again, show]);
 
@@ -32,7 +33,12 @@ describe('fillMissingPosters', () => {
 		expect(own.poster).toEqual({ source: 'remote', url: 'https://example.com/p.jpg' });
 		expect(first).toMatchObject({ poster: { source: 'tmdb', path: '/film.jpg' }, year: '2001' });
 		expect(again).toMatchObject({ poster: { source: 'tmdb', path: '/film.jpg' }, year: '1999' });
-		expect(show).toMatchObject({ poster: { source: 'tmdb', path: '/show.jpg' }, year: '2019' });
+		expect(show).toMatchObject({
+			title: 'Show',
+			poster: { source: 'tmdb', path: '/show.jpg' },
+			year: '2019'
+		});
+		expect(first.title).toBe('Film 1001');
 
 		// Cached: a second page with the same title does not ask TMDB again.
 		const later = item(1001);

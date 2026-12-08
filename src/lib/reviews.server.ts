@@ -52,7 +52,8 @@ export function toReview(
 ): ReviewCardModel | undefined {
 	const creativeWorkType = getCreativeWorkType(record.value.creativeWorkType);
 	const rawTmdbId = record.value.identifiers.tmdbId;
-	if (!creativeWorkType || !rawTmdbId || !record.value.title) return undefined;
+	// Records popfeed writes may carry only the TMDB id; the title then comes from TMDB.
+	if (!creativeWorkType || !rawTmdbId) return undefined;
 
 	const tmdbId = Number(rawTmdbId);
 	if (!Number.isSafeInteger(tmdbId) || tmdbId <= 0) return undefined;
@@ -67,7 +68,7 @@ export function toReview(
 		media: {
 			creativeWorkType,
 			tmdbId,
-			title: record.value.title,
+			title: record.value.title ?? '',
 			poster: getPoster(record),
 			year: yearOf(record.value.releaseDate)
 		},

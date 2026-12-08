@@ -29,7 +29,7 @@ function getPoster(did: string, value: Source): MediaImage | null {
 function toDiaryEntry(entry: ListDiary.Entry): DiaryEntry | undefined {
 	const value: Source | undefined = entry.kind === 'review' ? entry.review : entry.listItem;
 	const watchedDate = createdAtToWatchedDate(entry.watchedAt);
-	if (!value || !watchedDate || !value.title) return undefined;
+	if (!value || !watchedDate) return undefined;
 
 	const creativeWorkType = value.creativeWorkType;
 	if (creativeWorkType !== 'movie' && creativeWorkType !== 'tv_show') return undefined;
@@ -45,7 +45,7 @@ function toDiaryEntry(entry: ListDiary.Entry): DiaryEntry | undefined {
 		media: {
 			creativeWorkType,
 			tmdbId,
-			title: value.title,
+			title: value.title ?? '',
 			poster: getPoster(entry.did, value),
 			year: yearOf(value.releaseDate)
 		},

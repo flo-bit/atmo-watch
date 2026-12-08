@@ -160,6 +160,7 @@ export const GET: RequestHandler = async (event) => {
 		console.error('Could not load rating media from TMDB', cause);
 		return null;
 	});
+	if (!review.media.title && mediaHeader) review.media.title = mediaHeader.item.title;
 	const avatarUrl = toOpenGraphImageUrl(profile.avatarUrl);
 	const displayName = profile.displayName;
 	const backdrop = toOpenGraphImageUrl(

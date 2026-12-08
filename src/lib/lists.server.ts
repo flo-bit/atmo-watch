@@ -54,7 +54,8 @@ function getPoster(record: ListItemRecord): MediaImage | null {
 export function listItemToMedia(record: ListItemRecord): MediaSummary | undefined {
 	const creativeWorkType = record.value.creativeWorkType;
 	if (creativeWorkType !== 'movie' && creativeWorkType !== 'tv_show') return undefined;
-	if (!record.value.title || !record.value.identifiers.tmdbId) return undefined;
+	// popfeed's own list items may carry only the TMDB id; the title comes from TMDB then.
+	if (!record.value.identifiers.tmdbId) return undefined;
 
 	const tmdbId = Number(record.value.identifiers.tmdbId);
 	if (!Number.isSafeInteger(tmdbId) || tmdbId <= 0) return undefined;
@@ -62,7 +63,7 @@ export function listItemToMedia(record: ListItemRecord): MediaSummary | undefine
 	return {
 		creativeWorkType,
 		tmdbId,
-		title: record.value.title,
+		title: record.value.title ?? '',
 		poster: getPoster(record),
 		year: yearOf(record.value.releaseDate)
 	};
