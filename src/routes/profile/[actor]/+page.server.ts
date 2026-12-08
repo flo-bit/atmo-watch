@@ -52,7 +52,8 @@ export const load: PageServerLoad = async ({ locals, parent, url }) => {
 		// The favourites list already shows as the favourite four.
 		getProfileMediaLists(
 			profile,
-			listRecords.filter((record) => record !== favoritesList)
+			listRecords.filter((record) => record !== favoritesList),
+			{ posters: tab === 'lists' }
 		),
 		getProfileFavorites(listRecords).catch(logged('favorites', [])),
 		getProfileStats(did).catch(logged('stats', null)),

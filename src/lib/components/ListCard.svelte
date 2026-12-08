@@ -2,6 +2,7 @@
 	import { resolve } from '$app/paths';
 	import { posterUrl } from '$lib/images';
 	import type { MediaListModel } from '$lib/types';
+	import PosterPlaceholder from './PosterPlaceholder.svelte';
 
 	let { list }: { list: MediaListModel } = $props();
 	let listUrl = $derived(
@@ -29,6 +30,8 @@
 							class="size-full object-contain"
 							loading="lazy"
 						/>
+					{:else}
+						<PosterPlaceholder title={item.title} class="p-1 text-[10px] leading-tight" />
 					{/if}
 				</div>
 			{/each}

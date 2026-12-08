@@ -5,6 +5,7 @@
 	import { Icon } from '@atmo-dev/kit';
 	import { TextAlignStart, Repeat } from '@sketchyicons/svelte';
 	import Avatar from '$lib/components/Avatar.svelte';
+	import PosterPlaceholder from '$lib/components/PosterPlaceholder.svelte';
 	import Rating from '$lib/components/Rating.svelte';
 	import { posterUrl } from '$lib/images';
 	import type { FriendActivity } from '$lib/home-signed-in.server';
@@ -62,9 +63,7 @@
 				loading="lazy"
 			/>
 		{:else}
-			<span class="flex size-full items-center p-2 text-center text-xs text-base-400">
-				{entry.media.title}
-			</span>
+			<PosterPlaceholder title={entry.media.title} year={entry.media.year} />
 		{/if}
 	</div>
 	<div class="mt-2 flex items-center gap-1.5" aria-hidden="true">

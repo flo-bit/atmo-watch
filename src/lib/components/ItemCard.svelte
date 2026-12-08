@@ -3,6 +3,7 @@
 	import { posterUrl } from '$lib/images';
 	import type { MediaSummary } from '$lib/types';
 	import { slugify, toMediaRouteKind } from '$lib/utils';
+	import PosterPlaceholder from './PosterPlaceholder.svelte';
 	import Rating from './Rating.svelte';
 
 	let {
@@ -30,6 +31,8 @@
 				class="size-full object-cover object-center"
 				loading="lazy"
 			/>
+		{:else}
+			<PosterPlaceholder title={item.title} year={item.year} />
 		{/if}
 		{#if rating !== undefined}
 			<div class="absolute inset-0 bg-linear-to-b from-transparent via-black/10 to-black/70"></div>

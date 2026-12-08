@@ -3,7 +3,9 @@ import { getAtprotoCdnImageUrl } from '$lib/atproto/images';
 import { contrail } from '$lib/contrail-client.server';
 import { FAVORITE_SLOTS, pickFavoritesList } from '$lib/favorites';
 import { getActorLists, getListItems, listItemToMedia, orderListItems } from '$lib/lists.server';
+import { fillMissingPosters } from '$lib/tmdb-posters.server';
 import type { MediaSummary } from '$lib/types';
+import { yearOf } from '$lib/utils';
 import type { ProfileFilmSort } from '$lib/profile';
 
 export const PROFILE_PAGE_SIZE = 60;
@@ -14,6 +16,7 @@ type MediaRow = {
 	title: string;
 	posterUrl?: string;
 	posterCid?: string;
+	releaseDate?: string;
 };
 
 export type ProfileFilm = MediaSummary & { rating?: number };
@@ -28,7 +31,8 @@ export function toMedia(did: Did, row: MediaRow): MediaSummary | undefined {
 		creativeWorkType: row.creativeWorkType,
 		tmdbId: row.tmdbId,
 		title: row.title,
-		poster: url ? { source: 'remote', url } : null
+		poster: url ? { source: 'remote', url } : null,
+		year: yearOf(row.releaseDate)
 	};
 }
 
@@ -47,6 +51,7 @@ export async function getProfileFilms(did: Did, sort: ProfileFilmSort, page: num
 		const media = toMedia(did, item);
 		return media ? [{ ...media, ...(item.rating ? { rating: item.rating } : {}) }] : [];
 	});
+	await fillMissingPosters(films);
 	return { films, hasMore: Boolean(response.data.cursor) };
 }
 
@@ -57,10 +62,9 @@ export async function getProfileWatchlist(did: Did, page: number, limit = PROFIL
 	});
 	if (!response.ok) throw new Error(`Could not load profile watchlist (${response.status})`);
 
-	return {
-		items: response.data.items.flatMap((item) => toMedia(did, item) ?? []),
-		hasMore: Boolean(response.data.cursor)
-	};
+	const items = response.data.items.flatMap((item) => toMedia(did, item) ?? []);
+	await fillMissingPosters(items);
+	return { items, hasMore: Boolean(response.data.cursor) };
 }
 
 export async function getProfileStats(did: Did, year = new Date().getUTCFullYear()) {
@@ -79,7 +83,9 @@ export async function getProfileFavorites(
 	if (!list) return [];
 
 	const items = orderListItems(await getListItems(list.uri), list.value.itemOrder);
-	return items.flatMap((item) => listItemToMedia(item) ?? []).slice(0, FAVORITE_SLOTS);
+	const favorites = items.flatMap((item) => listItemToMedia(item) ?? []).slice(0, FAVORITE_SLOTS);
+	await fillMissingPosters(favorites);
+	return favorites;
 }
 
 /** One page of the person's liked films, newest first. */
@@ -89,8 +95,7 @@ export async function getProfileLiked(did: Did, page: number) {
 	});
 	if (!response.ok) throw new Error(`Could not load liked films (${response.status})`);
 
-	return {
-		items: response.data.items.flatMap((item) => toMedia(did, item) ?? []),
-		hasMore: Boolean(response.data.cursor)
-	};
+	const items = response.data.items.flatMap((item) => toMedia(did, item) ?? []);
+	await fillMissingPosters(items);
+	return { items, hasMore: Boolean(response.data.cursor) };
 }

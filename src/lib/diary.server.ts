@@ -3,6 +3,8 @@ import { getAtprotoCdnImageUrl } from '$lib/atproto/images';
 import { contrail } from '$lib/contrail-client.server';
 import type * as ListDiary from '$lib/contrail/types/types/watch/atmo/review/listDiary';
 import { createdAtToWatchedDate } from '$lib/diary';
+import { fillMissingPosters } from '$lib/tmdb-posters.server';
+import { yearOf } from '$lib/utils';
 import type { DiaryEntry, DiaryPage, MediaImage } from '$lib/types';
 
 export const DIARY_PAGE_SIZE = 50;
@@ -45,7 +47,7 @@ function toDiaryEntry(entry: ListDiary.Entry): DiaryEntry | undefined {
 			tmdbId,
 			title: value.title,
 			poster: getPoster(entry.did, value),
-			year: /^\d{4}/.test(value.releaseDate ?? '') ? value.releaseDate!.slice(0, 4) : null
+			year: yearOf(value.releaseDate)
 		},
 		rating: Number.isInteger(rating) && rating >= 1 && rating <= 10 ? rating : 0,
 		isRevisit: review ? review.isRevisit === true : entry.rewatch === true,
@@ -76,8 +78,7 @@ export async function getDiaryPage(did: Did, cursor?: string): Promise<DiaryPage
 	});
 	if (!response.ok) throw new Error(`Could not load diary from Contrail (${response.status})`);
 
-	return {
-		entries: response.data.entries.flatMap((entry) => toDiaryEntry(entry) ?? []),
-		cursor: response.data.cursor ?? null
-	};
+	const entries = response.data.entries.flatMap((entry) => toDiaryEntry(entry) ?? []);
+	await fillMissingPosters(entries.map((entry) => entry.media));
+	return { entries, cursor: response.data.cursor ?? null };
 }

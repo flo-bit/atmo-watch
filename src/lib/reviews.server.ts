@@ -3,6 +3,8 @@ import { accountHandle } from '$lib/handles';
 import { getAtprotoCdnImageUrl } from '$lib/atproto/images';
 import { cachePublicData, getPublicDataCache } from '$lib/cache.server';
 import { contrail } from '$lib/contrail-client.server';
+import { fillMissingPosters } from '$lib/tmdb-posters.server';
+import { yearOf } from '$lib/utils';
 import type * as CommentListRecords from '$lib/contrail/types/types/watch/atmo/comment/listRecords';
 import type * as ReviewListRecords from '$lib/contrail/types/types/watch/atmo/review/listRecords';
 import type {
@@ -66,7 +68,8 @@ export function toReview(
 			creativeWorkType,
 			tmdbId,
 			title: record.value.title,
-			poster: getPoster(record)
+			poster: getPoster(record),
+			year: yearOf(record.value.releaseDate)
 		},
 		rating: record.value.rating,
 		isRevisit: record.value.isRevisit === true,
@@ -243,6 +246,7 @@ export async function getRecentReviewsPage({
 		];
 	});
 
+	await fillMissingPosters(reviews.map((review) => review.media));
 	return { reviews, cursor: response.data.cursor ?? null };
 }
 
@@ -372,6 +376,7 @@ export async function getProfileReviewsPage({
 			: [];
 	});
 
+	await fillMissingPosters(reviews.map((review) => review.media));
 	return { reviews, cursor: response.data.cursor ?? null };
 }
 

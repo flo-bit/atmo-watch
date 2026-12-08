@@ -10,6 +10,8 @@ import type {
 	MediaSummary,
 	SupportedCreativeWorkType
 } from '$lib/types';
+import { fillMissingPosters } from '$lib/tmdb-posters.server';
+import { yearOf } from '$lib/utils';
 import type { ActorIdentifier, ResourceUri } from '@atcute/lexicons';
 
 type ListItemRecord = Pick<ListItemRecords.Record, 'uri' | 'did' | 'value'>;
@@ -61,7 +63,8 @@ export function listItemToMedia(record: ListItemRecord): MediaSummary | undefine
 		creativeWorkType,
 		tmdbId,
 		title: record.value.title,
-		poster: getPoster(record)
+		poster: getPoster(record),
+		year: yearOf(record.value.releaseDate)
 	};
 }
 
@@ -157,15 +160,19 @@ export async function getListItems(listUri: ResourceUri) {
 	return records;
 }
 
+/** `posters`: look up missing preview posters (only needed where the previews show). */
 export async function getProfileMediaLists(
 	author: ActorSummary,
-	records?: ListRecords.Record[]
+	records?: ListRecords.Record[],
+	{ posters = true }: { posters?: boolean } = {}
 ): Promise<MediaListModel[]> {
 	const lists = records ?? (await getActorLists(author.did));
 	// Liked films are not a list people curate; they show apart from the Lists tab.
-	return lists
+	const models = lists
 		.filter((record) => !isLikedList(record.value))
 		.map((record) => buildList(record, record.items ?? [], author, record.itemsCount ?? 0).list);
+	if (posters) await fillMissingPosters(models.flatMap((list) => list.previewItems));
+	return models;
 }
 
 export async function getMediaListPage({
@@ -189,11 +196,13 @@ export async function getMediaListPage({
 	const totalPages = Math.max(1, Math.ceil(items.length / pageSize));
 	const currentPage = Math.min(page, totalPages);
 	const start = (currentPage - 1) * pageSize;
+	const pageItems = items.slice(start, start + pageSize);
+	await fillMissingPosters(pageItems);
 
 	return {
 		response: listResponse,
 		list,
-		items: items.slice(start, start + pageSize),
+		items: pageItems,
 		currentPage,
 		totalPages
 	} as const;

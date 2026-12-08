@@ -5,6 +5,7 @@
 	import Container from '$lib/components/Container.svelte';
 	import HorizontalScroller from '$lib/components/HorizontalScroller.svelte';
 	import MediaCollection from '$lib/components/MediaCollection.svelte';
+	import PosterPlaceholder from '$lib/components/PosterPlaceholder.svelte';
 	import Review from '$lib/components/Review.svelte';
 	import type { FriendsHome, loadViewerHome } from '$lib/home-signed-in.server';
 	import type { MediaSummary, ReviewFeedPage } from '$lib/types';
@@ -190,9 +191,7 @@
 										loading="lazy"
 									/>
 								{:else}
-									<span class="flex size-full items-center p-2 text-center text-xs text-base-400">
-										{item.title}
-									</span>
+									<PosterPlaceholder title={item.title} year={item.year} />
 								{/if}
 							</span>
 						</a>
