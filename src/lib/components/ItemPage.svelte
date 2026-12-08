@@ -73,6 +73,8 @@
 		})
 	);
 	let hasArtwork = $derived(Boolean(data.item.backdrop || data.item.poster));
+	// Height of the corner panel, so a title without artwork reserves only what it needs.
+	let panelHeight = $state(0);
 	let releaseYear = $derived(data.item.releaseDate?.slice(0, 4) || null);
 	let seasonLabel = $derived(
 		data.item.numberOfSeasons
@@ -297,9 +299,10 @@
 	{/if}
 
 	<!-- Without artwork there is no backdrop for the corner panel to sit on: keep the
-	     centered column clear of it and the section tall enough to hold it. -->
+	     centered column clear of it and the section just tall enough to hold it. -->
 	<section
-		class={`relative isolate z-10 overflow-hidden ${hasArtwork ? '' : 'lg:min-h-[22rem] lg:px-64'}`}
+		class={`relative isolate z-10 overflow-hidden ${hasArtwork ? '' : 'lg:min-h-[calc(var(--panel-height,15rem)+1rem)] lg:px-64'}`}
+		style:--panel-height={panelHeight ? `${panelHeight}px` : undefined}
 	>
 		<MediaHero
 			title={data.item.title}
@@ -356,6 +359,7 @@
 
 			<!-- Desktop: in the top right corner, over the backdrop. -->
 			<aside
+				bind:offsetHeight={panelHeight}
 				class="mx-auto mt-6 w-full max-w-sm lg:absolute lg:top-4 lg:right-[max(1rem,calc(50%-47rem))] lg:z-20 lg:mt-0 lg:w-60"
 				aria-label="Your activity"
 			>
