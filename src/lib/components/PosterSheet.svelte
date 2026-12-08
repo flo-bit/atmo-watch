@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { Dialog } from 'bits-ui';
+	import { untrack } from 'svelte';
 	import { Icon } from '@atmo-dev/kit';
 	import { Clock, Eye, Heart, Plus } from '@sketchyicons/svelte';
 	import ActionToggle from './ActionToggle.svelte';
@@ -33,17 +34,23 @@
 			listState = next;
 			posterStates.set(current, next);
 		} catch {
-			if (id === request) listError = 'Could not load your lists.';
+			if (id !== request) return;
+			listError = 'Could not load your lists.';
+			// The toggles can still use the lighter batched lookup.
+			posterStates.want(current);
 		} finally {
 			if (id === request) listLoading = false;
 		}
 	}
 
 	$effect(() => {
-		if (!posterSheet.open || !posterSheet.item) return;
-		listState = null;
-		posterStates.want(posterSheet.item);
-		void loadLists();
+		const current = posterSheet.open ? posterSheet.item : undefined;
+		if (!current) return;
+		untrack(() => {
+			listState = null;
+			// One request gives the toggles and the "add to list" menu their state.
+			void loadLists();
+		});
 	});
 
 	// "new list" opens its own dialog; this one steps aside.
@@ -130,6 +137,7 @@
 						{item}
 						did={posterStates.did}
 						variant="row"
+						side="top"
 						state={listState}
 						loading={listLoading}
 						stateError={listError}
