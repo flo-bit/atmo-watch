@@ -4,6 +4,7 @@ import { config } from '$lib/contrail.config';
 import { lexicons } from '../../../../lexicons/generated';
 import type { Database } from '@atmo-dev/contrail';
 import { resolveAccount } from './identity';
+import { applyWatchIndexes } from './indexes';
 
 // Bind lazily: D1 is unavailable during build/prerender. Share concurrent init
 // per binding, and allow a failed initialization to retry on the next request.
@@ -24,7 +25,10 @@ function instance(db: D1Database) {
 
 export async function ensureInit(db: D1Database): Promise<Contrail> {
 	const state = instance(db);
-	state.ready ??= state.contrail.init(db, { deferModerationPolicyJob: true }).catch((error) => {
+	state.ready ??= state.contrail
+		.init(db, { deferModerationPolicyJob: true })
+		.then(() => applyWatchIndexes(db as unknown as Database))
+		.catch((error) => {
 		state.ready = undefined;
 		throw error;
 	});
