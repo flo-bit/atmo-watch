@@ -75,7 +75,6 @@
 	);
 	let hasArtwork = $derived(Boolean(data.item.backdrop || data.item.poster));
 	// Height of the corner panel, so a title without artwork reserves only what it needs.
-	let panelHeight = $state(0);
 	let releaseYear = $derived(data.item.releaseDate?.slice(0, 4) || null);
 	let seasonLabel = $derived(
 		data.item.numberOfSeasons
@@ -301,82 +300,72 @@
 
 	<!-- Without artwork there is no backdrop for the corner panel to sit on: keep the
 	     centered column clear of it and the section just tall enough to hold it. -->
-	<section
-		class={`relative isolate z-10 overflow-hidden ${hasArtwork ? '' : 'lg:min-h-[calc(var(--panel-height,15rem)+1rem)] lg:px-64'}`}
-		style:--panel-height={panelHeight ? `${panelHeight}px` : undefined}
-	>
+	<section class="relative isolate z-10 overflow-hidden">
 		<MediaHero
 			title={data.item.title}
 			backdrop={data.item.backdrop}
 			fallbackPoster={data.item.poster}
 			logo={data.logo}
-		/>
-
-		<div class="mx-auto w-full max-w-4xl px-4 sm:px-8 md:pl-24 lg:px-8">
-			<div class="mx-auto max-w-3xl min-w-0 text-center">
-				<div
-					class="mt-4 flex flex-wrap items-center justify-center gap-x-2 gap-y-1.5 text-xs font-medium text-base-200 lg:text-sm"
-				>
-					{#each mediaFacts as fact, index (fact)}
-						{#if index > 0}
-							<span class="text-base-500" aria-hidden="true">•</span>
-						{/if}
-						<span>{fact}</span>
-					{/each}
-				</div>
-
-				{#if data.mainCrew.length > 0}
-					<p class="mt-1.5 text-xs text-base-300 lg:text-sm">
-						{creditLabel}
-						{#each data.mainCrew.slice(0, 3) as person, index (person.id)}
-							{index > 0 ? ', ' : ''}<a
-								href={resolve('/cast/[id]', { id: `${person.id}-${slugify(person.name)}` })}
-								rel="nofollow"
-								class="font-medium text-base-100 hover:text-white">{person.name}</a
-							>
-						{/each}
-					</p>
-				{/if}
-
-				<MediaRatings
-					class="mt-5 lg:mt-4"
-					summary={data.ratingSummary}
-					friendsScore={friendsData?.score ?? null}
-					friendsCount={friendsData?.ratingCount ?? 0}
-					imdbId={data.imdb_id}
-					imdbVotes={data.imdb_votes}
-					ratings={data.ratings}
-					tmdbScore={data.item.tmdbScore}
-					tmdbRatingCount={data.item.tmdbRatingCount}
-					{tmdbUrl}
-				/>
-
-				{#if data.item.overview}
-					<div class="hidden text-left lg:mt-5 lg:block">
-						<p class="text-sm leading-6 text-base-100">{data.item.overview}</p>
-					</div>
-				{/if}
+		>
+			<div
+				class="mt-4 flex flex-wrap items-center justify-center gap-x-2 gap-y-1.5 text-xs font-medium text-base-200 lg:text-sm"
+			>
+				{#each mediaFacts as fact, index (fact)}
+					{#if index > 0}
+						<span class="text-base-500" aria-hidden="true">•</span>
+					{/if}
+					<span>{fact}</span>
+				{/each}
 			</div>
 
-			<!-- Desktop: in the top right corner, over the backdrop. -->
-			<aside
-				bind:offsetHeight={panelHeight}
-				class="mx-auto mt-6 w-full max-w-sm lg:absolute lg:top-4 lg:right-[max(1rem,calc(50%-47rem))] lg:z-20 lg:mt-0 lg:w-60"
-				aria-label="Your activity"
-			>
-				<MediaActions
-					item={data.item}
-					did={data.did}
-					trailerUrl={data.trailer_url}
-					solid={!hasArtwork}
-					state={listState}
-					loading={listStateLoading}
-					stateError={listStateError}
-					onStateChange={(nextState) => (listState = nextState)}
-					onRefresh={refreshListState}
-				/>
-			</aside>
-		</div>
+			{#if data.mainCrew.length > 0}
+				<p class="mt-1.5 text-xs text-base-300 lg:text-sm">
+					{creditLabel}
+					{#each data.mainCrew.slice(0, 3) as person, index (person.id)}
+						{index > 0 ? ', ' : ''}<a
+							href={resolve('/cast/[id]', { id: `${person.id}-${slugify(person.name)}` })}
+							rel="nofollow"
+							class="font-medium text-base-100 hover:text-white">{person.name}</a
+						>
+					{/each}
+				</p>
+			{/if}
+
+			<MediaRatings
+				class="mt-5 lg:mt-4"
+				summary={data.ratingSummary}
+				friendsScore={friendsData?.score ?? null}
+				friendsCount={friendsData?.ratingCount ?? 0}
+				imdbId={data.imdb_id}
+				imdbVotes={data.imdb_votes}
+				ratings={data.ratings}
+				tmdbScore={data.item.tmdbScore}
+				tmdbRatingCount={data.item.tmdbRatingCount}
+				{tmdbUrl}
+			/>
+
+			{#snippet aside()}
+				<aside aria-label="Your activity">
+					<MediaActions
+						item={data.item}
+						did={data.did}
+						trailerUrl={data.trailer_url}
+						solid={!hasArtwork}
+						state={listState}
+						loading={listStateLoading}
+						stateError={listStateError}
+						onStateChange={(nextState) => (listState = nextState)}
+						onRefresh={refreshListState}
+					/>
+				</aside>
+			{/snippet}
+		</MediaHero>
+
+		{#if data.item.overview}
+			<div class="mx-auto hidden w-full max-w-4xl px-8 lg:block">
+				<p class="mx-auto mt-6 max-w-3xl text-sm leading-6 text-base-100">{data.item.overview}</p>
+			</div>
+		{/if}
 	</section>
 
 	<Container class="relative z-10 pb-12">
