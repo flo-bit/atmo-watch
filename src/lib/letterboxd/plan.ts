@@ -657,7 +657,10 @@ export function planImport(
 		if (!item.replaces) continue;
 		// Counted as a correction, not as something new.
 		counts.corrected++;
-		if (counted) counts[counted]--;
+		if (counted) {
+			counts[counted]--;
+			previews[counted] = previews[counted].filter((film) => mediaId(film) !== mediaId(item));
+		}
 		if (item.kind === 'review' && item.text) counts.reviews--;
 	}
 

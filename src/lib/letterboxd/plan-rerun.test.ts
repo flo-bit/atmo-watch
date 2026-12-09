@@ -309,6 +309,8 @@ describe('correcting earlier matches', () => {
 			existing: 1
 		});
 		expect(plan.lists).toEqual([]);
+		expect(plan.previews.diary).toEqual([]);
+		expect(plan.previews.watchlist).toEqual([]);
 	});
 
 	it('never replaces anything with a best guess, or records it did not write', () => {
