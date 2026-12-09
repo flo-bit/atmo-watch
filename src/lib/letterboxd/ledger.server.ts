@@ -15,6 +15,8 @@ const ROWS_PER_STATEMENT = 45;
 
 export type ImportLedger = {
 	load(did: string): Promise<string[]>;
+	/** Which of these record keys an import wrote for this person. */
+	has(did: string, rkeys: string[]): Promise<Set<string>>;
 	add(did: string, rkeys: string[]): Promise<void>;
 };
 
@@ -29,6 +31,23 @@ export function d1Ledger(db: D1Database): ImportLedger {
 				.bind(did)
 				.all<{ rkey: string }>();
 			return result.results.map((row) => row.rkey);
+		},
+		async has(did, rkeys) {
+			const unique = [...new Set(rkeys)];
+			const found = new Set<string>();
+			if (unique.length === 0) return found;
+			await ensure();
+			for (let index = 0; index < unique.length; index += ROWS_PER_STATEMENT) {
+				const chunk = unique.slice(index, index + ROWS_PER_STATEMENT);
+				const result = await db
+					.prepare(
+						`SELECT rkey FROM letterboxd_import_keys WHERE did = ? AND rkey IN (${chunk.map(() => '?').join(', ')})`
+					)
+					.bind(did, ...chunk)
+					.all<{ rkey: string }>();
+				for (const row of result.results) found.add(row.rkey);
+			}
+			return found;
 		},
 		async add(did, rkeys) {
 			const unique = [...new Set(rkeys)];

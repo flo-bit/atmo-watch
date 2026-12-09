@@ -27,12 +27,33 @@ const dateSchema = v.pipe(v.string(), v.regex(/^\d{4}-\d{2}-\d{2}$/));
 const posterUrlSchema = v.optional(
 	v.pipe(v.string(), v.url(), v.startsWith('https://image.tmdb.org/t/p/'), v.maxLength(2048))
 );
+const RKEY = /^[234567abcdefghij][234567abcdefghijklmnopqrstuvwxyz]{12}$/;
+const tmdbIdSchema = v.pipe(v.number(), v.integer(), v.minValue(1));
+
+const replacesSchema = v.optional(
+	v.object({
+		collection: v.picklist(['review', 'listItem']),
+		rkey: v.pipe(v.string(), v.regex(RKEY)),
+		tmdbId: tmdbIdSchema,
+		creativeWorkType: v.pipe(v.string(), v.maxLength(50)),
+		fingerprint: v.pipe(v.string(), v.maxLength(40))
+	})
+);
+
 const mediaEntries = {
-	tmdbId: v.pipe(v.number(), v.integer(), v.minValue(1)),
+	tmdbId: tmdbIdSchema,
+	creativeWorkType: v.optional(v.literal('tv_show')),
 	title: v.pipe(v.string(), v.maxLength(1000)),
 	posterUrl: posterUrlSchema,
 	date: dateSchema
 };
+
+/** An `itemOrder` entry: an item URI, a movie's TMDB id or `tv_show:<id>`. */
+const orderEntrySchema = v.union([
+	tmdbIdSchema,
+	v.pipe(v.string(), v.regex(/^tv_show:\d{1,10}$/)),
+	v.pipe(v.string(), v.startsWith('at://'), v.maxLength(500))
+]);
 
 const listRefSchema = v.object({
 	name: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(100)),
@@ -48,29 +69,46 @@ const itemSchema = v.variant('kind', [
 		rating: v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(10)),
 		isRevisit: v.boolean(),
 		text: v.pipe(v.string(), v.maxLength(100_000)),
-		tags: v.pipe(v.array(v.pipe(v.string(), v.maxLength(200))), v.maxLength(100))
+		tags: v.pipe(v.array(v.pipe(v.string(), v.maxLength(200))), v.maxLength(100)),
+		replaces: replacesSchema
 	}),
-	v.object({ kind: v.picklist(['watched', 'watchlist', 'liked']), ...mediaEntries }),
+	v.object({
+		kind: v.picklist(['watched', 'watchlist', 'liked']),
+		...mediaEntries,
+		replaces: replacesSchema
+	}),
+	v.object({
+		kind: v.literal('rating'),
+		...mediaEntries,
+		rkey: v.pipe(v.string(), v.regex(RKEY)),
+		rating: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(10)),
+		from: v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(10)),
+		fingerprint: v.pipe(v.string(), v.maxLength(40))
+	}),
 	v.object({
 		kind: v.literal('list'),
 		list: listRefSchema,
 		description: v.pipe(v.string(), v.maxLength(500)),
 		tags: v.pipe(v.array(v.pipe(v.string(), v.maxLength(50))), v.maxLength(100)),
-		itemOrder: v.pipe(
-			v.array(
-				v.union([
-					v.pipe(v.number(), v.integer(), v.minValue(1)),
-					v.pipe(v.string(), v.startsWith('at://'), v.maxLength(500))
-				])
-			),
-			v.maxLength(MAX_LIST_ITEMS)
+		itemOrder: v.pipe(v.array(orderEntrySchema), v.maxLength(MAX_LIST_ITEMS)),
+		replaced: v.optional(
+			v.pipe(
+				v.array(
+					v.object({
+						uri: v.pipe(v.string(), v.startsWith('at://'), v.maxLength(500)),
+						entry: orderEntrySchema
+					})
+				),
+				v.maxLength(MAX_LIST_ITEMS)
+			)
 		)
 	}),
 	v.object({
 		kind: v.literal('listItem'),
 		...mediaEntries,
 		list: listRefSchema,
-		note: v.pipe(v.string(), v.maxLength(5000))
+		note: v.pipe(v.string(), v.maxLength(5000)),
+		replaces: replacesSchema
 	})
 ]);
 
@@ -107,8 +145,6 @@ export const importLetterboxdBatch = command(
 		}
 	}
 );
-
-const RKEY = /^[234567abcdefghij][234567abcdefghijklmnopqrstuvwxyz]{12}$/;
 
 /** Remembers records an earlier import wrote (see `ImportPlan.known`). */
 export const rememberImported = command(

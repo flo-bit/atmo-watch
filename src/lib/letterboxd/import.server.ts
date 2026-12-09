@@ -5,23 +5,35 @@ import { createTID } from '@svelte-atproto/oauth/helper';
 import { contrail } from '$lib/contrail-client.server';
 import { posterUrl } from '$lib/images';
 import { pickFavoritesList } from '$lib/favorites';
-import { isLikedList, LIKED_LIST_NAME, LIKED_LIST_TYPE } from '$lib/liked';
-import { defaultWatchedListName, isWatchedList, isWatchlist } from '$lib/lists.server';
-import type { ImportLedger } from './ledger.server';
-import { findOrCreateList, oldestFirst } from '$lib/server/find-or-create-list';
-import { findMovieByTitle, getReviewRecordMetadata } from '$lib/tmdb.server';
+import { LIKED_LIST_NAME, LIKED_LIST_TYPE } from '$lib/liked';
+import { defaultWatchedListName } from '$lib/list-kinds';
+import { findOrCreateList } from '$lib/server/find-or-create-list';
+import { LIST_COLLECTION, LIST_ITEM_COLLECTION, REVIEW_COLLECTION } from '$lib/server/log-records';
+import { defaultWatchlistName, watchlistType } from '$lib/server/media-state';
+import { findTitleByName, getReviewRecordMetadata } from '$lib/tmdb.server';
+import type { SupportedCreativeWorkType } from '$lib/types';
+import {
+	existingStateFrom,
+	ownLists,
+	pickImportLists,
+	type FilmValue,
+	type RepoRecord,
+	type StoredList
+} from './existing';
 import type { LetterboxdFilm } from './export';
 import { filmKey } from './export';
+import type { ImportLedger } from './ledger.server';
 import type {
-	ExistingList,
 	ExistingState,
 	FilmMatch,
 	ImportItem,
 	ImportListRecord,
-	ImportListRef
+	ImportListRef,
+	ImportRatingUpdate,
+	ImportReplaced
 } from './plan';
-import { FAVORITES_LIST, isPlainList, reviewKey } from './plan';
-import { LIST_COLLECTION, LIST_ITEM_COLLECTION, REVIEW_COLLECTION } from '$lib/server/log-records';
+import { FAVORITES_LIST } from './plan';
+import { itemFingerprint, reviewFingerprint } from './keys';
 import {
 	buildImportList,
 	buildImportListEntry,
@@ -30,9 +42,12 @@ import {
 	importListItemUri,
 	importedList,
 	importRkey,
-	type ImportList,
+	orderedFilm,
+	orderedUri,
 	type RecordMetadata
 } from './records';
+
+export { existingStateFrom, pickImportLists } from './existing';
 
 const MATCH_CONCURRENCY = 6;
 const NOTIFY_BATCH = 25;
@@ -45,9 +60,6 @@ export class ImportError extends Error {
 		super(message);
 	}
 }
-
-type RepoRecord = { uri: string; cid: string; value: unknown };
-type StoredList = ImportList & { name: string; itemOrder?: string[] };
 
 async function mapLimit<T, R>(items: T[], limit: number, run: (item: T) => Promise<R>) {
 	const results: R[] = new Array(items.length);
@@ -63,19 +75,21 @@ async function mapLimit<T, R>(items: T[], limit: number, run: (item: T) => Promi
 	return results;
 }
 
-/** Matches Letterboxd films to TMDB movies. A failed lookup counts as no match. */
+/** Matches Letterboxd films to TMDB movies or shows. A failed lookup counts as no match. */
 export async function matchFilms(films: LetterboxdFilm[]) {
 	const results = await mapLimit(films, MATCH_CONCURRENCY, async (film) => {
 		try {
-			const movie = await findMovieByTitle(film.name, film.year);
-			if (!movie) return [filmKey(film), null] as const;
-			const poster = posterUrl(movie.poster, 'w500');
+			const found = await findTitleByName(film.name, film.year);
+			if (!found) return [filmKey(film), null] as const;
+			const poster = posterUrl(found.poster, 'w500');
 			const match: FilmMatch = {
-				tmdbId: movie.tmdbId,
-				title: movie.title,
+				tmdbId: found.tmdbId,
+				title: found.title,
 				...(poster ? { posterUrl: poster } : {}),
-				...(movie.year ? { year: movie.year } : {}),
-				...(movie.exact ? {} : { doubtful: true as const })
+				...(found.year ? { year: found.year } : {}),
+				...(found.creativeWorkType === 'tv_show' ? { creativeWorkType: 'tv_show' as const } : {}),
+				...(found.exact ? {} : { doubtful: true as const }),
+				...(found.seen?.length ? { seen: found.seen } : {})
 			};
 			return [filmKey(film), match] as const;
 		} catch (cause) {
@@ -100,53 +114,6 @@ async function listRepoRecords(client: Client, did: Did, collection: Nsid) {
 	return records;
 }
 
-function ownLists(records: RepoRecord[], did: Did) {
-	return records.flatMap((record): StoredList[] => {
-		const value = record.value as { $type?: unknown; name?: unknown; listType?: unknown };
-		if (value.$type !== LIST_COLLECTION || typeof value.name !== 'string') return [];
-		if (!isCanonicalResourceUri(record.uri)) return [];
-		const parsed = parseCanonicalResourceUri(record.uri);
-		if (parsed.repo !== did || parsed.collection !== LIST_COLLECTION) return [];
-		const itemOrder = (value as { itemOrder?: unknown }).itemOrder;
-		return [
-			{
-				uri: record.uri,
-				name: value.name.trim(),
-				...(typeof value.listType === 'string' && value.listType
-					? { listType: value.listType }
-					: {}),
-				...(Array.isArray(itemOrder)
-					? { itemOrder: itemOrder.filter((uri) => typeof uri === 'string') }
-					: {})
-			}
-		];
-	});
-}
-
-/**
- * The movie watched list and watchlist the import adds to, preferring typed
- * ones; among equals the oldest, like the title page's toggles.
- */
-export function pickImportLists(all: StoredList[]) {
-	const lists = oldestFirst(all);
-	const watched = lists.filter((list) => isWatchedList(list, 'movie'));
-	const watchlists = lists.filter(
-		(list) => isWatchlist(list) && list.listType !== 'tv_show_watchlist'
-	);
-	return {
-		watched:
-			watched.find((list) => list.listType === 'watched') ??
-			watched.find((list) => list.name === defaultWatchedListName('movie')),
-		watchlist:
-			watchlists.find((list) => list.listType === 'movie_watchlist') ??
-			watchlists.find((list) => list.listType === 'watchlist') ??
-			watchlists[0],
-		liked: lists.find(isLikedList),
-		allWatched: watched,
-		allWatchlists: watchlists
-	};
-}
-
 /**
  * What the person already has on their PDS (the source of truth), so the
  * import skips reviews for the same film and date and films already listed.
@@ -167,70 +134,7 @@ export async function loadExistingState(
 		}) ?? []
 	]);
 	const own = ownLists(lists, did);
-	const picked = pickImportLists(own);
-	const watchedUris = new Set(picked.allWatched.map((list) => list.uri as string));
-	const watchlistUris = new Set(picked.allWatchlists.map((list) => list.uri as string));
-	const likedUris = new Set(own.filter(isLikedList).map((list) => list.uri as string));
-	// Imported lists match the favourites list (the one the profile shows), or
-	// a list without a type by name.
-	const favoritesUri = pickFavoritesList(own.map((list) => ({ ...list, value: list })))?.uri;
-	const named = new Map<string, ExistingList>(
-		own
-			.filter((list) => isPlainList(list) || list.uri === favoritesUri)
-			.map((list) => [
-				list.uri,
-				{
-					uri: list.uri,
-					name: list.name,
-					...(list.listType ? { listType: list.listType } : {}),
-					...(list.itemOrder ? { itemOrder: list.itemOrder } : {}),
-					items: {}
-				}
-			])
-	);
-
-	const state: ExistingState = { reviews: [], watched: [], watchlist: [], liked: [] };
-	for (const record of reviews) {
-		const value = record.value as {
-			creativeWorkType?: unknown;
-			identifiers?: { tmdbId?: unknown };
-			createdAt?: unknown;
-		};
-		const tmdbId = value.identifiers?.tmdbId;
-		if (value.creativeWorkType !== 'movie' || typeof tmdbId !== 'string') continue;
-		if (typeof value.createdAt !== 'string') continue;
-		state.reviews.push(reviewKey(tmdbId, value.createdAt));
-	}
-	for (const record of items) {
-		const value = record.value as {
-			listUri?: unknown;
-			creativeWorkType?: unknown;
-			identifiers?: { tmdbId?: unknown };
-		};
-		const tmdbId = value.identifiers?.tmdbId;
-		if (typeof value.listUri !== 'string') continue;
-		const listed = named.get(value.listUri);
-		if (listed && value.creativeWorkType !== 'movie' && value.creativeWorkType !== 'tv_show') {
-			// A book or game list: films never go in there.
-			listed.otherMedia = true;
-		}
-		if (value.listUri === favoritesUri && value.creativeWorkType !== 'movie') {
-			// A show in the favourites still means they have favourites.
-			named.get(favoritesUri)!.items[`${String(value.creativeWorkType)}:${String(tmdbId)}`] =
-				record.uri;
-		}
-		if (value.creativeWorkType !== 'movie' || typeof tmdbId !== 'string') continue;
-		if (watchedUris.has(value.listUri)) state.watched.push(tmdbId);
-		if (watchlistUris.has(value.listUri)) state.watchlist.push(tmdbId);
-		if (likedUris.has(value.listUri)) state.liked!.push(tmdbId);
-		const list = named.get(value.listUri);
-		if (list && !list.items[tmdbId]) list.items[tmdbId] = record.uri;
-	}
-	state.lists = [...named.values()];
-	state.imported = imported;
-	state.rkeys = [...reviews, ...lists, ...items].map((record) =>
-		record.uri.slice(record.uri.lastIndexOf('/') + 1)
-	);
+	const state = existingStateFrom(did, { reviews, lists, items }, own, imported);
 	return state;
 }
 
@@ -257,34 +161,46 @@ async function createList(client: Client, did: Did, name: string, listType: stri
 	return { uri: response.data.uri, name, listType } satisfies StoredList;
 }
 
+type TargetLists = Partial<
+	Record<`${'watched' | 'watchlist'}:${SupportedCreativeWorkType}` | 'liked', StoredList>
+>;
+
+function typeOf(item: { creativeWorkType?: 'tv_show' }): SupportedCreativeWorkType {
+	return item.creativeWorkType ?? 'movie';
+}
+
+/** The watched lists, watchlists and Liked list this batch adds to, made when missing. */
 async function ensureLists(client: Client, did: Did, items: ImportItem[], own: StoredList[]) {
-	const needs = (kind: ImportItem['kind']) => items.some((item) => item.kind === kind);
-	const needsWatched = needs('watched');
-	const needsWatchlist = needs('watchlist');
-	const needsLiked = needs('liked');
-	if (!needsWatched && !needsWatchlist && !needsLiked) return {};
+	const needed = new Set<keyof TargetLists>();
+	for (const item of items) {
+		if (item.kind === 'watched' || item.kind === 'watchlist')
+			needed.add(`${item.kind}:${typeOf(item)}`);
+		if (item.kind === 'liked') needed.add('liked');
+	}
 
 	// Read again right before creating one, so a list made meanwhile (a heart
 	// pressed during the import, another tab) is used instead of a second one.
 	const load = async () => ownLists(await listRepoRecords(client, did, LIST_COLLECTION), did);
-	const ensure = (
-		kind: 'watched' | 'watchlist' | 'liked',
-		create: () => Promise<StoredList>
-	): Promise<StoredList> =>
-		findOrCreateList({ known: own, load, pick: (lists) => pickImportLists(lists)[kind], create });
-	return {
-		watched: needsWatched
-			? await ensure('watched', () =>
-					createList(client, did, defaultWatchedListName('movie'), 'watched')
-				)
-			: undefined,
-		watchlist: needsWatchlist
-			? await ensure('watchlist', () => createList(client, did, 'Watchlist', 'movie_watchlist'))
-			: undefined,
-		liked: needsLiked
-			? await ensure('liked', () => createList(client, did, LIKED_LIST_NAME, LIKED_LIST_TYPE))
-			: undefined
-	};
+	const lists: TargetLists = {};
+	for (const key of needed) {
+		const [kind, type = 'movie'] = key.split(':') as [
+			'watched' | 'watchlist' | 'liked',
+			SupportedCreativeWorkType?
+		];
+		const create = () =>
+			kind === 'watched'
+				? createList(client, did, defaultWatchedListName(type), 'watched')
+				: kind === 'watchlist'
+					? createList(client, did, defaultWatchlistName(type), watchlistType(type))
+					: createList(client, did, LIKED_LIST_NAME, LIKED_LIST_TYPE);
+		lists[key] = await findOrCreateList({
+			known: own,
+			load,
+			pick: (candidates) => pickImportLists(candidates, type)[kind],
+			create
+		});
+	}
+	return lists;
 }
 
 /** A PDS refusal; carries how long to wait when it was a rate limit. */
@@ -406,10 +322,12 @@ const MAX_SWAP_ATTEMPTS = 3;
 async function updateListOrder(client: Client, did: Did, item: ImportListRecord) {
 	const uri = item.list.uri!;
 	const { rkey } = parseCanonicalResourceUri(uri as CanonicalResourceUri);
-	const planned = item.itemOrder.map((entry) =>
-		typeof entry === 'number' ? importListItemUri(did, { list: item.list, tmdbId: entry }) : entry
-	);
+	const planned = item.itemOrder.map((entry) => orderedUri(did, item.list, entry));
 	const madeByImport = importedList(item.list) !== undefined;
+	// A corrected match takes the old item's place.
+	const replacing = new Map(
+		(item.replaced ?? []).map(({ uri, entry }) => [uri, orderedUri(did, item.list, entry)])
+	);
 
 	for (let attempt = 0; attempt < MAX_SWAP_ATTEMPTS; attempt++) {
 		const { cid, value } = await loadListRecord(client, did, rkey);
@@ -417,12 +335,16 @@ async function updateListOrder(client: Client, did: Did, item: ImportListRecord)
 			? value.itemOrder.filter((entry): entry is string => typeof entry === 'string')
 			: [];
 		const candidates = item.itemOrder.flatMap((entry) =>
-			typeof entry === 'number' ? [importListItemUri(did, { list: item.list, tmdbId: entry })] : []
+			orderedFilm(entry) ? [orderedUri(did, item.list, entry)] : []
 		);
 		const present = new Set(
 			await withoutMissingItems(client, did, uri, [...new Set([...current, ...candidates])])
 		);
-		const kept = [...new Set(current)].filter((entry) => present.has(entry));
+		const swapped = current.map((entry) => {
+			const next = replacing.get(entry);
+			return next && present.has(next) ? next : entry;
+		});
+		const kept = [...new Set(swapped)].filter((entry) => present.has(entry));
 		const created = candidates.filter((entry) => present.has(entry));
 		const added = created.filter((entry) => !kept.includes(entry));
 		const itemOrder = madeByImport ? insertByPosition(kept, planned, added) : [...kept, ...added];
@@ -468,30 +390,117 @@ async function favoritesTaken(did: Did, own: StoredList[], target: ImportListRef
 	const list = { ...target, uri: current.uri };
 	return items.some(
 		(item) =>
-			item.creativeWorkType !== 'movie' ||
+			(item.creativeWorkType !== 'movie' && item.creativeWorkType !== 'tv_show') ||
 			typeof item.tmdbId !== 'string' ||
-			item.uri !== importListItemUri(did, { list, tmdbId: Number(item.tmdbId) })
+			item.uri !==
+				importListItemUri(did, {
+					list,
+					tmdbId: Number(item.tmdbId),
+					...(item.creativeWorkType === 'tv_show' ? { creativeWorkType: 'tv_show' as const } : {})
+				})
 	);
 }
 
-function loadMetadata(tmdbId: number): Promise<RecordMetadata> {
-	return getReviewRecordMetadata(tmdbId, 'movie');
+function loadMetadata(key: string): Promise<RecordMetadata> {
+	const [type, id] = key.split(':') as [SupportedCreativeWorkType, string];
+	return getReviewRecordMetadata(Number(id), type);
 }
 
-async function existingRkeys(
+function metadataKey(item: { tmdbId: number; creativeWorkType?: 'tv_show' }) {
+	return `${typeOf(item)}:${item.tmdbId}`;
+}
+
+const COLLECTIONS = { review: REVIEW_COLLECTION, listItem: LIST_ITEM_COLLECTION } as const;
+
+/** A record on the PDS; null when it doesn't exist. Rate limits and server errors throw. */
+async function getOwnRecord(client: Client, did: Did, collection: Nsid, rkey: string) {
+	const response = await client.get('com.atproto.repo.getRecord', {
+		params: { repo: did, collection, rkey }
+	});
+	if (response.ok) {
+		return {
+			cid: response.data.cid as string | undefined,
+			value: response.data.value as Record<string, unknown>
+		};
+	}
+	if (response.status === 400) return null;
+	throw new RateLimitedOr(response.status, response.headers, 'Could not load a record');
+}
+
+function fingerprintOf(collection: 'review' | 'listItem', value: Record<string, unknown>) {
+	return collection === 'review' ? reviewFingerprint(value) : itemFingerprint(value);
+}
+
+/**
+ * Deletes the record an earlier import wrote for a wrong match, if it still
+ * holds that film and is as the import wrote it; `swapRecord` keeps an edit
+ * made meanwhile. Returns whether it was deleted.
+ */
+async function deleteReplaced(client: Client, did: Did, replaced: ImportReplaced) {
+	const collection = COLLECTIONS[replaced.collection];
+	const found = await getOwnRecord(client, did, collection, replaced.rkey);
+	if (!found?.cid) return false;
+	const value = found.value as FilmValue;
+	if (
+		value.creativeWorkType !== replaced.creativeWorkType ||
+		value.identifiers?.tmdbId !== String(replaced.tmdbId) ||
+		fingerprintOf(replaced.collection, found.value) !== replaced.fingerprint
+	) {
+		return false;
+	}
+	const response = await client.post('com.atproto.repo.deleteRecord', {
+		input: { repo: did, collection, rkey: replaced.rkey, swapRecord: found.cid }
+	});
+	if (response.ok) return true;
+	const code = (response.data as { error?: unknown } | undefined)?.error;
+	// Changed meanwhile: the person's version stays.
+	if (code === 'InvalidSwap') return false;
+	throw new RateLimitedOr(response.status, response.headers, 'Could not replace a record');
+}
+
+/**
+ * Sets a review an earlier import wrote to the person's current rating, if
+ * it still holds the same film and is as the import wrote it.
+ */
+async function updateRating(client: Client, did: Did, item: ImportRatingUpdate) {
+	const found = await getOwnRecord(client, did, REVIEW_COLLECTION, item.rkey);
+	if (!found?.cid) return false;
+	const value = found.value as FilmValue;
+	if (
+		value.creativeWorkType !== typeOf(item) ||
+		value.identifiers?.tmdbId !== String(item.tmdbId) ||
+		reviewFingerprint(found.value) !== item.fingerprint
+	) {
+		return false;
+	}
+	const put = await client.post('com.atproto.repo.putRecord', {
+		input: {
+			repo: did,
+			collection: REVIEW_COLLECTION,
+			rkey: item.rkey,
+			record: { ...found.value, rating: item.rating },
+			swapRecord: found.cid
+		}
+	});
+	if (put.ok) return true;
+	const code = (put.data as { error?: unknown } | undefined)?.error;
+	// Changed meanwhile: the person's edit stays.
+	if (code === 'InvalidSwap') return false;
+	throw new RateLimitedOr(put.status, put.headers, 'Could not update a rating');
+}
+
+/** Which of these records exist, as `collection/rkey`. */
+async function existingRecords(
 	client: Client,
 	did: Did,
 	writes: { collection: Nsid; rkey: string }[]
 ) {
-	const found = await Promise.all(
-		writes.map(async (write) => {
-			const response = await client.get('com.atproto.repo.getRecord', {
-				params: { repo: did, collection: write.collection, rkey: write.rkey }
-			});
-			return response.ok ? write.rkey : null;
-		})
+	const found = await mapLimit(writes, MATCH_CONCURRENCY, async (write) =>
+		(await getOwnRecord(client, did, write.collection, write.rkey))
+			? `${write.collection}/${write.rkey}`
+			: null
 	);
-	return new Set(found.filter((rkey) => rkey !== null));
+	return new Set(found.filter((key) => key !== null));
 }
 
 async function notifyIndex(uris: string[]) {
@@ -552,15 +561,17 @@ export async function writeImportBatch(
 		}
 	}
 	const lists = await ensureLists(client, did, items, own);
-	const metadata = new Map<number, RecordMetadata>();
-	const failed: number[] = [];
-	const films = items.flatMap((item) => (item.kind === 'list' ? [] : [item.tmdbId]));
-	await mapLimit([...new Set(films)], MATCH_CONCURRENCY, async (id) => {
+	const metadata = new Map<string, RecordMetadata>();
+	const failed: string[] = [];
+	const films = items.flatMap((item) =>
+		item.kind === 'list' || item.kind === 'rating' ? [] : [metadataKey(item)]
+	);
+	await mapLimit([...new Set(films)], MATCH_CONCURRENCY, async (key) => {
 		try {
-			metadata.set(id, await loadMetadata(id));
+			metadata.set(key, await loadMetadata(key));
 		} catch (cause) {
-			console.error('Could not load movie metadata for import', cause);
-			failed.push(id);
+			console.error('Could not load metadata for import', cause);
+			failed.push(key);
 		}
 	});
 
@@ -577,8 +588,40 @@ export async function writeImportBatch(
 		value
 	});
 
+	// Only records an import wrote (the ledger knows them) are ever changed or replaced.
+	const touches = items.flatMap((item) =>
+		item.kind === 'rating'
+			? [item.rkey]
+			: 'replaces' in item && item.replaces
+				? [item.replaces.rkey]
+				: []
+	);
+	const ours =
+		touches.length > 0 && ledger
+			? await ledger.has(did, touches).catch((cause) => {
+					console.error('Could not load the import ledger', cause);
+					return new Set<string>();
+				})
+			: new Set<string>();
+	/** Earlier records to delete once the record replacing them (by `collection/rkey`) is saved. */
+	const replacements: { write: Write; replaced: ImportReplaced }[] = [];
+
+	let updated = 0;
 	const writes: Write[] = [];
+	const add = (write: Write, item: ImportItem) => {
+		writes.push(write);
+		if ('replaces' in item && item.replaces && ours.has(item.replaces.rkey)) {
+			replacements.push({ write, replaced: item.replaces });
+		}
+	};
 	for (const item of items) {
+		if (item.kind === 'rating') {
+			if (ours.has(item.rkey) && (await updateRating(client, did, item))) {
+				updated++;
+				await notifyIndex([`at://${did}/${REVIEW_COLLECTION}/${item.rkey}`]);
+			}
+			continue;
+		}
 		if (item.kind === 'list') {
 			if (!item.list.uri) {
 				writes.push(
@@ -594,27 +637,32 @@ export async function writeImportBatch(
 			orderUpdates.push(item);
 			continue;
 		}
-		const meta = metadata.get(item.tmdbId);
+		const meta = metadata.get(metadataKey(item));
 		if (!meta) continue;
 		if (item.kind === 'review') {
-			writes.push(create(REVIEW_COLLECTION, importRkey(item), buildImportReview(item, meta)));
+			add(create(REVIEW_COLLECTION, importRkey(item), buildImportReview(item, meta)), item);
 		} else if (item.kind === 'listItem') {
-			writes.push(
+			add(
 				create(
 					LIST_ITEM_COLLECTION,
-					importRkey({ kind: 'listItem', list: item.list, tmdbId: item.tmdbId }),
+					importRkey({ ...item, kind: 'listItem' }),
 					buildImportListEntry(item, did, meta)
-				)
+				),
+				item
 			);
 		} else {
-			const list = lists[item.kind];
+			const key: keyof TargetLists =
+				item.kind === 'liked' ? 'liked' : `${item.kind}:${typeOf(item)}`;
+			const list = lists[key];
 			if (!list) continue;
-			writes.push(
-				create(LIST_ITEM_COLLECTION, importRkey(item), buildImportListItem(item, list, meta))
+			add(
+				create(LIST_ITEM_COLLECTION, importRkey(item), buildImportListItem(item, list, meta)),
+				item
 			);
 		}
 	}
 
+	const key = (write: { collection: Nsid; rkey: string }) => `${write.collection}/${write.rkey}`;
 	let pending = writes;
 	// Record keys that are on the PDS after this batch, for the client's record of what it imported.
 	const landed: string[] = [];
@@ -633,14 +681,29 @@ export async function writeImportBatch(
 			throw new RateLimitedOr(response.status, response.headers, 'Could not save this batch');
 		}
 		// A previous attempt may have landed: drop records that already exist and retry once.
-		const existing = await existingRkeys(client, did, pending);
+		const existing = await existingRecords(client, did, pending);
 		if (existing.size === 0) {
 			throw new RateLimitedOr(response.status, response.headers, 'Could not save this batch');
 		}
-		skipped += existing.size;
-		landed.push(...existing);
-		pending = pending.filter((write) => !existing.has(write.rkey));
+		const already = pending.filter((write) => existing.has(key(write)));
+		skipped += already.length;
+		landed.push(...already.map((write) => write.rkey));
+		pending = pending.filter((write) => !existing.has(key(write)));
 	}
+
+	// Only now that the right records are saved, the wrong ones go. If this
+	// stops halfway, the old record stays until the next run.
+	const deletedUris: string[] = [];
+	const saved = new Set(
+		[...pending, ...writes.filter((write) => landed.includes(write.rkey))].map(key)
+	);
+	for (const { write, replaced } of replacements) {
+		if (!saved.has(key(write))) continue;
+		if (await deleteReplaced(client, did, replaced)) {
+			deletedUris.push(`at://${did}/${COLLECTIONS[replaced.collection]}/${replaced.rkey}`);
+		}
+	}
+	await notifyIndex(deletedUris);
 
 	for (const item of orderUpdates) await updateListOrder(client, did, item);
 
@@ -654,5 +717,5 @@ export async function writeImportBatch(
 	}
 	// Lists themselves are not counted as imported entries.
 	const written = pending.filter((write) => write.collection !== LIST_COLLECTION).length;
-	return { written, skipped, failed: failed.length };
+	return { written, updated, skipped, failed: failed.length };
 }

@@ -34,6 +34,7 @@ import {
 	type WatchProvider as TmdbWatchAvailability,
 	type WatchProviderItem as TmdbWatchProvider
 } from '@lorenzopant/tmdb';
+import { findTitle, type TitleSearch } from './letterboxd/match';
 import type { MixSource } from './mix';
 import type {
 	CastMember,
@@ -788,86 +789,79 @@ export function searchMedia(query: string): Promise<MediaSummary[]> {
 	);
 }
 
-type MovieSearchResponse = {
+type TitleSearchResponse = {
 	results: Array<{
 		id: number;
-		title: string;
+		title?: string;
+		name?: string;
 		original_title?: string;
+		original_name?: string;
 		release_date?: string;
+		first_air_date?: string;
 		poster_path?: string | null;
 	}>;
 };
 
-function normalizeTitle(value: string) {
-	return value
-		.normalize('NFKD')
-		.replace(/[\u0300-\u036f]/g, '')
-		.toLocaleLowerCase('en-US')
-		.replace(/&/g, 'and')
-		.replace(/[^\p{L}\p{N}]+/gu, ' ')
-		.trim();
+/** TMDB search and alternative titles for the Letterboxd matcher, cached for a week. */
+export function tmdbTitleSearch(): TitleSearch {
+	const cache = getPublicDataCache(WEEK);
+	return {
+		async search(kind, query, year, anyRelease = false) {
+			const path = kind === 'movie' ? 'movie' : 'tv';
+			const filter =
+				kind === 'tv_show' ? 'first_air_date_year' : anyRelease ? 'year' : 'primary_release_year';
+			const response = await cachePublicData(
+				cache,
+				`tmdb:title-search:v2:${path}:${query.toLocaleLowerCase('en-US')}:${year ? `${filter}=${year}` : ''}`,
+				() =>
+					getTmdbJson<TitleSearchResponse>(`search/${path}`, {
+						query,
+						include_adult: 'false',
+						page: 1,
+						...(year ? { [filter]: year } : {})
+					})
+			);
+			return response.results.flatMap((result) => {
+				const title = result.title ?? result.name;
+				if (!title) return [];
+				const originalTitle = result.original_title ?? result.original_name;
+				const date = result.release_date ?? result.first_air_date;
+				return [
+					{
+						id: result.id,
+						title,
+						...(originalTitle ? { originalTitle } : {}),
+						...(date ? { date } : {}),
+						posterPath: result.poster_path ?? null
+					}
+				];
+			});
+		},
+		async alternativeTitles(kind, id) {
+			const path = kind === 'movie' ? 'movie' : 'tv';
+			const response = await cachePublicData(
+				cache,
+				`tmdb:alternative-titles:v1:${path}:${id}`,
+				() =>
+					getTmdbJson<{ titles?: { title?: string }[]; results?: { title?: string }[] }>(
+						`${path}/${id}/alternative_titles`
+					)
+			);
+			return (response.titles ?? response.results ?? []).flatMap((entry) =>
+				entry.title ? [entry.title] : []
+			);
+		}
+	};
 }
 
 /**
- * Finds the TMDB movie for a title and release year (as Letterboxd exports
- * them). Prefers an exact title in that year, then one year off (festival vs.
- * release dates), then the top result for that year. Null when nothing fits.
+ * Finds the TMDB movie (or, failing that, TV show) for a title and year as
+ * Letterboxd exports them. See `findTitle`.
  */
-export async function findMovieByTitle(
-	title: string,
-	year: number | null
-): Promise<(Omit<MediaSummary, 'year'> & { year: number | null; exact: boolean }) | null> {
-	const query = title.trim();
-	if (!query) return null;
-	const cache = getPublicDataCache(WEEK);
-	const search = (params: Record<string, string | number>) =>
-		cachePublicData(
-			cache,
-			`tmdb:movie-search:v1:${query.toLocaleLowerCase('en-US')}:${params.primary_release_year ?? ''}`,
-			() =>
-				getTmdbJson<MovieSearchResponse>('search/movie', {
-					query,
-					include_adult: 'false',
-					page: 1,
-					...params
-				})
-		);
-
-	const wanted = normalizeTitle(query);
-	const yearOf = (date?: string) => (date ? Number(date.slice(0, 4)) : null);
-	const sameTitle = (result: MovieSearchResponse['results'][number]) =>
-		normalizeTitle(result.title) === wanted ||
-		(!!result.original_title && normalizeTitle(result.original_title) === wanted);
-
-	let match: MovieSearchResponse['results'][number] | undefined;
-	if (year) {
-		const byYear = (await search({ primary_release_year: year })).results;
-		match = byYear.find(sameTitle);
-		if (!match) {
-			const any = (await search({})).results;
-			match =
-				any.find((result) => sameTitle(result) && yearOf(result.release_date) === year) ??
-				any.find(
-					(result) => sameTitle(result) && Math.abs((yearOf(result.release_date) ?? 0) - year) === 1
-				) ??
-				byYear[0];
-		}
-	} else {
-		const any = (await search({})).results;
-		match = any.find(sameTitle) ?? any[0];
-	}
-
+export async function findTitleByName(title: string, year: number | null) {
+	const match = await findTitle(tmdbTitleSearch(), title, year);
 	if (!match) return null;
-	const matchYear = yearOf(match.release_date);
-	return {
-		tmdbId: match.id,
-		creativeWorkType: 'movie',
-		title: match.title,
-		poster: toTmdbImage(match.poster_path),
-		year: matchYear,
-		// Same title and (within a year) the same year; anything else is a best guess.
-		exact: sameTitle(match) && (!year || (matchYear !== null && Math.abs(matchYear - year) <= 1))
-	};
+	return { ...match, poster: toTmdbImage(match.posterPath) };
 }
 
 export async function getDetails(

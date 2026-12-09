@@ -39,7 +39,7 @@
 
 	let { data }: { data: PageData } = $props();
 
-	type Totals = { written: number; failed: number; lists: number };
+	type Totals = { written: number; updated?: number; failed: number; lists: number };
 	type Job = Totals & { did: string; items: ImportItem[]; done: number };
 	type Loaded = {
 		parsed: LetterboxdExport;
@@ -56,7 +56,9 @@
 		| { name: 'finished'; totals: Totals };
 
 	const JOB_KEY = 'atmo-watch:letterboxd-import';
-	const MATCH_KEY = 'atmo-watch:letterboxd-matches';
+	/** Matches from before shows and better matching are found again; picks by hand are kept. */
+	const OLD_MATCH_KEY = 'atmo-watch:letterboxd-matches';
+	const MATCH_KEY = 'atmo-watch:letterboxd-matches-v2';
 	const SKIP_KEY = 'atmo-watch:letterboxd-skipped';
 	/** Matching batches in flight at once. */
 	const MATCH_PARALLEL = 3;
@@ -128,6 +130,12 @@
 	}
 
 	onMount(() => {
+		const old = readJson<Record<string, FilmMatch | null>>(OLD_MATCH_KEY);
+		if (old) {
+			const hand = Object.fromEntries(Object.entries(old).filter(([, match]) => match?.manual));
+			writeJson(MATCH_KEY, { ...hand, ...(readJson(MATCH_KEY) ?? {}) });
+			localStorage.removeItem(OLD_MATCH_KEY);
+		}
 		const job = readJson<Job>(JOB_KEY);
 		if (job && job.did === data.did && job.done < job.items.length) pending = job;
 		skipped = readJson<string[]>(SKIP_KEY) ?? [];
@@ -214,6 +222,7 @@
 		const chosen: FilmMatch = {
 			tmdbId: item.tmdbId,
 			title: item.title,
+			...(item.creativeWorkType === 'tv_show' ? { creativeWorkType: 'tv_show' as const } : {}),
 			...(item.poster ? { posterUrl: posterUrl(item.poster, 'w500') } : {}),
 			manual: true
 		};
@@ -254,6 +263,7 @@
 
 	const STEP_LABELS: Record<ImportItem['kind'], string> = {
 		review: 'Diary',
+		rating: 'Ratings',
 		watched: 'Watched films',
 		watchlist: 'Watchlist',
 		liked: 'Liked films',
@@ -302,6 +312,7 @@
 			}
 
 			job.written += result.written;
+			job.updated = (job.updated ?? 0) + result.updated;
 			job.failed += result.failed;
 			job.done += batch.length;
 			writeJson(JOB_KEY, job);
@@ -310,7 +321,12 @@
 		localStorage.removeItem(JOB_KEY);
 		step = {
 			name: 'finished',
-			totals: { written: job.written, failed: job.failed, lists: job.lists }
+			totals: {
+				written: job.written,
+				updated: job.updated,
+				failed: job.failed,
+				lists: job.lists
+			}
 		};
 	}
 
@@ -522,7 +538,7 @@
 
 			{#if items.length === 0}
 				<p class="mt-6 text-base-300">Nothing new to import.</p>
-			{:else}
+			{:else if rows.length > 0 || lists.length > 0}
 				<ul class="mt-6 divide-y divide-base-800 border-y border-base-800">
 					{#each rows as row (row.label)}
 						<li class="flex items-center justify-between gap-4 py-3">
@@ -560,8 +576,25 @@
 				</ul>
 			{/if}
 
-			{#if counts.existing || counts.removed || favorites.skipped || unresolvedFavorites.length}
+			{#if counts.existing || counts.removed || counts.corrected || counts.updated || counts.changed || favorites.skipped || unresolvedFavorites.length}
 				<ul class="mt-3 space-y-1 text-sm text-base-400">
+					{#if counts.corrected}
+						<li>
+							{plural(counts.corrected, 'earlier match', 'earlier matches')} corrected.
+						</li>
+					{/if}
+					{#if counts.updated}
+						<li>
+							{plural(counts.updated, 'rating')} updated to your current Letterboxd rating.
+						</li>
+					{/if}
+					{#if counts.changed}
+						<li>
+							{plural(counts.changed, 'entry', 'entries')} you changed {counts.changed === 1
+								? 'was'
+								: 'were'} left as {counts.changed === 1 ? 'it is' : 'they are'}.
+						</li>
+					{/if}
 					{#if counts.existing}
 						<li>{plural(counts.existing, 'entry', 'entries')} already here, skipped.</li>
 					{/if}
@@ -643,8 +676,8 @@
 										inline
 										autofocus
 										initialQuery={row.film.name}
-										mediaTypes={['movie']}
-										placeholder="Search a film…"
+										mediaTypes={['movie', 'tv_show']}
+										placeholder="Search a film or show…"
 										class="mt-3"
 										onSelect={(item) => pickMatch(row.key, item)}
 									/>
@@ -677,7 +710,9 @@
 			<p class="mt-3 text-sm text-base-400">You can leave and continue later.</p>
 		{:else if step.name === 'finished'}
 			<p class="mt-6 text-base-200">
-				Done. {plural(step.totals.written, 'entry', 'entries')} imported.
+				Done. {plural(step.totals.written, 'entry', 'entries')} imported{step.totals.updated
+					? `, ${plural(step.totals.updated, 'rating')} updated`
+					: ''}.
 			</p>
 			{#if step.totals.failed}
 				<p class="mt-2 text-sm text-base-400">

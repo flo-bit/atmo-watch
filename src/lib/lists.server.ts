@@ -3,13 +3,7 @@ import { contrail } from '$lib/contrail-client.server';
 import { isLikedList } from '$lib/liked';
 import type * as ListRecords from '$lib/contrail/types/types/watch/atmo/list/listRecords';
 import type * as ListItemRecords from '$lib/contrail/types/types/watch/atmo/listItem/listRecords';
-import type {
-	ActorSummary,
-	MediaImage,
-	MediaListModel,
-	MediaSummary,
-	SupportedCreativeWorkType
-} from '$lib/types';
+import type { ActorSummary, MediaImage, MediaListModel, MediaSummary } from '$lib/types';
 import { fillMissingPosters } from '$lib/tmdb-posters.server';
 import { yearOf } from '$lib/utils';
 import type { ActorIdentifier, ResourceUri } from '@atcute/lexicons';
@@ -20,23 +14,7 @@ type ListRecord = Pick<ListRecords.Record, 'uri' | 'did' | 'rkey' | 'value'> & {
 	itemsCount?: number;
 };
 
-export function defaultWatchedListName(creativeWorkType: SupportedCreativeWorkType) {
-	return creativeWorkType === 'movie' ? 'Watched Movies' : 'Watched Shows';
-}
-
-export function isWatchedList(
-	list: { name: string; listType?: string },
-	creativeWorkType: SupportedCreativeWorkType
-) {
-	return list.listType === 'watched' || list.name === defaultWatchedListName(creativeWorkType);
-}
-
-const WATCHLIST_TYPES = new Set(['watchlist', 'movie_watchlist', 'tv_show_watchlist']);
-
-/** A list of titles someone wants to watch, whichever app created it. */
-export function isWatchlist(list: { name: string; listType?: string }) {
-	return list.listType ? WATCHLIST_TYPES.has(list.listType) : /watchlist/i.test(list.name);
-}
+export { defaultWatchedListName, isWatchedList, isWatchlist } from '$lib/list-kinds';
 
 function getPoster(record: ListItemRecord): MediaImage | null {
 	if (record.value.poster) {

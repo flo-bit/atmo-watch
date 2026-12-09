@@ -3,6 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import fixtureUrl from '$lib/letterboxd/fixtures/letterboxd-export.zip?url';
 import type { ImportItem } from '$lib/letterboxd/plan';
+import { importRkey, itemFingerprint } from '$lib/letterboxd/keys';
 
 const mocks = vi.hoisted(() => ({
 	match: vi.fn(),
@@ -133,11 +134,10 @@ it('lets a film be matched by hand or skipped', async () => {
 	await pickFixture();
 
 	await page.getByRole('button', { name: 'Find' }).click();
-	// Only films are offered.
+	// Films and shows are offered (Letterboxd lists some miniseries as films).
 	await expect.element(page.getByText('Zzyzx', { exact: true })).toBeVisible();
-	expect(page.getByText('Zzyzx Show').elements()).toHaveLength(0);
-	await page.getByText('Zzyzx', { exact: true }).click();
-	await expect.element(page.getByText('→ Zzyzx')).toBeVisible();
+	await page.getByText('Zzyzx Show').click();
+	await expect.element(page.getByText('→ Zzyzx Show')).toBeVisible();
 
 	// Skip the guessed match.
 	await page.getByRole('button', { name: 'Skip' }).click();
@@ -145,10 +145,84 @@ it('lets a film be matched by hand or skipped', async () => {
 
 	await page.getByRole('button', { name: /^Import \d+ entries$/ }).click();
 	await expect.element(page.getByText(/^Done\./)).toBeVisible();
-	expect(written.some((item) => 'tmdbId' in item && item.tmdbId === 4242)).toBe(true);
+	expect(written).toContainEqual(
+		expect.objectContaining({ tmdbId: 1, creativeWorkType: 'tv_show', title: 'Zzyzx Show' })
+	);
 	expect(written.some((item) => 'title' in item && item.title === 'Hancock Park')).toBe(false);
 	// The choices are kept for the next run.
-	expect(JSON.parse(localStorage.getItem('atmo-watch:letterboxd-matches')!)).toMatchObject({
-		'zzyzx unmatchable film|1888': { tmdbId: 4242, manual: true }
+	expect(JSON.parse(localStorage.getItem('atmo-watch:letterboxd-matches-v2')!)).toMatchObject({
+		'zzyzx unmatchable film|1888': { tmdbId: 1, creativeWorkType: 'tv_show', manual: true }
 	});
+});
+
+it('finds films again after matching improved, keeping matches picked by hand', async () => {
+	localStorage.setItem(
+		'atmo-watch:letterboxd-matches',
+		JSON.stringify({
+			'zzyzx unmatchable film|1888': { tmdbId: 7, title: 'Mine', manual: true },
+			'the matrix|1999': { tmdbId: 1, title: 'Old guess', doubtful: true }
+		})
+	);
+	render(ImportPage, { data });
+	await pickFixture();
+	await expect.element(page.getByRole('button', { name: /^Import/ })).toBeVisible();
+	const asked = mocks.match.mock.calls.flatMap(([films]) =>
+		(films as { name: string }[]).map((film) => film.name)
+	);
+	expect(asked).toContain('The Matrix');
+	expect(asked).not.toContain('Zzyzx Unmatchable Film');
+	expect(localStorage.getItem('atmo-watch:letterboxd-matches')).toBeNull();
+});
+
+it('says how many earlier matches a re-run corrects and which changed ones it leaves', async () => {
+	mocks.match.mockImplementation(async (films: { name: string; year: number | null }[]) =>
+		Object.fromEntries(
+			films.map((film) => [
+				`${film.name.toLocaleLowerCase('en-US')}|${film.year ?? ''}`,
+				film.name === 'Spirited Away'
+					? { tmdbId: 129, title: 'Spirited Away', seen: ['129', '999'] }
+					: film.name === 'Seven Samurai'
+						? { tmdbId: 346, title: 'Seven Samurai', seen: ['346', '998'] }
+						: null
+			])
+		)
+	);
+	// The earlier import put film 999 where Spirited Away is (watched, 2022-12-30)
+	// and film 998 on the watchlist where Seven Samurai is; the second was edited since.
+	const watched = importRkey({ kind: 'watched', tmdbId: 999, date: '2022-12-30' });
+	const watchlist = importRkey({ kind: 'watchlist', tmdbId: 998, date: '2024-02-01' });
+	const at = (date: string) => `${date}T12:00:00.000Z`;
+	mocks.state.mockResolvedValue({
+		reviews: [],
+		watched: ['999'],
+		watchlist: ['998'],
+		imported: [watched, watchlist],
+		rkeys: [watched, watchlist],
+		importedRecords: [
+			{
+				rkey: watched,
+				uri: `at://did:plc:viewer/social.popfeed.feed.listItem/${watched}`,
+				slot: 'watched',
+				tmdbId: '999',
+				creativeWorkType: 'movie',
+				title: 'Spirited',
+				date: '2022-12-30',
+				fingerprint: itemFingerprint({ addedAt: at('2022-12-30'), completedAt: at('2022-12-30') })
+			},
+			{
+				rkey: watchlist,
+				uri: `at://did:plc:viewer/social.popfeed.feed.listItem/${watchlist}`,
+				slot: 'watchlist',
+				tmdbId: '998',
+				creativeWorkType: 'movie',
+				title: 'Samurai',
+				date: '2024-02-01',
+				fingerprint: itemFingerprint({ addedAt: at('2024-02-01'), description: 'mine' })
+			}
+		]
+	});
+	render(ImportPage, { data });
+	await pickFixture();
+	await expect.element(page.getByText('1 earlier match corrected.')).toBeVisible();
+	await expect.element(page.getByText('1 entry you changed was left as it is.')).toBeVisible();
 });

@@ -1,4 +1,4 @@
-import { isWatchedList, isWatchlist } from '$lib/lists.server';
+import { isWatchedList, isWatchlist } from '$lib/list-kinds';
 import { isLikedList } from '$lib/liked';
 import { isWatchedMarker } from '$lib/server/log-records';
 import type { SupportedCreativeWorkType } from '$lib/types';

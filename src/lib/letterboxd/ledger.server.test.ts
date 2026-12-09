@@ -13,5 +13,8 @@ describe('import ledger', () => {
 		await ledger.add('did:plc:b', ['3kother']);
 		expect((await ledger.load('did:plc:a')).sort()).toEqual([...keys].sort());
 		expect(await ledger.load('did:plc:b')).toEqual(['3kother']);
+		expect(await ledger.has('did:plc:a', [keys[5], '3kother', keys[99]])).toEqual(
+			new Set([keys[5], keys[99]])
+		);
 	});
 });
