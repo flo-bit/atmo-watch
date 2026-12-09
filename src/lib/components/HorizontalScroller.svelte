@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { horizontalWheel } from '$lib/horizontal-wheel';
 	import { cn } from '$lib/utils';
 
 	let {
@@ -19,6 +20,7 @@
 		className
 	)}
 	aria-label={label}
+	{@attach horizontalWheel}
 >
 	{@render children()}
 </div>
