@@ -17,8 +17,17 @@ export type TitleResult = {
 export type TitleKind = 'movie' | 'tv_show';
 
 export type TitleSearch = {
-	/** `year`: any release that year (festival, premiere…), not only the first. */
-	search(kind: TitleKind, query: string, year?: number): Promise<TitleResult[]>;
+	/**
+	 * `year` filters by the first release (or first air date); with `anyRelease`,
+	 * movies released in any way that year (festival, premiere…). Dates in the
+	 * results may be one country's release, not the first.
+	 */
+	search(
+		kind: TitleKind,
+		query: string,
+		year?: number,
+		anyRelease?: boolean
+	): Promise<TitleResult[]>;
 	alternativeTitles(kind: TitleKind, id: number): Promise<string[]>;
 };
 
@@ -110,19 +119,17 @@ async function findKind(
 	year: number | null
 ): Promise<{ match: TitleMatch | null; guess?: TitleResult }> {
 	const wanted = normalizeTitle(title);
+	const same = (results: TitleResult[]) => results.find((result) => sameTitle(result, wanted));
 
-	// A release that year (for movies TMDB counts festival and later releases
-	// too, which is often the year Letterboxd has): the one first released
-	// closest to it.
+	// First released that year: TMDB's most relevant one with the title.
 	const inYear = year ? await api.search(kind, title, year) : [];
-	const sameInYear = inYear.filter((result) => sameTitle(result, wanted));
-	if (sameInYear.length > 0) {
-		const best = closest(sameInYear, year)!;
-		if (distance(best, year) <= 1) return { match: toMatch(kind, best, true) };
-		// First released in another year: one with the same title first released
-		// then (a remake missing from this year's results) wins.
-		const closer = byTitle(await api.search(kind, title), wanted, year);
-		return { match: toMatch(kind, closer?.exact ? closer.result : best, true) };
+	const first = same(inYear);
+	if (first) return { match: toMatch(kind, first, true) };
+
+	// Released some other way that year (Letterboxd often has the festival year).
+	if (year && kind === 'movie') {
+		const anyRelease = same(await api.search(kind, title, year, true));
+		if (anyRelease) return { match: toMatch(kind, anyRelease, true) };
 	}
 
 	const any = await api.search(kind, title);
@@ -138,7 +145,7 @@ async function findKind(
 		for (const result of candidates) {
 			const titles = await api.alternativeTitles(kind, result.id);
 			if (titles.some((alternative) => normalizeTitle(alternative) === wanted)) {
-				return { match: toMatch(kind, result, distance(result, year) <= 1 || year === null) };
+				return { match: toMatch(kind, result, year === null || distance(result, year) <= 1) };
 			}
 		}
 	}
@@ -152,11 +159,7 @@ async function findKind(
 		if (full) return { match: toMatch(kind, full.result, full.exact) };
 	}
 
-	const guess = year
-		? inYear.find((result) => yearOf(result) === year)
-		: kind === 'movie'
-			? any[0]
-			: undefined;
+	const guess = year ? inYear[0] : kind === 'movie' ? any[0] : undefined;
 	return { match: null, guess };
 }
 

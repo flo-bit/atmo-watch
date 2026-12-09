@@ -5,33 +5,34 @@ import { createTID } from '@svelte-atproto/oauth/helper';
 import { contrail } from '$lib/contrail-client.server';
 import { posterUrl } from '$lib/images';
 import { pickFavoritesList } from '$lib/favorites';
-import { isLikedList, LIKED_LIST_NAME, LIKED_LIST_TYPE } from '$lib/liked';
-import { defaultWatchedListName, isWatchedList, isWatchlist } from '$lib/lists.server';
-import type { ImportLedger } from './ledger.server';
-import { findOrCreateList, oldestFirst } from '$lib/server/find-or-create-list';
+import { LIKED_LIST_NAME, LIKED_LIST_TYPE } from '$lib/liked';
+import { defaultWatchedListName } from '$lib/list-kinds';
+import { findOrCreateList } from '$lib/server/find-or-create-list';
+import { LIST_COLLECTION, LIST_ITEM_COLLECTION, REVIEW_COLLECTION } from '$lib/server/log-records';
+import { defaultWatchlistName, watchlistType } from '$lib/server/media-state';
 import { findTitleByName, getReviewRecordMetadata } from '$lib/tmdb.server';
 import type { SupportedCreativeWorkType } from '$lib/types';
 import {
-	pickWatchlist,
-	watchlistsFor,
-	watchlistType,
-	defaultWatchlistName
-} from '$lib/server/media-state';
+	existingStateFrom,
+	ownLists,
+	pickImportLists,
+	type FilmValue,
+	type RepoRecord,
+	type StoredList
+} from './existing';
 import type { LetterboxdFilm } from './export';
 import { filmKey } from './export';
+import type { ImportLedger } from './ledger.server';
 import type {
-	ExistingList,
 	ExistingState,
 	FilmMatch,
-	ImportedRecord,
 	ImportItem,
 	ImportListRecord,
 	ImportListRef,
 	ImportRatingUpdate,
 	ImportReplaced
 } from './plan';
-import { FAVORITES_LIST, isPlainList, mediaId, reviewKey } from './plan';
-import { LIST_COLLECTION, LIST_ITEM_COLLECTION, REVIEW_COLLECTION } from '$lib/server/log-records';
+import { FAVORITES_LIST } from './plan';
 import {
 	buildImportList,
 	buildImportListEntry,
@@ -42,9 +43,10 @@ import {
 	importRkey,
 	orderedFilm,
 	orderedUri,
-	type ImportList,
 	type RecordMetadata
 } from './records';
+
+export { existingStateFrom, pickImportLists } from './existing';
 
 const MATCH_CONCURRENCY = 6;
 const NOTIFY_BATCH = 25;
@@ -57,9 +59,6 @@ export class ImportError extends Error {
 		super(message);
 	}
 }
-
-type RepoRecord = { uri: string; cid: string; value: unknown };
-type StoredList = ImportList & { name: string; itemOrder?: string[] };
 
 async function mapLimit<T, R>(items: T[], limit: number, run: (item: T) => Promise<R>) {
 	const results: R[] = new Array(items.length);
@@ -113,49 +112,6 @@ async function listRepoRecords(client: Client, did: Did, collection: Nsid) {
 	return records;
 }
 
-function ownLists(records: RepoRecord[], did: Did) {
-	return records.flatMap((record): StoredList[] => {
-		const value = record.value as { $type?: unknown; name?: unknown; listType?: unknown };
-		if (value.$type !== LIST_COLLECTION || typeof value.name !== 'string') return [];
-		if (!isCanonicalResourceUri(record.uri)) return [];
-		const parsed = parseCanonicalResourceUri(record.uri);
-		if (parsed.repo !== did || parsed.collection !== LIST_COLLECTION) return [];
-		const itemOrder = (value as { itemOrder?: unknown }).itemOrder;
-		return [
-			{
-				uri: record.uri,
-				name: value.name.trim(),
-				...(typeof value.listType === 'string' && value.listType
-					? { listType: value.listType }
-					: {}),
-				...(Array.isArray(itemOrder)
-					? { itemOrder: itemOrder.filter((uri) => typeof uri === 'string') }
-					: {})
-			}
-		];
-	});
-}
-
-/**
- * The watched list and watchlist the import adds movies (or shows) to,
- * preferring typed ones; among equals the oldest, like the title page's
- * toggles (which also put shows in a typed watched list named for movies).
- */
-export function pickImportLists(all: StoredList[], type: SupportedCreativeWorkType = 'movie') {
-	const lists = oldestFirst(all);
-	const watched = lists.filter((list) => isWatchedList(list, type));
-	const watchlists = watchlistsFor(lists, type);
-	return {
-		watched:
-			watched.find((list) => list.listType === 'watched') ??
-			watched.find((list) => list.name === defaultWatchedListName(type)),
-		watchlist: pickWatchlist(lists, type),
-		liked: lists.find(isLikedList),
-		allWatched: watched,
-		allWatchlists: watchlists
-	};
-}
-
 /**
  * What the person already has on their PDS (the source of truth), so the
  * import skips reviews for the same film and date and films already listed.
@@ -177,147 +133,6 @@ export async function loadExistingState(
 	]);
 	const own = ownLists(lists, did);
 	const state = existingStateFrom(did, { reviews, lists, items }, own, imported);
-	return state;
-}
-
-type FilmValue = {
-	creativeWorkType?: unknown;
-	identifiers?: { tmdbId?: unknown };
-	title?: unknown;
-};
-
-/** `mediaId` of a movie or show record; undefined for anything else. */
-function filmId(value: FilmValue) {
-	const tmdbId = value.identifiers?.tmdbId;
-	if (typeof tmdbId !== 'string' || !/^\d+$/.test(tmdbId)) return undefined;
-	if (value.creativeWorkType === 'movie') return tmdbId;
-	if (value.creativeWorkType === 'tv_show')
-		return mediaId({ tmdbId: Number(tmdbId), creativeWorkType: 'tv_show' });
-	return undefined;
-}
-
-function rkeyOfUri(uri: string) {
-	return uri.slice(uri.lastIndexOf('/') + 1);
-}
-
-/** The plan's view of the person's records (see `loadExistingState`). */
-export function existingStateFrom(
-	did: Did,
-	records: { reviews: RepoRecord[]; lists: RepoRecord[]; items: RepoRecord[] },
-	own: StoredList[],
-	imported: string[]
-): ExistingState {
-	const { reviews, items } = records;
-	// The watched lists and watchlists that hold each kind of title.
-	const listsFor = Object.fromEntries(
-		(['movie', 'tv_show'] as const).map((type) => {
-			const picked = pickImportLists(own, type);
-			return [
-				type,
-				{
-					watched: new Set(picked.allWatched.map((list) => list.uri as string)),
-					watchlist: new Set(picked.allWatchlists.map((list) => list.uri as string))
-				}
-			];
-		})
-	) as Record<SupportedCreativeWorkType, { watched: Set<string>; watchlist: Set<string> }>;
-	const likedUris = new Set(own.filter(isLikedList).map((list) => list.uri as string));
-	// Imported lists match the favourites list (the one the profile shows), or
-	// a list without a type by name.
-	const favoritesUri = pickFavoritesList(own.map((list) => ({ ...list, value: list })))?.uri;
-	const named = new Map<string, ExistingList>(
-		own
-			.filter((list) => isPlainList(list) || list.uri === favoritesUri)
-			.map((list) => [
-				list.uri,
-				{
-					uri: list.uri,
-					name: list.name,
-					...(list.listType ? { listType: list.listType } : {}),
-					...(list.itemOrder ? { itemOrder: list.itemOrder } : {}),
-					items: {}
-				}
-			])
-	);
-
-	const importedKeys = new Set(imported);
-	const importedRecords: ImportedRecord[] = [];
-	function remember(record: RepoRecord, slot: string, value: FilmValue, date: unknown, extra = {}) {
-		const rkey = rkeyOfUri(record.uri);
-		if (!importedKeys.has(rkey)) return;
-		const tmdbId = value.identifiers?.tmdbId;
-		importedRecords.push({
-			rkey,
-			uri: record.uri,
-			slot,
-			tmdbId: typeof tmdbId === 'string' ? tmdbId : '',
-			creativeWorkType: String(value.creativeWorkType),
-			title: typeof value.title === 'string' ? value.title : '',
-			date: typeof date === 'string' ? date.slice(0, 10) : '',
-			...extra
-		});
-	}
-
-	const state: ExistingState = { reviews: [], watched: [], watchlist: [], liked: [] };
-	for (const record of reviews) {
-		const value = record.value as FilmValue & {
-			createdAt?: unknown;
-			rating?: unknown;
-			isRevisit?: unknown;
-			text?: unknown;
-		};
-		const id = filmId(value);
-		if (id === undefined || typeof value.createdAt !== 'string') continue;
-		state.reviews.push(reviewKey(id, value.createdAt));
-		remember(record, 'review', value, value.createdAt, {
-			...(typeof value.rating === 'number' ? { rating: value.rating } : {}),
-			isRevisit: value.isRevisit === true,
-			textLength: typeof value.text === 'string' ? value.text.length : 0
-		});
-	}
-	for (const record of items) {
-		const value = record.value as FilmValue & {
-			listUri?: unknown;
-			addedAt?: unknown;
-			completedAt?: unknown;
-		};
-		if (typeof value.listUri !== 'string') continue;
-		const listed = named.get(value.listUri);
-		const id = filmId(value);
-		if (listed && id === undefined) {
-			// A book or game list: films never go in there.
-			listed.otherMedia = true;
-		}
-		if (value.listUri === favoritesUri && id === undefined) {
-			// Something else in the favourites still means they have favourites.
-			named.get(favoritesUri)!.items[
-				`${String(value.creativeWorkType)}:${String(value.identifiers?.tmdbId)}`
-			] = record.uri;
-		}
-		if (id === undefined) continue;
-		const forType = listsFor[value.creativeWorkType as SupportedCreativeWorkType];
-		if (forType.watched.has(value.listUri)) {
-			state.watched.push(id);
-			remember(record, 'watched', value, value.completedAt ?? value.addedAt);
-		}
-		if (forType.watchlist.has(value.listUri)) {
-			state.watchlist.push(id);
-			remember(record, 'watchlist', value, value.addedAt);
-		}
-		if (likedUris.has(value.listUri)) {
-			state.liked!.push(id);
-			remember(record, 'liked', value, value.addedAt);
-		}
-		const list = named.get(value.listUri);
-		if (list) {
-			if (!list.items[id]) list.items[id] = record.uri;
-			remember(record, `list:${value.listUri}`, value, value.addedAt);
-		}
-	}
-	state.lists = [...named.values()];
-	state.imported = imported;
-	state.importedRecords = importedRecords;
-	state.rkeys = [...reviews, ...records.lists, ...items].map((record) => rkeyOfUri(record.uri));
 	return state;
 }
 

@@ -806,18 +806,19 @@ type TitleSearchResponse = {
 export function tmdbTitleSearch(): TitleSearch {
 	const cache = getPublicDataCache(WEEK);
 	return {
-		async search(kind, query, year) {
+		async search(kind, query, year, anyRelease = false) {
 			const path = kind === 'movie' ? 'movie' : 'tv';
+			const filter =
+				kind === 'tv_show' ? 'first_air_date_year' : anyRelease ? 'year' : 'primary_release_year';
 			const response = await cachePublicData(
 				cache,
-				`tmdb:title-search:v2:${path}:${query.toLocaleLowerCase('en-US')}:${year ?? ''}`,
+				`tmdb:title-search:v2:${path}:${query.toLocaleLowerCase('en-US')}:${year ? `${filter}=${year}` : ''}`,
 				() =>
 					getTmdbJson<TitleSearchResponse>(`search/${path}`, {
 						query,
 						include_adult: 'false',
 						page: 1,
-						// Movies: a release of any kind that year; shows: first aired that year.
-						...(year ? { [kind === 'movie' ? 'year' : 'first_air_date_year']: year } : {})
+						...(year ? { [filter]: year } : {})
 					})
 			);
 			return response.results.flatMap((result) => {
