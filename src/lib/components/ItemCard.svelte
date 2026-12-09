@@ -32,7 +32,7 @@
 {#snippet card()}
 	<div class="group relative">
 		<div
-			class="pointer-events-none relative z-20 aspect-2/3 h-auto min-h-44 w-full overflow-hidden rounded-md border border-base-800 bg-base-900/50 transition-opacity duration-75 group-hover:opacity-75"
+			class="pointer-events-none relative z-20 aspect-2/3 w-full overflow-hidden rounded-md border border-base-800 bg-base-900/50 transition-opacity duration-75 group-hover:opacity-75"
 		>
 			{#if item.poster}
 				<img
@@ -79,7 +79,7 @@
 {/snippet}
 
 {#if actions}
-	<PosterActions {item} overlayClass="aspect-2/3 min-h-44">{@render card()}</PosterActions>
+	<PosterActions {item} overlayClass="aspect-2/3">{@render card()}</PosterActions>
 {:else}
 	{@render card()}
 {/if}
