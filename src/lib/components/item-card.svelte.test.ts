@@ -23,3 +23,18 @@ it('shows the title and year in a poster-shaped placeholder without a poster', a
 	const box = tile.element().closest('.aspect-2\\/3')!.getBoundingClientRect();
 	expect(box.height / box.width).toBeCloseTo(1.5, 1);
 });
+
+it('keeps 2:3 when the card is narrow, as in the favourites row on a phone', async () => {
+	const { container } = render(ItemCard, {
+		item: { creativeWorkType: 'movie', tmdbId: 2, title: 'Her', poster: '/her.jpg', year: '2013' },
+		showTitle: false,
+		actions: false
+	});
+	(container as HTMLElement).style.width = '80px';
+	const box = page
+		.getByRole('img', { name: 'Poster for Her' })
+		.element()
+		.parentElement!.getBoundingClientRect();
+	expect(box.width).toBeCloseTo(80, 0);
+	expect(box.height).toBeCloseTo(120, 0);
+});
