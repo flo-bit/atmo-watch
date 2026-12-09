@@ -33,6 +33,7 @@ import type {
 	ImportReplaced
 } from './plan';
 import { FAVORITES_LIST } from './plan';
+import { itemFingerprint, reviewFingerprint } from './keys';
 import {
 	buildImportList,
 	buildImportListEntry,
@@ -87,7 +88,8 @@ export async function matchFilms(films: LetterboxdFilm[]) {
 				...(poster ? { posterUrl: poster } : {}),
 				...(found.year ? { year: found.year } : {}),
 				...(found.creativeWorkType === 'tv_show' ? { creativeWorkType: 'tv_show' as const } : {}),
-				...(found.exact ? {} : { doubtful: true as const })
+				...(found.exact ? {} : { doubtful: true as const }),
+				...(found.seen?.length ? { seen: found.seen } : {})
 			};
 			return [filmKey(film), match] as const;
 		} catch (cause) {
@@ -410,42 +412,64 @@ function metadataKey(item: { tmdbId: number; creativeWorkType?: 'tv_show' }) {
 
 const COLLECTIONS = { review: REVIEW_COLLECTION, listItem: LIST_ITEM_COLLECTION } as const;
 
-/**
- * The record an earlier import wrote for a wrong match, if it still holds
- * that film (with its CID, to delete exactly that version).
- */
-async function replacedRecord(client: Client, did: Did, replaced: ImportReplaced) {
+/** A record on the PDS; null when it doesn't exist. Rate limits and server errors throw. */
+async function getOwnRecord(client: Client, did: Did, collection: Nsid, rkey: string) {
 	const response = await client.get('com.atproto.repo.getRecord', {
-		params: { repo: did, collection: COLLECTIONS[replaced.collection], rkey: replaced.rkey }
+		params: { repo: did, collection, rkey }
 	});
-	if (!response.ok) return null;
-	const value = response.data.value as FilmValue;
-	if (
-		value.creativeWorkType !== replaced.creativeWorkType ||
-		value.identifiers?.tmdbId !== String(replaced.tmdbId)
-	) {
-		return null;
+	if (response.ok) {
+		return {
+			cid: response.data.cid as string | undefined,
+			value: response.data.value as Record<string, unknown>
+		};
 	}
-	return {
-		cid: response.data.cid as string | undefined,
-		value: response.data.value as Record<string, unknown>
-	};
+	if (response.status === 400) return null;
+	throw new RateLimitedOr(response.status, response.headers, 'Could not load a record');
+}
+
+function fingerprintOf(collection: 'review' | 'listItem', value: Record<string, unknown>) {
+	return collection === 'review' ? reviewFingerprint(value) : itemFingerprint(value);
 }
 
 /**
- * Sets a review an earlier import wrote to the person's current rating,
- * if it still has the rating that import gave it and holds the same film.
+ * Deletes the record an earlier import wrote for a wrong match, if it still
+ * holds that film and is as the import wrote it; `swapRecord` keeps an edit
+ * made meanwhile. Returns whether it was deleted.
+ */
+async function deleteReplaced(client: Client, did: Did, replaced: ImportReplaced) {
+	const collection = COLLECTIONS[replaced.collection];
+	const found = await getOwnRecord(client, did, collection, replaced.rkey);
+	if (!found?.cid) return false;
+	const value = found.value as FilmValue;
+	if (
+		value.creativeWorkType !== replaced.creativeWorkType ||
+		value.identifiers?.tmdbId !== String(replaced.tmdbId) ||
+		fingerprintOf(replaced.collection, found.value) !== replaced.fingerprint
+	) {
+		return false;
+	}
+	const response = await client.post('com.atproto.repo.deleteRecord', {
+		input: { repo: did, collection, rkey: replaced.rkey, swapRecord: found.cid }
+	});
+	if (response.ok) return true;
+	const code = (response.data as { error?: unknown } | undefined)?.error;
+	// Changed meanwhile: the person's version stays.
+	if (code === 'InvalidSwap') return false;
+	throw new RateLimitedOr(response.status, response.headers, 'Could not replace a record');
+}
+
+/**
+ * Sets a review an earlier import wrote to the person's current rating, if
+ * it still holds the same film and is as the import wrote it.
  */
 async function updateRating(client: Client, did: Did, item: ImportRatingUpdate) {
-	const response = await client.get('com.atproto.repo.getRecord', {
-		params: { repo: did, collection: REVIEW_COLLECTION, rkey: item.rkey }
-	});
-	if (!response.ok) return false;
-	const value = response.data.value as FilmValue & { rating?: unknown };
+	const found = await getOwnRecord(client, did, REVIEW_COLLECTION, item.rkey);
+	if (!found?.cid) return false;
+	const value = found.value as FilmValue;
 	if (
 		value.creativeWorkType !== typeOf(item) ||
 		value.identifiers?.tmdbId !== String(item.tmdbId) ||
-		value.rating !== item.from
+		reviewFingerprint(found.value) !== item.fingerprint
 	) {
 		return false;
 	}
@@ -454,8 +478,8 @@ async function updateRating(client: Client, did: Did, item: ImportRatingUpdate) 
 			repo: did,
 			collection: REVIEW_COLLECTION,
 			rkey: item.rkey,
-			record: { ...(response.data.value as Record<string, unknown>), rating: item.rating },
-			swapRecord: response.data.cid
+			record: { ...found.value, rating: item.rating },
+			swapRecord: found.cid
 		}
 	});
 	if (put.ok) return true;
@@ -465,20 +489,18 @@ async function updateRating(client: Client, did: Did, item: ImportRatingUpdate) 
 	throw new RateLimitedOr(put.status, put.headers, 'Could not update a rating');
 }
 
-async function existingRkeys(
+/** Which of these records exist, as `collection/rkey`. */
+async function existingRecords(
 	client: Client,
 	did: Did,
 	writes: { collection: Nsid; rkey: string }[]
 ) {
-	const found = await Promise.all(
-		writes.map(async (write) => {
-			const response = await client.get('com.atproto.repo.getRecord', {
-				params: { repo: did, collection: write.collection, rkey: write.rkey }
-			});
-			return response.ok ? write.rkey : null;
-		})
+	const found = await mapLimit(writes, MATCH_CONCURRENCY, async (write) =>
+		(await getOwnRecord(client, did, write.collection, write.rkey))
+			? `${write.collection}/${write.rkey}`
+			: null
 	);
-	return new Set(found.filter((rkey) => rkey !== null));
+	return new Set(found.filter((key) => key !== null));
 }
 
 async function notifyIndex(uris: string[]) {
@@ -553,40 +575,18 @@ export async function writeImportBatch(
 		}
 	});
 
-	type Write =
-		| {
-				$type: 'com.atproto.repo.applyWrites#create';
-				collection: Nsid;
-				rkey: string;
-				value: Record<string, unknown>;
-		  }
-		| {
-				$type: 'com.atproto.repo.applyWrites#delete';
-				collection: Nsid;
-				rkey: string;
-		  };
+	type Write = {
+		$type: 'com.atproto.repo.applyWrites#create';
+		collection: Nsid;
+		rkey: string;
+		value: Record<string, unknown>;
+	};
 	const create = (collection: Nsid, rkey: string, value: Record<string, unknown>): Write => ({
 		$type: 'com.atproto.repo.applyWrites#create',
 		collection,
 		rkey,
 		value
 	});
-
-	// Earlier records of wrong matches go in the same applyWrites as their
-	// replacements, so neither lands without the other.
-	const deletes: Write[] = [];
-	const deletedUris: string[] = [];
-	async function replace(replaced: ImportReplaced | undefined) {
-		if (!replaced || !ours.has(replaced.rkey)) return;
-		const found = await replacedRecord(client, did, replaced);
-		if (!found) return;
-		deletes.push({
-			$type: 'com.atproto.repo.applyWrites#delete',
-			collection: COLLECTIONS[replaced.collection],
-			rkey: replaced.rkey
-		});
-		deletedUris.push(`at://${did}/${COLLECTIONS[replaced.collection]}/${replaced.rkey}`);
-	}
 
 	// Only records an import wrote (the ledger knows them) are ever changed or replaced.
 	const touches = items.flatMap((item) =>
@@ -596,17 +596,24 @@ export async function writeImportBatch(
 				? [item.replaces.rkey]
 				: []
 	);
-	const ours = new Set(
+	const ours =
 		touches.length > 0 && ledger
-			? await ledger.load(did).catch((cause) => {
+			? await ledger.has(did, touches).catch((cause) => {
 					console.error('Could not load the import ledger', cause);
-					return [];
+					return new Set<string>();
 				})
-			: []
-	);
+			: new Set<string>();
+	/** Earlier records to delete once the record replacing them (by `collection/rkey`) is saved. */
+	const replacements: { write: Write; replaced: ImportReplaced }[] = [];
 
 	let updated = 0;
 	const writes: Write[] = [];
+	const add = (write: Write, item: ImportItem) => {
+		writes.push(write);
+		if ('replaces' in item && item.replaces && ours.has(item.replaces.rkey)) {
+			replacements.push({ write, replaced: item.replaces });
+		}
+	};
 	for (const item of items) {
 		if (item.kind === 'rating') {
 			if (ours.has(item.rkey) && (await updateRating(client, did, item))) {
@@ -633,28 +640,30 @@ export async function writeImportBatch(
 		const meta = metadata.get(metadataKey(item));
 		if (!meta) continue;
 		if (item.kind === 'review') {
-			writes.push(create(REVIEW_COLLECTION, importRkey(item), buildImportReview(item, meta)));
+			add(create(REVIEW_COLLECTION, importRkey(item), buildImportReview(item, meta)), item);
 		} else if (item.kind === 'listItem') {
-			writes.push(
+			add(
 				create(
 					LIST_ITEM_COLLECTION,
 					importRkey({ ...item, kind: 'listItem' }),
 					buildImportListEntry(item, did, meta)
-				)
+				),
+				item
 			);
 		} else {
 			const key: keyof TargetLists =
 				item.kind === 'liked' ? 'liked' : `${item.kind}:${typeOf(item)}`;
 			const list = lists[key];
 			if (!list) continue;
-			writes.push(
-				create(LIST_ITEM_COLLECTION, importRkey(item), buildImportListItem(item, list, meta))
+			add(
+				create(LIST_ITEM_COLLECTION, importRkey(item), buildImportListItem(item, list, meta)),
+				item
 			);
 		}
-		await replace(item.replaces);
 	}
 
-	let pending = [...writes, ...deletes];
+	const key = (write: { collection: Nsid; rkey: string }) => `${write.collection}/${write.rkey}`;
+	let pending = writes;
 	// Record keys that are on the PDS after this batch, for the client's record of what it imported.
 	const landed: string[] = [];
 	for (let attempt = 0; pending.length > 0; attempt++) {
@@ -665,40 +674,40 @@ export async function writeImportBatch(
 			const uris = (response.data.results ?? []).flatMap((result) =>
 				'uri' in result && typeof result.uri === 'string' ? [result.uri] : []
 			);
-			await notifyIndex([...uris, ...deletedUris]);
+			await notifyIndex(uris);
 			break;
 		}
 		if (response.status === 429 || attempt > 0) {
 			throw new RateLimitedOr(response.status, response.headers, 'Could not save this batch');
 		}
 		// A previous attempt may have landed: drop records that already exist and retry once.
-		const existing = await existingRkeys(client, did, pending);
+		const existing = await existingRecords(client, did, pending);
 		if (existing.size === 0) {
 			throw new RateLimitedOr(response.status, response.headers, 'Could not save this batch');
 		}
-		// Its deletes landed with it; any left would fail on a missing record.
-		const landedCreates = pending.filter(
-			(write) => write.$type === 'com.atproto.repo.applyWrites#create' && existing.has(write.rkey)
-		);
-		skipped += landedCreates.length;
-		landed.push(...landedCreates.map((write) => write.rkey));
-		pending = pending.filter(
-			(write) => write.$type === 'com.atproto.repo.applyWrites#create' && !existing.has(write.rkey)
-		);
-		if (pending.length > 0 && deletes.length > 0) {
-			// Deletes whose record is still there go along again.
-			const still = await existingRkeys(client, did, deletes);
-			pending.push(...deletes.filter((write) => still.has(write.rkey)));
+		const already = pending.filter((write) => existing.has(key(write)));
+		skipped += already.length;
+		landed.push(...already.map((write) => write.rkey));
+		pending = pending.filter((write) => !existing.has(key(write)));
+	}
+
+	// Only now that the right records are saved, the wrong ones go. If this
+	// stops halfway, the old record stays until the next run.
+	const deletedUris: string[] = [];
+	const saved = new Set(
+		[...pending, ...writes.filter((write) => landed.includes(write.rkey))].map(key)
+	);
+	for (const { write, replaced } of replacements) {
+		if (!saved.has(key(write))) continue;
+		if (await deleteReplaced(client, did, replaced)) {
+			deletedUris.push(`at://${did}/${COLLECTIONS[replaced.collection]}/${replaced.rkey}`);
 		}
 	}
+	await notifyIndex(deletedUris);
 
 	for (const item of orderUpdates) await updateListOrder(client, did, item);
 
-	landed.push(
-		...pending.flatMap((write) =>
-			write.$type === 'com.atproto.repo.applyWrites#create' ? [write.rkey] : []
-		)
-	);
+	landed.push(...pending.map((write) => write.rkey));
 	if (ledger) {
 		try {
 			await ledger.add(did, landed);
@@ -707,9 +716,6 @@ export async function writeImportBatch(
 		}
 	}
 	// Lists themselves are not counted as imported entries.
-	const written = pending.filter(
-		(write) =>
-			write.$type === 'com.atproto.repo.applyWrites#create' && write.collection !== LIST_COLLECTION
-	).length;
+	const written = pending.filter((write) => write.collection !== LIST_COLLECTION).length;
 	return { written, updated, skipped, failed: failed.length };
 }

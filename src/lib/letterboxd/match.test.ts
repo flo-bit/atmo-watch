@@ -160,4 +160,46 @@ describe('findTitle', () => {
 		});
 		expect(await findTitle(api, 'Nothing Like It', 2001)).toBeNull();
 	});
+
+	it('takes the show for a re-released old film with the same title', async () => {
+		// TMDB counts a 2019 re-release of the 2009 film as released in 2019.
+		const { api } = fakeTmdb([
+			{ id: 13183, title: 'Watchmen', date: '2009-03-05', releaseYears: [2019] },
+			{ id: 79788, title: 'Watchmen', date: '2019-10-20', kind: 'tv_show' },
+			{ id: 133, title: 'Scenes from a Marriage', date: '1974-04-11', releaseYears: [2021] },
+			{ id: 112077, title: 'Scenes from a Marriage', date: '2021-09-12', kind: 'tv_show' },
+			{ id: 275, title: 'Fargo', date: '1996-03-08', releaseYears: [2014] },
+			{ id: 60622, title: 'Fargo', date: '2014-04-15', kind: 'tv_show' }
+		]);
+		for (const [name, year, id, type] of [
+			['Watchmen', 2019, 79788, 'tv_show'],
+			['Scenes from a Marriage', 2021, 112077, 'tv_show'],
+			['Fargo', 2014, 60622, 'tv_show'],
+			['Watchmen', 2009, 13183, 'movie'],
+			['Fargo', 1996, 275, 'movie']
+		] as const) {
+			expect(await findTitle(api, name, year)).toMatchObject({
+				tmdbId: id,
+				creativeWorkType: type
+			});
+		}
+	});
+
+	it('still takes a film released that year when no show has the title', async () => {
+		// TMDB shows a much later date for the right film (its US release).
+		const { api } = fakeTmdb([
+			{ id: 556574, title: 'Hamilton', date: '2025-09-05', releaseYears: [2020] }
+		]);
+		expect(await findTitle(api, 'Hamilton', 2020)).toMatchObject({ tmdbId: 556574, exact: true });
+	});
+
+	it('lists the films an earlier import could have picked for the title', async () => {
+		const { api } = fakeTmdb([
+			{ id: 16858, title: 'All That Jazz', date: '1979-12-16' },
+			{ id: 352467, title: 'Jazz War', date: '2001-10-26' },
+			{ id: 20861, title: 'Jazz', date: '2001-01-09', kind: 'tv_show' }
+		]);
+		const match = await findTitle(api, 'Jazz', 2001);
+		expect(match?.seen).toEqual(expect.arrayContaining(['352467', '16858', 'tv_show:20861']));
+	});
 });

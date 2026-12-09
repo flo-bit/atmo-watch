@@ -9,6 +9,7 @@ import { pickWatchlist, watchlistsFor } from '$lib/server/media-state';
 import type { SupportedCreativeWorkType } from '$lib/types';
 import type { ExistingList, ExistingState, ImportedRecord } from './plan';
 import { isPlainList, mediaId, reviewKey } from './plan';
+import { itemFingerprint, reviewFingerprint } from './keys';
 import type { ImportList } from './records';
 
 /** What a person has, as the import reads it from their PDS (pure, so scripts can use it too). */
@@ -121,7 +122,14 @@ export function existingStateFrom(
 
 	const importedKeys = new Set(imported);
 	const importedRecords: ImportedRecord[] = [];
-	function remember(record: RepoRecord, slot: string, value: FilmValue, date: unknown, extra = {}) {
+	function remember(
+		record: RepoRecord,
+		slot: string,
+		value: FilmValue,
+		date: unknown,
+		fingerprint: string,
+		extra = {}
+	) {
 		const rkey = rkeyOfUri(record.uri);
 		if (!importedKeys.has(rkey)) return;
 		const tmdbId = value.identifiers?.tmdbId;
@@ -133,25 +141,19 @@ export function existingStateFrom(
 			creativeWorkType: String(value.creativeWorkType),
 			title: typeof value.title === 'string' ? value.title : '',
 			date: typeof date === 'string' ? date.slice(0, 10) : '',
+			fingerprint,
 			...extra
 		});
 	}
 
 	const state: ExistingState = { reviews: [], watched: [], watchlist: [], liked: [] };
 	for (const record of reviews) {
-		const value = record.value as FilmValue & {
-			createdAt?: unknown;
-			rating?: unknown;
-			isRevisit?: unknown;
-			text?: unknown;
-		};
+		const value = record.value as FilmValue & Parameters<typeof reviewFingerprint>[0];
 		const id = filmId(value);
 		if (id === undefined || typeof value.createdAt !== 'string') continue;
 		state.reviews.push(reviewKey(id, value.createdAt));
-		remember(record, 'review', value, value.createdAt, {
-			...(typeof value.rating === 'number' ? { rating: value.rating } : {}),
-			isRevisit: value.isRevisit === true,
-			textLength: typeof value.text === 'string' ? value.text.length : 0
+		remember(record, 'review', value, value.createdAt, reviewFingerprint(value), {
+			...(typeof value.rating === 'number' ? { rating: value.rating } : {})
 		});
 	}
 	for (const record of items) {
@@ -159,6 +161,7 @@ export function existingStateFrom(
 			listUri?: unknown;
 			addedAt?: unknown;
 			completedAt?: unknown;
+			description?: unknown;
 		};
 		if (typeof value.listUri !== 'string') continue;
 		const listed = named.get(value.listUri);
@@ -174,23 +177,24 @@ export function existingStateFrom(
 			] = record.uri;
 		}
 		if (id === undefined) continue;
+		const print = itemFingerprint(value);
 		const forType = listsFor[value.creativeWorkType as SupportedCreativeWorkType];
 		if (forType.watched.has(value.listUri)) {
 			state.watched.push(id);
-			remember(record, 'watched', value, value.completedAt ?? value.addedAt);
+			remember(record, 'watched', value, value.completedAt ?? value.addedAt, print);
 		}
 		if (forType.watchlist.has(value.listUri)) {
 			state.watchlist.push(id);
-			remember(record, 'watchlist', value, value.addedAt);
+			remember(record, 'watchlist', value, value.addedAt, print);
 		}
 		if (likedUris.has(value.listUri)) {
 			state.liked!.push(id);
-			remember(record, 'liked', value, value.addedAt);
+			remember(record, 'liked', value, value.addedAt, print);
 		}
 		const list = named.get(value.listUri);
 		if (list) {
 			if (!list.items[id]) list.items[id] = record.uri;
-			remember(record, `list:${value.listUri}`, value, value.addedAt);
+			remember(record, `list:${value.listUri}`, value, value.addedAt, print);
 		}
 	}
 	state.lists = [...named.values()];

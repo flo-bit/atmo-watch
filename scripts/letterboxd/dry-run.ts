@@ -154,7 +154,8 @@ await Promise.all(
 				title: found.title,
 				...(found.year ? { year: found.year } : {}),
 				...(found.creativeWorkType === 'tv_show' ? { creativeWorkType: 'tv_show' as const } : {}),
-				...(found.exact ? {} : { doubtful: true as const })
+				...(found.exact ? {} : { doubtful: true as const }),
+				...(found.seen?.length ? { seen: found.seen } : {})
 			};
 		}
 	})

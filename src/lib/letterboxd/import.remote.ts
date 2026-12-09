@@ -35,7 +35,8 @@ const replacesSchema = v.optional(
 		collection: v.picklist(['review', 'listItem']),
 		rkey: v.pipe(v.string(), v.regex(RKEY)),
 		tmdbId: tmdbIdSchema,
-		creativeWorkType: v.pipe(v.string(), v.maxLength(50))
+		creativeWorkType: v.pipe(v.string(), v.maxLength(50)),
+		fingerprint: v.pipe(v.string(), v.maxLength(40))
 	})
 );
 
@@ -81,7 +82,8 @@ const itemSchema = v.variant('kind', [
 		...mediaEntries,
 		rkey: v.pipe(v.string(), v.regex(RKEY)),
 		rating: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(10)),
-		from: v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(10))
+		from: v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(10)),
+		fingerprint: v.pipe(v.string(), v.maxLength(40))
 	}),
 	v.object({
 		kind: v.literal('list'),

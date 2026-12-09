@@ -576,7 +576,7 @@
 				</ul>
 			{/if}
 
-			{#if counts.existing || counts.removed || counts.corrected || counts.updated || favorites.skipped || unresolvedFavorites.length}
+			{#if counts.existing || counts.removed || counts.corrected || counts.updated || counts.changed || favorites.skipped || unresolvedFavorites.length}
 				<ul class="mt-3 space-y-1 text-sm text-base-400">
 					{#if counts.corrected}
 						<li>
@@ -586,6 +586,13 @@
 					{#if counts.updated}
 						<li>
 							{plural(counts.updated, 'rating')} updated to your current Letterboxd rating.
+						</li>
+					{/if}
+					{#if counts.changed}
+						<li>
+							{plural(counts.changed, 'entry', 'entries')} you changed {counts.changed === 1
+								? 'was'
+								: 'were'} left as {counts.changed === 1 ? 'it is' : 'they are'}.
 						</li>
 					{/if}
 					{#if counts.existing}

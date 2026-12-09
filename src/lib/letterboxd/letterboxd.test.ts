@@ -133,7 +133,8 @@ describe('import plan', () => {
 			existing: 0,
 			removed: 0,
 			corrected: 0,
-			updated: 0
+			updated: 0,
+			changed: 0
 		});
 		expect(plan.favorites).toEqual({ added: 3, skipped: false });
 		expect(plan.unresolvedFavorites).toEqual(['https://boxd.it/zzzz']);

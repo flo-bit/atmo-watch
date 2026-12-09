@@ -3,6 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import fixtureUrl from '$lib/letterboxd/fixtures/letterboxd-export.zip?url';
 import type { ImportItem } from '$lib/letterboxd/plan';
+import { importRkey, itemFingerprint } from '$lib/letterboxd/keys';
 
 const mocks = vi.hoisted(() => ({
 	match: vi.fn(),
@@ -173,38 +174,55 @@ it('finds films again after matching improved, keeping matches picked by hand', 
 	expect(localStorage.getItem('atmo-watch:letterboxd-matches')).toBeNull();
 });
 
-it('says how many earlier matches a re-run corrects and ratings it updates', async () => {
+it('says how many earlier matches a re-run corrects and which changed ones it leaves', async () => {
 	mocks.match.mockImplementation(async (films: { name: string; year: number | null }[]) =>
 		Object.fromEntries(
 			films.map((film) => [
 				`${film.name.toLocaleLowerCase('en-US')}|${film.year ?? ''}`,
-				film.name === 'The Matrix'
-					? { tmdbId: 603, title: 'The Matrix' }
-					: film.name === 'Spirited Away'
-						? { tmdbId: 129, title: 'Spirited Away' }
+				film.name === 'Spirited Away'
+					? { tmdbId: 129, title: 'Spirited Away', seen: ['129', '999'] }
+					: film.name === 'Seven Samurai'
+						? { tmdbId: 346, title: 'Seven Samurai', seen: ['346', '998'] }
 						: null
 			])
 		)
 	);
+	// The earlier import put film 999 where Spirited Away is (watched, 2022-12-30)
+	// and film 998 on the watchlist where Seven Samurai is; the second was edited since.
+	const watched = importRkey({ kind: 'watched', tmdbId: 999, date: '2022-12-30' });
+	const watchlist = importRkey({ kind: 'watchlist', tmdbId: 998, date: '2024-02-01' });
+	const at = (date: string) => `${date}T12:00:00.000Z`;
 	mocks.state.mockResolvedValue({
-		reviews: ['603|2024-02-10'],
+		reviews: [],
 		watched: ['999'],
-		watchlist: [],
-		imported: ['3kwatched'],
-		rkeys: ['3kwatched'],
+		watchlist: ['998'],
+		imported: [watched, watchlist],
+		rkeys: [watched, watchlist],
 		importedRecords: [
 			{
-				rkey: '3kwatched',
-				uri: 'at://did:plc:viewer/social.popfeed.feed.listItem/3kwatched',
+				rkey: watched,
+				uri: `at://did:plc:viewer/social.popfeed.feed.listItem/${watched}`,
 				slot: 'watched',
 				tmdbId: '999',
 				creativeWorkType: 'movie',
-				title: 'Spirited Away Again',
-				date: '2022-12-30'
+				title: 'Spirited',
+				date: '2022-12-30',
+				fingerprint: itemFingerprint({ addedAt: at('2022-12-30'), completedAt: at('2022-12-30') })
+			},
+			{
+				rkey: watchlist,
+				uri: `at://did:plc:viewer/social.popfeed.feed.listItem/${watchlist}`,
+				slot: 'watchlist',
+				tmdbId: '998',
+				creativeWorkType: 'movie',
+				title: 'Samurai',
+				date: '2024-02-01',
+				fingerprint: itemFingerprint({ addedAt: at('2024-02-01'), description: 'mine' })
 			}
 		]
 	});
 	render(ImportPage, { data });
 	await pickFixture();
 	await expect.element(page.getByText('1 earlier match corrected.')).toBeVisible();
+	await expect.element(page.getByText('1 entry you changed was left as it is.')).toBeVisible();
 });

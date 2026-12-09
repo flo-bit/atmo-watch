@@ -1,5 +1,5 @@
 import { filmKey, type LetterboxdExport, type LetterboxdFilm } from './export';
-import { importRkey } from './keys';
+import { importRkey, itemFingerprint, reviewFingerprint, watchedAt } from './keys';
 import { normalizeName, truncateBytes } from './text';
 
 export const FAVORITES_LIST = { name: 'Favorites', listType: 'favorites' } as const;
@@ -27,6 +27,11 @@ export type FilmMatch = {
 	doubtful?: true;
 	/** Picked by hand. */
 	manual?: true;
+	/**
+	 * `mediaId`s of what TMDB returned for this title's searches: the films an
+	 * earlier import can have picked for it (see corrections in `planImport`).
+	 */
+	seen?: string[];
 };
 
 /** A movie or show by TMDB id; a movie unless it says otherwise. */
@@ -43,15 +48,17 @@ export function orderEntry(media: MediaRef): number | string {
 }
 
 /**
- * A record an earlier import wrote for another film where this entry
- * belongs (the match was wrong). Writing this entry deletes it, if it still
- * holds that film.
+ * The record an earlier import wrote for this same export entry with another
+ * film (the match was wrong). Once this entry's record is written, it is
+ * deleted, if it still holds that film and is as the import wrote it.
  */
 export type ImportReplaced = {
 	collection: 'review' | 'listItem';
 	rkey: string;
 	tmdbId: number;
 	creativeWorkType: string;
+	/** `reviewFingerprint`/`itemFingerprint` of the record as the import wrote it. */
+	fingerprint: string;
 };
 
 export type ImportReview = MediaRef & {
@@ -90,6 +97,8 @@ export type ImportRatingUpdate = MediaRef & {
 	date: string;
 	rating: number;
 	from: number;
+	/** `reviewFingerprint` of the review as the import wrote it. */
+	fingerprint: string;
 };
 
 /**
@@ -162,8 +171,8 @@ export type ImportedRecord = {
 	/** YYYY-MM-DD it was watched or added. */
 	date: string;
 	rating?: number;
-	isRevisit?: boolean;
-	textLength?: number;
+	/** `reviewFingerprint` or `itemFingerprint` of the record now. */
+	fingerprint: string;
 };
 
 /** What the person already has, so a re-run skips it. */
@@ -221,6 +230,8 @@ export type ImportPlan = {
 		corrected: number;
 		/** Earlier imports' reviews set to the current Letterboxd rating. */
 		updated: number;
+		/** Earlier imports' records that would be corrected or updated, but the person changed them. */
+		changed: number;
 	};
 	/** Favourites to add, or `skipped` when the person already has some. */
 	favorites: { added: number; skipped: boolean };
@@ -284,31 +295,8 @@ function mediaOf(match: FilmMatch) {
 	};
 }
 
-function isFilm(record: ImportedRecord) {
-	return record.creativeWorkType === 'movie' || record.creativeWorkType === 'tv_show';
-}
-
 function storedMediaId(record: ImportedRecord) {
 	return record.creativeWorkType === 'tv_show' ? `tv_show:${record.tmdbId}` : record.tmdbId;
-}
-
-const STOP_WORDS = new Set(['the', 'and', 'for', 'from', 'with']);
-
-function words(title: string) {
-	return new Set(
-		title
-			.normalize('NFKD')
-			.replace(/[\u0300-\u036f]/g, '')
-			.toLocaleLowerCase('en-US')
-			.split(/[^\p{L}\p{N}]+/u)
-			.filter((word) => word.length >= 3 && !STOP_WORDS.has(word))
-	);
-}
-
-/** Words two titles share: whether a stored match could have been meant for this film. */
-function sharedWords(left: string, right: string) {
-	const other = words(right);
-	return [...words(left)].filter((word) => other.has(word)).length;
 }
 
 function replaced(record: ImportedRecord): ImportReplaced {
@@ -316,51 +304,45 @@ function replaced(record: ImportedRecord): ImportReplaced {
 		collection: record.slot === 'review' ? 'review' : 'listItem',
 		rkey: record.rkey,
 		tmdbId: Number(record.tmdbId),
-		creativeWorkType: record.creativeWorkType
+		creativeWorkType: record.creativeWorkType,
+		fingerprint: record.fingerprint
 	};
 }
 
-type Candidate = {
-	item: ImportReview | ImportListItem | ImportListEntry;
-	/** The film's name on Letterboxd. */
-	name: string;
-	slot: string;
-	/** The count it was added to, which a correction is taken out of. */
-	counted?: 'diary' | 'ratings' | 'watched' | 'watchlist' | 'liked';
-};
-
-/**
- * Pairs new entries with records an earlier import wrote in the same place
- * (same kind, same date, or the same list) for a film the export no longer
- * matches there, when the stored title shares a word with the film's name.
- * Each pair replaces the old record with the new one.
- */
-function pairCorrections(
-	candidates: Candidate[],
-	orphans: ImportedRecord[],
-	sameDate: boolean
-): number {
-	const used = new Set<string>();
-	let paired = 0;
-	for (const candidate of candidates) {
-		let best: ImportedRecord | undefined;
-		let bestScore = 0;
-		for (const orphan of orphans) {
-			if (used.has(orphan.rkey) || orphan.slot !== candidate.slot) continue;
-			if (sameDate && orphan.date !== candidate.item.date) continue;
-			const score = sharedWords(candidate.name, orphan.title);
-			if (score > bestScore) {
-				best = orphan;
-				bestScore = score;
-			}
-		}
-		if (!best) continue;
-		used.add(best.rkey);
-		candidate.item.replaces = replaced(best);
-		paired++;
-	}
-	return paired;
+function mediaFromId(id: string): MediaRef {
+	return id.startsWith('tv_show:')
+		? { tmdbId: Number(id.slice('tv_show:'.length)), creativeWorkType: 'tv_show' }
+		: { tmdbId: Number(id) };
 }
+
+/** What a review the import writes for this entry holds (see `buildImportReview`). */
+function expectedReview(item: ImportReview, rating: number) {
+	return reviewFingerprint({
+		rating,
+		text: truncateBytes(item.text, 100_000),
+		createdAt: watchedAt(item.date),
+		isRevisit: item.isRevisit,
+		containsSpoilers: false,
+		tags: item.tags.map((tag) => truncateBytes(tag, 50)).filter(Boolean)
+	});
+}
+
+/** What a watched, watchlist or Liked item the import writes holds (see `buildImportListItem`). */
+function expectedListItem(item: Pick<ImportListItem, 'kind' | 'date'>) {
+	const at = watchedAt(item.date);
+	return itemFingerprint({ addedAt: at, ...(item.kind === 'watched' ? { completedAt: at } : {}) });
+}
+
+/** What a film in an imported list holds (see `buildImportListEntry`). */
+function expectedListEntry(item: ImportListEntry) {
+	return itemFingerprint({
+		addedAt: watchedAt(item.date),
+		...(item.note ? { description: truncateBytes(item.note, 5000) } : {})
+	});
+}
+
+/** An export entry in one place (a kind and day, or a list), for telling its records apart. */
+type Occupant = { key: string; match: FilmMatch | null };
 
 /**
  * Turns an export into the records to write:
@@ -374,8 +356,14 @@ function pairCorrections(
  * - each list becomes an ordered list; one with the same name gets only the
  *   films it is missing
  * Films in `skip`, unmatched films, and anything in `existing` are left out.
- * On a re-run, records an earlier import wrote for a film that now matches
- * differently are replaced, and its reviews get the current rating.
+ * On a re-run, a record an earlier import wrote for an export entry that now
+ * matches another film is replaced, and its reviews get the current rating,
+ * but only records the import wrote and the person hasn't changed since. The
+ * earlier record is found by its key, which the import derives from the entry
+ * (kind and day, or list) and the film: one of the films TMDB returns for the
+ * entry's title (`FilmMatch.seen`), which is where the earlier match came
+ * from. When that could be more than one record, or another entry's, nothing
+ * is replaced.
  */
 export function planImport(
 	data: LetterboxdExport,
@@ -404,7 +392,8 @@ export function planImport(
 		existing: 0,
 		removed: 0,
 		corrected: 0,
-		updated: 0
+		updated: 0,
+		changed: 0
 	};
 	const previews: ImportPlan['previews'] = {
 		diary: [],
@@ -455,31 +444,72 @@ export function planImport(
 		return true;
 	}
 
-	/** New entries that may replace a wrong earlier match, and what each slot holds now. */
-	const candidates: Candidate[] = [];
-	const wanted = new Set<string>();
-	function want(slot: string, media: MediaRef, date?: string) {
-		wanted.add(
-			slot === 'review' ? `review|${reviewKey(mediaId(media), date!)}` : `${slot}|${mediaId(media)}`
-		);
+	/** What each place (`<kind>|<day>`, or `list:<uri>`) holds now, by `mediaId`. */
+	const wanted = new Map<string, Set<string>>();
+	function want(place: string, media: MediaRef) {
+		const set = wanted.get(place) ?? new Set<string>();
+		set.add(mediaId(media));
+		wanted.set(place, set);
 	}
-	function isWanted(record: ImportedRecord) {
-		if (!isFilm(record)) return true;
-		return record.slot === 'review'
-			? wanted.has(`review|${reviewKey(storedMediaId(record), record.date)}`)
-			: wanted.has(`${record.slot}|${storedMediaId(record)}`);
+	/** The export entries in each place, matched or not. */
+	const occupants = new Map<string, Occupant[]>();
+	function occupy(place: string, film: LetterboxdFilm) {
+		const key = filmKey(film);
+		const list = occupants.get(place) ?? [];
+		if (!list.some((other) => other.key === key)) {
+			list.push({ key, match: skip.has(key) ? null : (matches[key] ?? null) });
+		}
+		occupants.set(place, list);
 	}
-	function candidate(
-		item: Candidate['item'],
+
+	/**
+	 * The record an earlier import wrote for this entry with another film: the
+	 * only imported record in this place whose key is the one the import gives
+	 * this entry with one of the films TMDB returns for its title. Nothing when
+	 * that is unclear: a guess, a film picked by hand, more than one such
+	 * record, or another entry here that could have it or isn't matched now.
+	 * `changed` when the person changed the record since.
+	 */
+	function findReplaced(
 		film: LetterboxdFilm,
 		match: FilmMatch,
+		place: string,
 		slot: string,
-		counted: Candidate['counted']
-	) {
-		// A best guess never replaces anything.
-		if (match.doubtful || importedRecords.size === 0) return;
-		candidates.push({ item, name: film.name, slot, counted });
+		keyOf: (media: MediaRef) => string,
+		expected: string[]
+	): ImportReplaced | 'changed' | undefined {
+		if (match.doubtful || !match.seen || importedRecords.size === 0) return undefined;
+		const others = (occupants.get(place) ?? []).filter((other) => other.key !== filmKey(film));
+		if (others.some((other) => !other.match?.seen)) return undefined;
+		const now = wanted.get(place) ?? new Set<string>();
+		const hits: ImportedRecord[] = [];
+		for (const id of match.seen) {
+			if (id === mediaId(match) || now.has(id)) continue;
+			const record = importedRecords.get(keyOf(mediaFromId(id)));
+			if (record && record.slot === slot && storedMediaId(record) === id) hits.push(record);
+		}
+		if (hits.length !== 1) return undefined;
+		const [hit] = hits;
+		const id = storedMediaId(hit);
+		if (others.some((other) => other.match!.seen!.includes(id) || mediaId(other.match!) === id)) {
+			return undefined;
+		}
+		if (claimed.has(hit.rkey)) return undefined;
+		if (!expected.includes(hit.fingerprint)) return 'changed';
+		claimed.add(hit.rkey);
+		return replaced(hit);
 	}
+
+	type Pending = {
+		item: ImportReview | ImportListItem;
+		film: LetterboxdFilm;
+		match: FilmMatch;
+		place: string;
+		counted: 'diary' | 'ratings' | 'watched' | 'watchlist' | 'liked';
+		expected: string[];
+	};
+	/** New entries that may take the place of a wrong earlier match, decided once all are known. */
+	const pending: Pending[] = [];
 
 	function resolve(film: LetterboxdFilm) {
 		const key = filmKey(film);
@@ -500,17 +530,19 @@ export function planImport(
 		counted: 'diary' | 'ratings',
 		diaryRating = item.rating
 	) {
-		want('review', item, item.date);
+		const place = `review|${item.date}`;
+		want(place, item);
 		const key = reviewKey(mediaId(item), item.date);
 		if (reviews.has(key)) {
 			const rkey = importRkey(item);
 			const stored = importedRecords.get(rkey);
-			if (
-				stored &&
-				stored.rating === diaryRating &&
-				stored.rating !== item.rating &&
-				item.rating > 0
-			) {
+			const wrote = expectedReview(item, diaryRating);
+			const outdated = stored && stored.rating !== item.rating && item.rating > 0;
+			if (outdated && stored.fingerprint !== wrote) {
+				// They changed it since: their version stays.
+				counts.changed++;
+				counts.existing++;
+			} else if (outdated) {
 				// Still the diary rating an earlier import gave it: now the current one.
 				items.push({
 					kind: 'rating',
@@ -521,7 +553,8 @@ export function planImport(
 					...(item.posterUrl ? { posterUrl: item.posterUrl } : {}),
 					date: item.date,
 					rating: item.rating,
-					from: stored.rating
+					from: diaryRating,
+					fingerprint: wrote
 				});
 				counts.updated++;
 			} else {
@@ -536,7 +569,10 @@ export function planImport(
 			// An earlier import marked this unrated diary row as watched; it has
 			// the current rating now, so the review takes the marker's place.
 			const marker = importedRecords.get(importRkey({ ...item, kind: 'watched' }));
-			if (marker && marker.slot === 'watched') {
+			const wrote = expectedListItem({ kind: 'watched', date: item.date });
+			if (marker && marker.slot === 'watched' && marker.fingerprint !== wrote) {
+				counts.changed++;
+			} else if (marker && marker.slot === 'watched' && !claimed.has(marker.rkey)) {
 				claimed.add(marker.rkey);
 				items.push({ ...item, replaces: replaced(marker) });
 				counts.updated++;
@@ -544,7 +580,14 @@ export function planImport(
 			}
 		}
 		items.push(item);
-		candidate(item, film, match, 'review', counted);
+		pending.push({
+			item,
+			film,
+			match,
+			place,
+			counted,
+			expected: [expectedReview(item, item.rating), expectedReview(item, diaryRating)]
+		});
 		if (item.text) counts.reviews++;
 		counts[counted]++;
 		preview(counted, item);
@@ -552,7 +595,8 @@ export function planImport(
 	}
 
 	function addListItem(item: ImportListItem, film: LetterboxdFilm, match: FilmMatch) {
-		want(item.kind, item);
+		const place = `${item.kind}|${item.date}`;
+		want(place, item);
 		const seen = seenIn[item.kind];
 		const id = mediaId(item);
 		if (seen.has(id)) {
@@ -563,7 +607,14 @@ export function planImport(
 		seen.add(id);
 		if (wasRemoved(item)) return;
 		items.push(item);
-		candidate(item, film, match, item.kind, item.kind);
+		pending.push({
+			item,
+			film,
+			match,
+			place,
+			counted: item.kind,
+			expected: [expectedListItem(item)]
+		});
 		counts[item.kind]++;
 		preview(item.kind, item);
 	}
@@ -574,12 +625,15 @@ export function planImport(
 	for (const log of data.logs) {
 		const key = filmKey(log);
 		const latest = latestLog.get(key);
-		if (!latest || log.watchedDate >= latest.watchedDate) latestLog.set(key, log);
+		if (!latest || log.watchedDate > latest.watchedDate) latestLog.set(key, log);
 	}
 
 	for (const log of data.logs) {
 		const key = filmKey(log);
 		logged.add(key);
+		// Unrated rows without text are watched items; it depends on the rating, so both.
+		occupy(`review|${log.watchedDate}`, log);
+		occupy(`watched|${log.watchedDate}`, log);
 		const match = resolve(log);
 		if (!match) continue;
 		const media = mediaOf(match);
@@ -610,6 +664,7 @@ export function planImport(
 		const key = filmKey(entry);
 		rated.add(key);
 		if (logged.has(key)) continue;
+		occupy(`review|${entry.date}`, entry);
 		const match = resolve(entry);
 		if (!match) continue;
 		addReview(
@@ -631,36 +686,49 @@ export function planImport(
 	for (const entry of data.watched) {
 		const key = filmKey(entry);
 		if (logged.has(key) || rated.has(key)) continue;
+		occupy(`watched|${entry.date}`, entry);
 		const match = resolve(entry);
 		if (!match) continue;
 		addListItem({ kind: 'watched', ...mediaOf(match), date: entry.date }, entry, match);
 	}
 
 	for (const entry of data.watchlist) {
+		occupy(`watchlist|${entry.date}`, entry);
 		const match = resolve(entry);
 		if (!match) continue;
 		addListItem({ kind: 'watchlist', ...mediaOf(match), date: entry.date }, entry, match);
 	}
 
 	for (const entry of data.liked) {
+		occupy(`liked|${entry.date}`, entry);
 		const match = resolve(entry);
 		if (!match) continue;
 		addListItem({ kind: 'liked', ...mediaOf(match), date: entry.date }, entry, match);
 	}
 
-	// Earlier imports' records for films the export no longer matches there.
-	const orphans = [...importedRecords.values()].filter(
-		(record) => !record.slot.startsWith('list:') && !claimed.has(record.rkey) && !isWanted(record)
-	);
-	pairCorrections(candidates, orphans, true);
-	for (const { item, counted } of candidates) {
-		if (!item.replaces) continue;
+	// Entries whose earlier record holds another film: replace it.
+	for (const { item, film, match, place, counted, expected } of pending) {
+		const found = findReplaced(
+			film,
+			match,
+			place,
+			item.kind === 'review' ? 'review' : item.kind,
+			(media) =>
+				importRkey({
+					kind: item.kind,
+					date: item.date,
+					tmdbId: media.tmdbId,
+					creativeWorkType: media.creativeWorkType
+				}),
+			expected
+		);
+		if (found === 'changed') counts.changed++;
+		if (!found || found === 'changed') continue;
+		item.replaces = found;
 		// Counted as a correction, not as something new.
 		counts.corrected++;
-		if (counted) {
-			counts[counted]--;
-			previews[counted] = previews[counted].filter((film) => mediaId(film) !== mediaId(item));
-		}
+		counts[counted]--;
+		previews[counted] = previews[counted].filter((other) => mediaId(other) !== mediaId(item));
 		if (item.kind === 'review' && item.text) counts.reviews--;
 	}
 
@@ -678,14 +746,17 @@ export function planImport(
 		const entries: ImportListEntry[] = [];
 		const order: Array<string | number> = [];
 		const ids = new Set<string>();
-		const listCandidates: Candidate[] = [];
+		const place = current ? `list:${current.uri}` : '';
+		const listPending: { entry: ImportListEntry; film: LetterboxdFilm; match: FilmMatch }[] = [];
 		// A list the import made before and the person deleted since stays deleted.
 		const deleted = !current && imported.has(importRkey({ kind: 'list', list }));
 		if (current) noteKnown(importRkey({ kind: 'list', list: ref }));
 		for (const film of films) {
+			if (current) occupy(place, film);
 			const match = resolve(film);
 			if (!match) continue;
 			const media = mediaOf(match);
+			if (current) want(place, media);
 			const id = mediaId(media);
 			if (ids.has(id)) continue;
 			ids.add(id);
@@ -713,25 +784,26 @@ export function planImport(
 				note: film.note ?? ''
 			};
 			entries.push(entry);
-			if (current && !match.doubtful) {
-				listCandidates.push({ item: entry, name: film.name, slot: `list:${current.uri}` });
-			}
+			if (current) listPending.push({ entry, film, match });
 		}
 		counts.existing += deleted ? 0 : ids.size - entries.length;
 		if (entries.length === 0) return { entries, added: 0 };
 
 		const record: ImportListRecord = { kind: 'list', list, ...meta, itemOrder: order };
-		if (current && listCandidates.length > 0) {
-			const slot = `list:${current.uri}`;
-			const listOrphans = [...importedRecords.values()].filter(
-				(stored) => stored.slot === slot && isFilm(stored) && !ids.has(storedMediaId(stored))
+		for (const { entry, film, match } of listPending) {
+			const found = findReplaced(
+				film,
+				match,
+				place,
+				place,
+				(media) => importRkey({ kind: 'listItem', list, ...media }),
+				[expectedListEntry(entry)]
 			);
-			if (pairCorrections(listCandidates, listOrphans, false) > 0) {
-				record.replaced = listCandidates.flatMap(({ item }) =>
-					item.replaces ? [{ uri: stored(item.replaces.rkey), entry: orderEntry(item) }] : []
-				);
-				counts.corrected += record.replaced.length;
-			}
+			if (found === 'changed') counts.changed++;
+			if (!found || found === 'changed') continue;
+			entry.replaces = found;
+			(record.replaced ??= []).push({ uri: stored(found.rkey), entry: orderEntry(entry) });
+			counts.corrected++;
 		}
 		if (!current) {
 			items.push(record, ...entries);
@@ -794,18 +866,33 @@ export function planImport(
 	}
 
 	const lists: ListSummary[] = [];
+	// Lists an earlier import made are theirs first, so a list renamed to
+	// another one's name isn't taken for that one too.
+	const claimedLists = new Set<string>();
+	const madeBy = new Map<string, ExistingList>();
+	for (const list of byName.values()) {
+		const name = truncateBytes(list.name.trim(), LIST_NAME_BYTES);
+		const madeRkey = importRkey({ kind: 'list', list: { name, date: list.date } });
+		const made = existing.lists?.find((candidate) => candidate.uri.endsWith(`/${madeRkey}`));
+		if (made) {
+			madeBy.set(madeRkey, made);
+			claimedLists.add(made.uri);
+		}
+	}
 	for (const list of byName.values()) {
 		const name = truncateBytes(list.name.trim(), LIST_NAME_BYTES);
 		// The list an earlier import made (even if renamed since), else one with the same name.
 		const madeRkey = importRkey({ kind: 'list', list: { name, date: list.date } });
 		const current =
-			existing.lists?.find((candidate) => candidate.uri.endsWith(`/${madeRkey}`)) ??
+			madeBy.get(madeRkey) ??
 			existing.lists?.find(
 				(candidate) =>
+					!claimedLists.has(candidate.uri) &&
 					isPlainList(candidate) &&
 					!candidate.otherMedia &&
 					normalizeName(candidate.name) === normalizeName(name)
 			);
+		if (current) claimedLists.add(current.uri);
 		const films = list.films.slice(0, MAX_LIST_ITEMS);
 		const { entries, added } = addList({ name, date: list.date }, films, current, {
 			description: truncateBytes(list.description, LIST_DESCRIPTION_BYTES),

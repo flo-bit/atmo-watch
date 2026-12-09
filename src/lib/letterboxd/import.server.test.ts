@@ -20,8 +20,9 @@ vi.mock('$lib/tmdb.server', () => ({
 
 import type { Client } from '@atcute/client';
 import { loadExistingState, retryAfterSeconds, writeImportBatch } from './import.server';
-import type { ImportItem } from './plan';
-import { importListItemUri, importRkey } from './records';
+import { reviewFingerprint } from './keys';
+import type { ImportItem, ImportReview } from './plan';
+import { buildImportReview, importListItemUri, importRkey } from './records';
 
 const did = 'did:plc:viewer';
 const listUri = `at://${did}/social.popfeed.feed.list/3kwatched`;
@@ -250,7 +251,7 @@ describe('lists the import adds to', () => {
 				]
 			}
 		});
-		const ledger = { load: vi.fn(async () => ['3kold']), add: vi.fn() };
+		const ledger = { load: vi.fn(async () => ['3kold']), has: vi.fn(), add: vi.fn() };
 		const state = await loadExistingState(client, did, ledger);
 		expect(state.lists).toEqual([
 			expect.objectContaining({ name: 'Comfort', listType: 'default' }),
@@ -267,7 +268,7 @@ describe('lists the import adds to', () => {
 			},
 			applyWrites: () => ({ ok: true, status: 200, data: { results: [] } })
 		});
-		const ledger = { load: vi.fn(), add: vi.fn(async () => {}) };
+		const ledger = { load: vi.fn(), has: vi.fn(), add: vi.fn(async () => {}) };
 		await writeImportBatch(client, did, [review, watched], ledger);
 		expect(ledger.add).toHaveBeenCalledWith(did, [importRkey(review), importRkey(watched)]);
 	});
@@ -779,16 +780,18 @@ describe('retryAfterSeconds', () => {
 
 describe('re-runs that correct earlier imports', () => {
 	type Stored = { collection: string; cid: string; value: Record<string, unknown> };
+	type Call = { method: string; input: Record<string, unknown> };
 
-	/** A PDS holding `records` by rkey; records applyWrites and putRecord calls. */
-	function pds(records: Record<string, Stored>, lists: Record<string, unknown>[] = []) {
-		const writes: {
-			$type: string;
-			collection: string;
-			rkey: string;
-			value?: Record<string, unknown>;
-		}[] = [];
-		const puts: { rkey: string; record: Record<string, unknown>; swapRecord?: string }[] = [];
+	/**
+	 * A PDS holding `records` by rkey. Records every write in order; `fail`
+	 * makes a method answer with that status.
+	 */
+	function pds(
+		records: Record<string, Stored>,
+		lists: Record<string, unknown>[] = [],
+		fail: Record<string, number> = {}
+	) {
+		const calls: Call[] = [];
 		const client = {
 			get: vi.fn(async (method: string, { params }: { params: Record<string, string> }) => {
 				if (method === 'com.atproto.repo.listRecords') {
@@ -806,151 +809,238 @@ describe('re-runs that correct earlier imports', () => {
 						}
 					};
 				}
+				if (fail.getRecord) return { ok: false, status: fail.getRecord, data: {} };
 				const record = records[params.rkey];
 				return record && record.collection === params.collection
 					? { ok: true, data: { cid: record.cid, value: record.value } }
 					: { ok: false, status: 400, data: { error: 'RecordNotFound' } };
 			}),
 			post: vi.fn(async (method: string, { input }: { input: Record<string, unknown> }) => {
+				calls.push({ method, input });
+				const short = method.split('.').pop()!;
+				if (fail[short]) return { ok: false, status: fail[short], data: {} };
 				if (method === 'com.atproto.repo.applyWrites') {
-					writes.push(...(input.writes as typeof writes));
+					for (const write of input.writes as {
+						collection: string;
+						rkey: string;
+						value: never;
+					}[]) {
+						records[write.rkey] = { collection: write.collection, cid: 'new', value: write.value };
+					}
 					return { ok: true, data: { results: [] } };
 				}
-				puts.push(input as (typeof puts)[number]);
 				const record = records[input.rkey as string];
-				if (input.swapRecord !== record.cid) {
+				if (input.swapRecord !== record?.cid) {
 					return { ok: false, status: 400, data: { error: 'InvalidSwap' } };
 				}
+				if (method === 'com.atproto.repo.deleteRecord') delete records[input.rkey as string];
+				else records[input.rkey as string] = { ...record, value: input.record as never };
 				return { ok: true, data: {} };
 			})
 		};
-		return { client: client as unknown as Client, writes, puts };
+		return { client: client as unknown as Client, calls, records };
 	}
 
-	const oldRkey = importRkey({ kind: 'review', tmdbId: 784047, date: '2020-11-11' });
-	const show: ImportItem = {
+	const ledgerWith = (keys: string[]) => ({
+		load: vi.fn(async () => keys),
+		has: vi.fn(
+			async (_did: string, rkeys: string[]) => new Set(rkeys.filter((key) => keys.includes(key)))
+		),
+		add: vi.fn(async () => {})
+	});
+
+	const wrongItem: ImportItem = {
 		kind: 'review',
-		tmdbId: 87739,
-		creativeWorkType: 'tv_show',
-		title: "The Queen's Gambit",
+		tmdbId: 784047,
+		title: "Creating The Queen's Gambit",
 		date: '2020-11-11',
 		rating: 9,
 		isRevisit: false,
 		text: 'Great',
-		tags: [],
-		replaces: { collection: 'review', rkey: oldRkey, tmdbId: 784047, creativeWorkType: 'movie' }
+		tags: []
 	};
-	const oldReview = {
+	const oldRkey = importRkey(wrongItem);
+	/** The wrong review exactly as the earlier import wrote it. */
+	const oldValue = () =>
+		buildImportReview(wrongItem as ImportReview, {
+			title: wrongItem.title,
+			genres: ['Drama'],
+			backdrop: null
+		}) as unknown as Record<string, unknown>;
+	const oldReview = (): Stored => ({
 		collection: 'social.popfeed.feed.review',
 		cid: 'c1',
-		value: { creativeWorkType: 'movie', identifiers: { tmdbId: '784047' }, rating: 9 }
+		value: oldValue()
+	});
+	const show: ImportItem = {
+		...(wrongItem as ImportReview),
+		tmdbId: 87739,
+		creativeWorkType: 'tv_show',
+		title: "The Queen's Gambit",
+		replaces: {
+			collection: 'review',
+			rkey: oldRkey,
+			tmdbId: 784047,
+			creativeWorkType: 'movie',
+			fingerprint: reviewFingerprint(oldValue())
+		}
 	};
 
-	it('creates the right record and deletes the earlier one in one applyWrites', async () => {
-		const { client, writes } = pds({ [oldRkey]: oldReview });
-		const ledger = { load: vi.fn(async () => [oldRkey]), add: vi.fn(async () => {}) };
+	it('creates the right record first, then deletes the earlier one with swapRecord', async () => {
+		const { client, calls, records } = pds({ [oldRkey]: oldReview() });
+		const ledger = ledgerWith([oldRkey]);
 		const result = await writeImportBatch(client, did, [show], ledger);
-		expect(writes).toEqual([
-			expect.objectContaining({
-				$type: 'com.atproto.repo.applyWrites#create',
-				collection: 'social.popfeed.feed.review',
-				rkey: importRkey(show),
-				value: expect.objectContaining({
-					creativeWorkType: 'tv_show',
-					identifiers: { tmdbId: '87739' },
-					rating: 9,
-					text: 'Great',
-					createdAt: '2020-11-11T12:00:00.000Z'
-				})
-			}),
-			{
-				$type: 'com.atproto.repo.applyWrites#delete',
-				collection: 'social.popfeed.feed.review',
-				rkey: oldRkey
-			}
+		expect(calls.map((call) => call.method)).toEqual([
+			'com.atproto.repo.applyWrites',
+			'com.atproto.repo.deleteRecord'
 		]);
-		expect(mocks.metadata).toHaveBeenCalledWith(87739, 'tv_show');
+		expect((calls[0].input.writes as { value: Record<string, unknown> }[])[0].value).toMatchObject({
+			creativeWorkType: 'tv_show',
+			identifiers: { tmdbId: '87739' },
+			rating: 9,
+			text: 'Great',
+			createdAt: '2020-11-11T12:00:00.000Z'
+		});
+		expect(calls[1].input).toEqual({
+			repo: did,
+			collection: 'social.popfeed.feed.review',
+			rkey: oldRkey,
+			swapRecord: 'c1'
+		});
+		expect(records[oldRkey]).toBeUndefined();
+		expect(records[importRkey(show)]).toBeDefined();
 		expect(result.written).toBe(1);
-		expect(ledger.add).toHaveBeenCalledWith(did, [importRkey(show)]);
-		// The index hears about the deletion too.
+		expect(ledger.has).toHaveBeenCalledWith(did, [oldRkey]);
+		expect(ledger.load).not.toHaveBeenCalled();
 		expect(mocks.contrailPost).toHaveBeenCalledWith('watch.atmo.notifyOfUpdate', {
 			input: { uris: [`at://${did}/social.popfeed.feed.review/${oldRkey}`] }
 		});
 	});
 
-	it('deletes nothing the import did not write, or that holds another film now', async () => {
-		const notOurs = pds({ [oldRkey]: oldReview });
-		await writeImportBatch(notOurs.client, did, [show], {
-			load: vi.fn(async () => []),
-			add: vi.fn(async () => {})
-		});
-		expect(notOurs.writes.map((write) => write.$type)).toEqual([
-			'com.atproto.repo.applyWrites#create'
-		]);
+	it('keeps the earlier record when the new one does not land', async () => {
+		const { client, records, calls } = pds({ [oldRkey]: oldReview() }, [], { applyWrites: 500 });
+		await expect(writeImportBatch(client, did, [show], ledgerWith([oldRkey]))).rejects.toThrow();
+		expect(records[oldRkey]).toBeDefined();
+		expect(calls.some((call) => call.method === 'com.atproto.repo.deleteRecord')).toBe(false);
+	});
 
-		const edited = pds({
-			[oldRkey]: { ...oldReview, value: { ...oldReview.value, identifiers: { tmdbId: '1' } } }
+	it('keeps the earlier record when the new film could not be loaded', async () => {
+		mocks.metadata.mockRejectedValueOnce(new Error('TMDB down'));
+		const { client, calls, records } = pds({ [oldRkey]: oldReview() });
+		expect(await writeImportBatch(client, did, [show], ledgerWith([oldRkey]))).toMatchObject({
+			written: 0,
+			failed: 1
 		});
-		await writeImportBatch(edited.client, did, [show], {
-			load: vi.fn(async () => [oldRkey]),
-			add: vi.fn(async () => {})
+		expect(calls).toEqual([]);
+		expect(records[oldRkey]).toBeDefined();
+	});
+
+	it('deletes nothing the import did not write, that holds another film or was edited', async () => {
+		for (const [stored, keys] of [
+			[oldReview(), []],
+			[{ ...oldReview(), value: { ...oldValue(), identifiers: { tmdbId: '1' } } }, [oldRkey]],
+			[{ ...oldReview(), value: { ...oldValue(), text: 'my own words' } }, [oldRkey]],
+			[{ ...oldReview(), value: { ...oldValue(), rating: 3 } }, [oldRkey]]
+		] as [Stored, string[]][]) {
+			const { client, calls, records } = pds({ [oldRkey]: stored });
+			await writeImportBatch(client, did, [show], ledgerWith(keys));
+			expect(calls.map((call) => call.method)).toEqual(['com.atproto.repo.applyWrites']);
+			expect(records[oldRkey]).toBeDefined();
+		}
+	});
+
+	it('keeps the record when it changes between the check and the delete', async () => {
+		const { client, records } = pds({ [oldRkey]: oldReview() });
+		const get = client.get as unknown as ReturnType<typeof vi.fn<(...args: never[]) => unknown>>;
+		const real = get.getMockImplementation()! as (...args: unknown[]) => Promise<unknown>;
+		get.mockImplementation(async (method: string, args: { params: Record<string, string> }) => {
+			const result = await real(method, args);
+			// Edited in another tab right after the check.
+			if (args.params.rkey === oldRkey) records[oldRkey] = { ...records[oldRkey], cid: 'c2' };
+			return result;
 		});
-		expect(edited.writes.map((write) => write.$type)).toEqual([
-			'com.atproto.repo.applyWrites#create'
-		]);
+		await writeImportBatch(client, did, [show], ledgerWith([oldRkey]));
+		expect(records[oldRkey]).toBeDefined();
+	});
+
+	it('stops on rate limits and server errors instead of treating the record as missing', async () => {
+		for (const status of [429, 502]) {
+			const { client } = pds({ [oldRkey]: oldReview() }, [], { getRecord: status });
+			await expect(writeImportBatch(client, did, [show], ledgerWith([oldRkey]))).rejects.toThrow();
+		}
 	});
 
 	it('sets the current rating on a review it wrote, unless it changed since', async () => {
-		const rkey = importRkey({ kind: 'review', tmdbId: 1, date: '2018-03-28' });
+		const item = { ...(wrongItem as ImportReview), tmdbId: 1, title: '45 Years', rating: 8 };
+		const rkey = importRkey(item);
+		const value = buildImportReview(item, {
+			title: item.title,
+			genres: [],
+			backdrop: null
+		}) as unknown as Record<string, unknown>;
 		const update: ImportItem = {
 			kind: 'rating',
 			tmdbId: 1,
 			title: '45 Years',
-			date: '2018-03-28',
+			date: item.date,
 			rkey,
 			rating: 7,
-			from: 8
+			from: 8,
+			fingerprint: reviewFingerprint(value)
 		};
-		const stored = {
-			collection: 'social.popfeed.feed.review',
-			cid: 'c1',
-			value: { creativeWorkType: 'movie', identifiers: { tmdbId: '1' }, rating: 8, text: 'kept' }
-		};
-		const ledger = { load: vi.fn(async () => [rkey]), add: vi.fn(async () => {}) };
-		const { client, puts, writes } = pds({ [rkey]: stored });
-		expect(await writeImportBatch(client, did, [update], ledger)).toMatchObject({
+		const stored = { collection: 'social.popfeed.feed.review', cid: 'c1', value };
+		const ok = pds({ [rkey]: stored });
+		expect(await writeImportBatch(ok.client, did, [update], ledgerWith([rkey]))).toMatchObject({
 			written: 0,
 			updated: 1
 		});
-		expect(puts).toEqual([
+		expect(ok.calls).toEqual([
 			{
-				repo: did,
-				collection: 'social.popfeed.feed.review',
-				rkey,
-				record: { ...stored.value, rating: 7 },
-				swapRecord: 'c1'
+				method: 'com.atproto.repo.putRecord',
+				input: {
+					repo: did,
+					collection: 'social.popfeed.feed.review',
+					rkey,
+					record: { ...value, rating: 7 },
+					swapRecord: 'c1'
+				}
 			}
 		]);
-		expect(writes).toEqual([]);
 
-		// Rated again by hand since: left alone.
-		const changed = pds({ [rkey]: { ...stored, value: { ...stored.value, rating: 4 } } });
-		expect(await writeImportBatch(changed.client, did, [update], ledger)).toMatchObject({
-			updated: 0
-		});
-		expect(changed.puts).toEqual([]);
+		for (const [edit, keys] of [
+			[{ text: 'mine' }, [rkey]],
+			[{ rating: 4 }, [rkey]],
+			[{}, []]
+		] as [Record<string, unknown>, string[]][]) {
+			const left = pds({ [rkey]: { ...stored, value: { ...value, ...edit } } });
+			expect(await writeImportBatch(left.client, did, [update], ledgerWith(keys))).toMatchObject({
+				updated: 0
+			});
+			expect(left.calls).toEqual([]);
+		}
+	});
 
-		// Not one the import wrote: left alone.
-		const theirs = pds({ [rkey]: stored });
-		await writeImportBatch(theirs.client, did, [update], {
-			load: vi.fn(async () => []),
-			add: vi.fn(async () => {})
+	it('checks creates and deletes apart when retrying a batch', async () => {
+		let attempts = 0;
+		const { client, calls, records } = pds({ [oldRkey]: oldReview() });
+		const post = client.post as unknown as ReturnType<typeof vi.fn<(...args: never[]) => unknown>>;
+		const real = post.getMockImplementation()! as (...args: unknown[]) => Promise<unknown>;
+		post.mockImplementation(async (method: string, args: { input: Record<string, unknown> }) => {
+			// The first attempt lands but answers with an error.
+			if (method === 'com.atproto.repo.applyWrites' && attempts++ === 0) {
+				await real(method, args);
+				return { ok: false, status: 500, data: {} };
+			}
+			return real(method, args);
 		});
-		expect(theirs.puts).toEqual([]);
+		const result = await writeImportBatch(client, did, [show], ledgerWith([oldRkey]));
+		expect(result).toMatchObject({ written: 0, skipped: 1 });
+		expect(calls.filter((call) => call.method === 'com.atproto.repo.applyWrites')).toHaveLength(1);
+		expect(records[oldRkey]).toBeUndefined();
 	});
 
 	it('puts shows in the show watchlist and the watched list', async () => {
-		const { client, writes } = pds({}, [
+		const { client, calls } = pds({}, [
 			{ name: 'Watched Movies', listType: 'watched' },
 			{ name: 'Watchlist', listType: 'movie_watchlist' }
 		]);
@@ -979,7 +1069,8 @@ describe('re-runs that correct earlier imports', () => {
 			name: 'Show Watchlist',
 			listType: 'tv_show_watchlist'
 		});
-		expect(writes.map((write) => [write.value?.listUri, write.value?.creativeWorkType])).toEqual([
+		const writes = calls[0].input.writes as { value: Record<string, unknown> }[];
+		expect(writes.map((write) => [write.value.listUri, write.value.creativeWorkType])).toEqual([
 			[`at://${did}/social.popfeed.feed.list/3kshows`, 'tv_show'],
 			[`at://${did}/social.popfeed.feed.list/3klist0`, 'tv_show']
 		]);

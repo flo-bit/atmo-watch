@@ -83,3 +83,40 @@ export function importRkey(
 	}
 	return tid;
 }
+
+/** What a review holds that the person can change, as a short hash. */
+export function reviewFingerprint(value: {
+	rating?: unknown;
+	text?: unknown;
+	createdAt?: unknown;
+	isRevisit?: unknown;
+	containsSpoilers?: unknown;
+	tags?: unknown;
+}) {
+	return fingerprint([
+		typeof value.rating === 'number' ? value.rating : null,
+		typeof value.text === 'string' ? value.text : '',
+		typeof value.createdAt === 'string' ? value.createdAt : '',
+		value.isRevisit === true,
+		value.containsSpoilers === true,
+		Array.isArray(value.tags) ? value.tags.filter((tag) => typeof tag === 'string') : []
+	]);
+}
+
+/** What a list item holds that the person can change, as a short hash. */
+export function itemFingerprint(value: {
+	description?: unknown;
+	addedAt?: unknown;
+	completedAt?: unknown;
+}) {
+	return fingerprint([
+		typeof value.description === 'string' ? value.description : '',
+		typeof value.addedAt === 'string' ? value.addedAt : '',
+		typeof value.completedAt === 'string' ? value.completedAt : ''
+	]);
+}
+
+function fingerprint(parts: unknown[]) {
+	const text = JSON.stringify(parts);
+	return `${hash(text, 3).toString(36)}${hash(text, 4).toString(36)}`;
+}
