@@ -12,6 +12,7 @@
 	import Review from '$lib/components/Review.svelte';
 	import type { ProfileFilmSort, ProfileTab } from '$lib/profile';
 	import type { ReviewFeedPage } from '$lib/types';
+	import { horizontalWheel } from '$lib/horizontal-wheel';
 	import { cn, mediaKey } from '$lib/utils';
 	import type { PageData } from './$types';
 
@@ -204,6 +205,7 @@
 			<nav
 				aria-label="Profile sections"
 				class="-mx-4 mt-8 flex gap-5 overflow-x-auto border-b border-white/10 px-4 text-sm sm:mx-0 sm:px-0"
+				{@attach horizontalWheel}
 			>
 				{#each tabs as tab (tab.value)}
 					<a
