@@ -3,13 +3,7 @@ import { contrail } from '$lib/contrail-client.server';
 import { isLikedList } from '$lib/liked';
 import type * as ListRecords from '$lib/contrail/types/types/watch/atmo/list/listRecords';
 import type * as ListItemRecords from '$lib/contrail/types/types/watch/atmo/listItem/listRecords';
-import type {
-	ActorSummary,
-	MediaImage,
-	MediaListModel,
-	MediaSummary,
-	SupportedCreativeWorkType
-} from '$lib/types';
+import type { ActorSummary, MediaImage, MediaListModel, MediaSummary } from '$lib/types';
 import { fillMissingPosters } from '$lib/tmdb-posters.server';
 import { yearOf } from '$lib/utils';
 import type { ActorIdentifier, ResourceUri } from '@atcute/lexicons';

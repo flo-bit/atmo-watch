@@ -989,7 +989,7 @@ describe('re-runs that correct earlier imports', () => {
 describe('existingStateFrom', () => {
 	it('tells shows from movies and remembers what the import wrote', async () => {
 		const { existingStateFrom } = await import('./existing');
-		const list = (rkey: string, value: Record<string, unknown>) => ({
+		const list = (rkey: string, value: { name: string; listType: string }) => ({
 			uri: `at://${did}/social.popfeed.feed.list/${rkey}`,
 			cid: 'c',
 			value: { $type: 'social.popfeed.feed.list', ...value }
