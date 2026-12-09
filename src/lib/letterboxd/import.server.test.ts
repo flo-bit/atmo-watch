@@ -776,3 +776,283 @@ describe('retryAfterSeconds', () => {
 		expect(retryAfterSeconds(new Headers())).toBe(60);
 	});
 });
+
+describe('re-runs that correct earlier imports', () => {
+	type Stored = { collection: string; cid: string; value: Record<string, unknown> };
+
+	/** A PDS holding `records` by rkey; records applyWrites and putRecord calls. */
+	function pds(records: Record<string, Stored>, lists: Record<string, unknown>[] = []) {
+		const writes: {
+			$type: string;
+			collection: string;
+			rkey: string;
+			value?: Record<string, unknown>;
+		}[] = [];
+		const puts: { rkey: string; record: Record<string, unknown>; swapRecord?: string }[] = [];
+		const client = {
+			get: vi.fn(async (method: string, { params }: { params: Record<string, string> }) => {
+				if (method === 'com.atproto.repo.listRecords') {
+					return {
+						ok: true,
+						data: {
+							records:
+								params.collection === 'social.popfeed.feed.list'
+									? lists.map((value, index) => ({
+											uri: `at://${did}/social.popfeed.feed.list/3klist${index}`,
+											cid: 'c',
+											value: { $type: 'social.popfeed.feed.list', ...value }
+										}))
+									: []
+						}
+					};
+				}
+				const record = records[params.rkey];
+				return record && record.collection === params.collection
+					? { ok: true, data: { cid: record.cid, value: record.value } }
+					: { ok: false, status: 400, data: { error: 'RecordNotFound' } };
+			}),
+			post: vi.fn(async (method: string, { input }: { input: Record<string, unknown> }) => {
+				if (method === 'com.atproto.repo.applyWrites') {
+					writes.push(...(input.writes as typeof writes));
+					return { ok: true, data: { results: [] } };
+				}
+				puts.push(input as (typeof puts)[number]);
+				const record = records[input.rkey as string];
+				if (input.swapRecord !== record.cid) {
+					return { ok: false, status: 400, data: { error: 'InvalidSwap' } };
+				}
+				return { ok: true, data: {} };
+			})
+		};
+		return { client: client as unknown as Client, writes, puts };
+	}
+
+	const oldRkey = importRkey({ kind: 'review', tmdbId: 784047, date: '2020-11-11' });
+	const show: ImportItem = {
+		kind: 'review',
+		tmdbId: 87739,
+		creativeWorkType: 'tv_show',
+		title: "The Queen's Gambit",
+		date: '2020-11-11',
+		rating: 9,
+		isRevisit: false,
+		text: 'Great',
+		tags: [],
+		replaces: { collection: 'review', rkey: oldRkey, tmdbId: 784047, creativeWorkType: 'movie' }
+	};
+	const oldReview = {
+		collection: 'social.popfeed.feed.review',
+		cid: 'c1',
+		value: { creativeWorkType: 'movie', identifiers: { tmdbId: '784047' }, rating: 9 }
+	};
+
+	it('creates the right record and deletes the earlier one in one applyWrites', async () => {
+		const { client, writes } = pds({ [oldRkey]: oldReview });
+		const ledger = { load: vi.fn(async () => [oldRkey]), add: vi.fn(async () => {}) };
+		const result = await writeImportBatch(client, did, [show], ledger);
+		expect(writes).toEqual([
+			expect.objectContaining({
+				$type: 'com.atproto.repo.applyWrites#create',
+				collection: 'social.popfeed.feed.review',
+				rkey: importRkey(show),
+				value: expect.objectContaining({
+					creativeWorkType: 'tv_show',
+					identifiers: { tmdbId: '87739' },
+					rating: 9,
+					text: 'Great',
+					createdAt: '2020-11-11T12:00:00.000Z'
+				})
+			}),
+			{
+				$type: 'com.atproto.repo.applyWrites#delete',
+				collection: 'social.popfeed.feed.review',
+				rkey: oldRkey
+			}
+		]);
+		expect(mocks.metadata).toHaveBeenCalledWith(87739, 'tv_show');
+		expect(result.written).toBe(1);
+		expect(ledger.add).toHaveBeenCalledWith(did, [importRkey(show)]);
+		// The index hears about the deletion too.
+		expect(mocks.contrailPost).toHaveBeenCalledWith('watch.atmo.notifyOfUpdate', {
+			input: { uris: [`at://${did}/social.popfeed.feed.review/${oldRkey}`] }
+		});
+	});
+
+	it('deletes nothing the import did not write, or that holds another film now', async () => {
+		const notOurs = pds({ [oldRkey]: oldReview });
+		await writeImportBatch(notOurs.client, did, [show], {
+			load: vi.fn(async () => []),
+			add: vi.fn(async () => {})
+		});
+		expect(notOurs.writes.map((write) => write.$type)).toEqual([
+			'com.atproto.repo.applyWrites#create'
+		]);
+
+		const edited = pds({
+			[oldRkey]: { ...oldReview, value: { ...oldReview.value, identifiers: { tmdbId: '1' } } }
+		});
+		await writeImportBatch(edited.client, did, [show], {
+			load: vi.fn(async () => [oldRkey]),
+			add: vi.fn(async () => {})
+		});
+		expect(edited.writes.map((write) => write.$type)).toEqual([
+			'com.atproto.repo.applyWrites#create'
+		]);
+	});
+
+	it('sets the current rating on a review it wrote, unless it changed since', async () => {
+		const rkey = importRkey({ kind: 'review', tmdbId: 1, date: '2018-03-28' });
+		const update: ImportItem = {
+			kind: 'rating',
+			tmdbId: 1,
+			title: '45 Years',
+			date: '2018-03-28',
+			rkey,
+			rating: 7,
+			from: 8
+		};
+		const stored = {
+			collection: 'social.popfeed.feed.review',
+			cid: 'c1',
+			value: { creativeWorkType: 'movie', identifiers: { tmdbId: '1' }, rating: 8, text: 'kept' }
+		};
+		const ledger = { load: vi.fn(async () => [rkey]), add: vi.fn(async () => {}) };
+		const { client, puts, writes } = pds({ [rkey]: stored });
+		expect(await writeImportBatch(client, did, [update], ledger)).toMatchObject({
+			written: 0,
+			updated: 1
+		});
+		expect(puts).toEqual([
+			{
+				repo: did,
+				collection: 'social.popfeed.feed.review',
+				rkey,
+				record: { ...stored.value, rating: 7 },
+				swapRecord: 'c1'
+			}
+		]);
+		expect(writes).toEqual([]);
+
+		// Rated again by hand since: left alone.
+		const changed = pds({ [rkey]: { ...stored, value: { ...stored.value, rating: 4 } } });
+		expect(await writeImportBatch(changed.client, did, [update], ledger)).toMatchObject({
+			updated: 0
+		});
+		expect(changed.puts).toEqual([]);
+
+		// Not one the import wrote: left alone.
+		const theirs = pds({ [rkey]: stored });
+		await writeImportBatch(theirs.client, did, [update], {
+			load: vi.fn(async () => []),
+			add: vi.fn(async () => {})
+		});
+		expect(theirs.puts).toEqual([]);
+	});
+
+	it('puts shows in the show watchlist and the watched list', async () => {
+		const { client, writes } = pds({}, [
+			{ name: 'Watched Movies', listType: 'watched' },
+			{ name: 'Watchlist', listType: 'movie_watchlist' }
+		]);
+		mocks.authenticatedPost.mockResolvedValue({
+			ok: true,
+			data: { uri: `at://${did}/social.popfeed.feed.list/3kshows` }
+		});
+		await writeImportBatch(client, did, [
+			{
+				kind: 'watchlist',
+				tmdbId: 20861,
+				creativeWorkType: 'tv_show',
+				title: 'Jazz',
+				date: '2020-06-11'
+			},
+			{
+				kind: 'watched',
+				tmdbId: 44045,
+				creativeWorkType: 'tv_show',
+				title: 'Machines',
+				date: '2019-03-27'
+			}
+		]);
+		expect(mocks.authenticatedPost).toHaveBeenCalledTimes(1);
+		expect(mocks.authenticatedPost.mock.calls[0][1].input.record).toMatchObject({
+			name: 'Show Watchlist',
+			listType: 'tv_show_watchlist'
+		});
+		expect(writes.map((write) => [write.value?.listUri, write.value?.creativeWorkType])).toEqual([
+			[`at://${did}/social.popfeed.feed.list/3kshows`, 'tv_show'],
+			[`at://${did}/social.popfeed.feed.list/3klist0`, 'tv_show']
+		]);
+	});
+});
+
+describe('existingStateFrom', () => {
+	it('tells shows from movies and remembers what the import wrote', async () => {
+		const { existingStateFrom } = await import('./existing');
+		const list = (rkey: string, value: Record<string, unknown>) => ({
+			uri: `at://${did}/social.popfeed.feed.list/${rkey}`,
+			cid: 'c',
+			value: { $type: 'social.popfeed.feed.list', ...value }
+		});
+		const lists = [
+			list('3kw', { name: 'Watched Movies', listType: 'watched' }),
+			list('3ks', { name: 'Show Watchlist', listType: 'tv_show_watchlist' }),
+			list('3km', { name: 'Watchlist', listType: 'movie_watchlist' })
+		];
+		const item = (rkey: string, listRkey: string, type: string, tmdbId: string) => ({
+			uri: `at://${did}/social.popfeed.feed.listItem/${rkey}`,
+			cid: 'c',
+			value: {
+				listUri: `at://${did}/social.popfeed.feed.list/${listRkey}`,
+				creativeWorkType: type,
+				identifiers: { tmdbId },
+				title: `T${tmdbId}`,
+				addedAt: '2020-06-11T12:00:00.000Z'
+			}
+		});
+		const state = existingStateFrom(
+			did,
+			{
+				reviews: [
+					{
+						uri: `at://${did}/social.popfeed.feed.review/3kr`,
+						cid: 'c',
+						value: {
+							creativeWorkType: 'movie',
+							identifiers: { tmdbId: '1' },
+							title: 'One',
+							createdAt: '2018-03-28T12:00:00.000Z',
+							rating: 8,
+							text: 'x'
+						}
+					}
+				],
+				lists,
+				items: [
+					item('3ki1', '3ks', 'tv_show', '20861'),
+					item('3ki2', '3km', 'movie', '16858'),
+					// A show in the movie watchlist doesn't count as on the show watchlist.
+					item('3ki3', '3km', 'tv_show', '5')
+				]
+			},
+			lists.map((entry) => ({
+				uri: entry.uri as never,
+				name: entry.value.name,
+				listType: entry.value.listType
+			})),
+			['3kr', '3ki1']
+		);
+		expect(state.watchlist).toEqual(['tv_show:20861', '16858']);
+		expect(state.reviews).toEqual(['1|2018-03-28']);
+		expect(state.importedRecords).toEqual([
+			expect.objectContaining({
+				rkey: '3kr',
+				slot: 'review',
+				tmdbId: '1',
+				rating: 8,
+				date: '2018-03-28'
+			}),
+			expect.objectContaining({ rkey: '3ki1', slot: 'watchlist', creativeWorkType: 'tv_show' })
+		]);
+	});
+});

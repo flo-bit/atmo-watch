@@ -133,11 +133,10 @@ it('lets a film be matched by hand or skipped', async () => {
 	await pickFixture();
 
 	await page.getByRole('button', { name: 'Find' }).click();
-	// Only films are offered.
+	// Films and shows are offered (Letterboxd lists some miniseries as films).
 	await expect.element(page.getByText('Zzyzx', { exact: true })).toBeVisible();
-	expect(page.getByText('Zzyzx Show').elements()).toHaveLength(0);
-	await page.getByText('Zzyzx', { exact: true }).click();
-	await expect.element(page.getByText('→ Zzyzx')).toBeVisible();
+	await page.getByText('Zzyzx Show').click();
+	await expect.element(page.getByText('→ Zzyzx Show')).toBeVisible();
 
 	// Skip the guessed match.
 	await page.getByRole('button', { name: 'Skip' }).click();
@@ -145,10 +144,67 @@ it('lets a film be matched by hand or skipped', async () => {
 
 	await page.getByRole('button', { name: /^Import \d+ entries$/ }).click();
 	await expect.element(page.getByText(/^Done\./)).toBeVisible();
-	expect(written.some((item) => 'tmdbId' in item && item.tmdbId === 4242)).toBe(true);
+	expect(written).toContainEqual(
+		expect.objectContaining({ tmdbId: 1, creativeWorkType: 'tv_show', title: 'Zzyzx Show' })
+	);
 	expect(written.some((item) => 'title' in item && item.title === 'Hancock Park')).toBe(false);
 	// The choices are kept for the next run.
-	expect(JSON.parse(localStorage.getItem('atmo-watch:letterboxd-matches')!)).toMatchObject({
-		'zzyzx unmatchable film|1888': { tmdbId: 4242, manual: true }
+	expect(JSON.parse(localStorage.getItem('atmo-watch:letterboxd-matches-v2')!)).toMatchObject({
+		'zzyzx unmatchable film|1888': { tmdbId: 1, creativeWorkType: 'tv_show', manual: true }
 	});
+});
+
+it('finds films again after matching improved, keeping matches picked by hand', async () => {
+	localStorage.setItem(
+		'atmo-watch:letterboxd-matches',
+		JSON.stringify({
+			'zzyzx unmatchable film|1888': { tmdbId: 7, title: 'Mine', manual: true },
+			'the matrix|1999': { tmdbId: 1, title: 'Old guess', doubtful: true }
+		})
+	);
+	render(ImportPage, { data });
+	await pickFixture();
+	await expect.element(page.getByRole('button', { name: /^Import/ })).toBeVisible();
+	const asked = mocks.match.mock.calls.flatMap(([films]) =>
+		(films as { name: string }[]).map((film) => film.name)
+	);
+	expect(asked).toContain('The Matrix');
+	expect(asked).not.toContain('Zzyzx Unmatchable Film');
+	expect(localStorage.getItem('atmo-watch:letterboxd-matches')).toBeNull();
+});
+
+it('says how many earlier matches a re-run corrects and ratings it updates', async () => {
+	mocks.match.mockImplementation(async (films: { name: string; year: number | null }[]) =>
+		Object.fromEntries(
+			films.map((film) => [
+				`${film.name.toLocaleLowerCase('en-US')}|${film.year ?? ''}`,
+				film.name === 'The Matrix'
+					? { tmdbId: 603, title: 'The Matrix' }
+					: film.name === 'Spirited Away'
+						? { tmdbId: 129, title: 'Spirited Away' }
+						: null
+			])
+		)
+	);
+	mocks.state.mockResolvedValue({
+		reviews: ['603|2024-02-10'],
+		watched: ['999'],
+		watchlist: [],
+		imported: ['3kwatched'],
+		rkeys: ['3kwatched'],
+		importedRecords: [
+			{
+				rkey: '3kwatched',
+				uri: 'at://did:plc:viewer/social.popfeed.feed.listItem/3kwatched',
+				slot: 'watched',
+				tmdbId: '999',
+				creativeWorkType: 'movie',
+				title: 'Spirited Away Again',
+				date: '2022-12-30'
+			}
+		]
+	});
+	render(ImportPage, { data });
+	await pickFixture();
+	await expect.element(page.getByText('1 earlier match corrected.')).toBeVisible();
 });
