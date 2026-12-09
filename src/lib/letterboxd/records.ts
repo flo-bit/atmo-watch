@@ -19,8 +19,12 @@ export type ImportList = { uri: CanonicalResourceUri; listType?: string };
 
 const MAX_TEXT_BYTES = 100_000;
 
-function media(item: { tmdbId: number; posterUrl?: string }) {
-	return { creativeWorkType: 'movie' as const, tmdbId: item.tmdbId, posterUrl: item.posterUrl };
+function media(item: { tmdbId: number; creativeWorkType?: 'tv_show'; posterUrl?: string }) {
+	return {
+		creativeWorkType: item.creativeWorkType ?? ('movie' as const),
+		tmdbId: item.tmdbId,
+		posterUrl: item.posterUrl
+	};
 }
 
 /** A diary row: the same review record the log dialog writes. */
@@ -62,8 +66,24 @@ export function importListUri(did: string, list: ImportListRef) {
 		`at://${did}/${LIST_COLLECTION}/${importRkey({ kind: 'list', list })}`) as CanonicalResourceUri;
 }
 
-export function importListItemUri(did: string, item: Pick<ImportListEntry, 'list' | 'tmdbId'>) {
+export function importListItemUri(
+	did: string,
+	item: Pick<ImportListEntry, 'list' | 'tmdbId' | 'creativeWorkType'>
+) {
 	return `at://${did}/${LIST_ITEM_COLLECTION}/${importRkey({ kind: 'listItem', ...item })}`;
+}
+
+/** An `itemOrder` entry of a planned list: an item URI, or the film of an item this import creates. */
+export function orderedFilm(entry: string | number) {
+	if (typeof entry === 'number') return { tmdbId: entry };
+	const show = /^tv_show:(\d+)$/.exec(entry);
+	return show ? { tmdbId: Number(show[1]), creativeWorkType: 'tv_show' as const } : null;
+}
+
+/** The URI of an `itemOrder` entry. */
+export function orderedUri(did: string, list: ImportListRef, entry: string | number) {
+	const film = orderedFilm(entry);
+	return film ? importListItemUri(did, { list, ...film }) : (entry as string);
 }
 
 /** A film in an imported list, with its note. */
@@ -82,9 +102,7 @@ export function buildImportListEntry(item: ImportListEntry, did: string, metadat
 
 /** A new list's record; for an existing list, the changed fields only. */
 export function buildImportListFields(item: ImportListRecord, did: string) {
-	const uris = item.itemOrder.map((entry) =>
-		typeof entry === 'number' ? importListItemUri(did, { list: item.list, tmdbId: entry }) : entry
-	);
+	const uris = item.itemOrder.map((entry) => orderedUri(did, item.list, entry));
 	// Item URIs are deterministic, so a re-run after a skipped film can name one twice.
 	return { ordered: true, itemOrder: [...new Set(uris)] };
 }

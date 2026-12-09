@@ -49,12 +49,14 @@ export function importedList(list: ImportListRef): ImportListRef | undefined {
  * date, with the sub-second part and clock id taken from a hash of the item.
  * A film in a list an import made gets the same key whether the list is new
  * or was found again by a later run, so a re-run finishes the first one.
+ * Shows get keys of their own; a movie's key is the same as before shows
+ * could be imported.
  */
 export function importRkey(
 	item:
-		| { kind: string; tmdbId: number; date: string }
+		| { kind: string; tmdbId: number; date: string; creativeWorkType?: string }
 		| { kind: 'list'; list: ImportListRef }
-		| { kind: 'listItem'; list: ImportListRef; tmdbId: number }
+		| { kind: 'listItem'; list: ImportListRef; tmdbId: number; creativeWorkType?: string }
 ) {
 	let key: string;
 	let date: string;
@@ -71,6 +73,7 @@ export function importRkey(
 		key = `${item.kind}|${item.tmdbId}|${item.kind === 'review' ? item.date : ''}`;
 		date = item.date;
 	}
+	if ('creativeWorkType' in item && item.creativeWorkType === 'tv_show') key += '|tv_show';
 	const micros = BigInt(Date.parse(watchedAt(date))) * 1000n + BigInt(hash(key, 1) % 1_000_000);
 	let value = (micros << 10n) | BigInt(hash(key, 2) % 1024);
 	let tid = '';

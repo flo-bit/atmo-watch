@@ -303,7 +303,7 @@ describe('writeImportBatch', () => {
 		});
 
 		const result = await writeImportBatch(client, did, [review, watched]);
-		expect(result).toEqual({ written: 2, skipped: 0, failed: 0 });
+		expect(result).toEqual({ written: 2, updated: 0, skipped: 0, failed: 0 });
 		expect(mocks.authenticatedPost).not.toHaveBeenCalled(); // list reused
 		const write = calls.find((call) => call.method === 'com.atproto.repo.applyWrites')!;
 		const writes = write.input!.writes as unknown as {
@@ -610,6 +610,7 @@ describe('writeImportBatch', () => {
 		});
 		expect(await writeImportBatch(client, did, [review])).toEqual({
 			written: 0,
+			updated: 0,
 			skipped: 0,
 			failed: 1
 		});
@@ -681,7 +682,8 @@ describe('loadExistingState', () => {
 			}
 		});
 		expect(await loadExistingState(client, did)).toMatchObject({
-			reviews: ['603|2024-02-10'],
+			// Shows are told apart from movies with the same TMDB id.
+			reviews: ['603|2024-02-10', 'tv_show:1|2024-02-10'],
 			watched: ['129'],
 			watchlist: ['346'],
 			liked: [],

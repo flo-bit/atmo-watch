@@ -12,7 +12,7 @@
 
 {#if films.length > 0}
 	<ul class={cn('flex gap-1', className)} aria-hidden="true">
-		{#each films as film (film.tmdbId)}
+		{#each films as film (`${film.creativeWorkType ?? 'movie'}:${film.tmdbId}`)}
 			<li class="aspect-2/3 w-7 shrink-0 overflow-hidden rounded-sm bg-base-800">
 				{#if film.posterUrl}
 					<img
