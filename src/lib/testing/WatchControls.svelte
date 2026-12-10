@@ -27,6 +27,10 @@
 	<MenuItem href="/" label="Home" active>
 		<span aria-hidden="true">→</span>
 	</MenuItem>
+	<MenuItem label="Search" onclick={() => {}}>
+		<span aria-hidden="true">?</span>
+	</MenuItem>
+	<span data-testid="base-200" class="text-base-200">Reference</span>
 	<Button onclick={() => (open = true)}>Open dialog</Button>
 	<Modal bind:open title="Watch dialog">
 		<Input aria-label="Title" data-autofocus />

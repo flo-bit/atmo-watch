@@ -31,10 +31,10 @@
 				? 'h-10 w-full items-center justify-center rounded-xl'
 				: 'h-10 w-full items-center gap-3 rounded-lg bg-base-950/60 p-2.5 text-sm font-semibold shadow-lg shadow-black/20 backdrop-blur-md md:size-10',
 			active
-				? 'text-accent-300'
+				? 'dark:text-accent-300'
 				: variant === 'sidebar'
-					? 'text-base-200 hover:bg-base-950/80 hover:text-white'
-					: 'text-base-300 hover:bg-white/10 hover:text-white',
+					? 'dark:text-base-200 dark:hover:bg-base-950/80 dark:hover:text-white'
+					: 'dark:text-base-300 dark:hover:bg-white/10 dark:hover:text-white',
 			className
 		)
 	);

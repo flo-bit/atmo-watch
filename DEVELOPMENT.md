@@ -15,6 +15,8 @@ The Cloudflare adapter supplies the local `DB` binding and persists it under `.w
 
 Watch uses published `@atmo-dev/kit` components and Sketchyicons. Keep the movie-specific layouts in Watch; shared controls, login, profiles, and theme tokens come from Kit. The app stays dark zinc/fuchsia, with the theme on `<body>` so portaled dialogs inherit the same color scheme.
 
+Kit components set their dark colors with `dark:` utilities (`dark:bg-base-925`). Watch is always dark, so a class that changes a Kit component's colors needs the `dark:` prefix too (`<Modal class="dark:bg-base-950">`); without it, Kit's `dark:` class wins.
+
 Use Corepack to honor the pinned pnpm version. To develop against the sibling checkout, first run Kit's package watcher in another terminal:
 
 ```sh
@@ -41,10 +43,6 @@ corepack pnpm kit:registry
 Restart the dev server after switching. A frozen install also restores published dependencies; rerun `kit:local` after installing if needed. Local mode is rejected in CI. `kit:local` only selects the UI package; it does not change storage or Contrail.
 
 Run `corepack pnpm test:kit-dev` for offline dependency-switching tests and `corepack pnpm exec vitest run --project client` for browser regressions covering avatar/poster sizing, view selection, filled half-star ratings, navigation, backdrops, the footer, and portaled dark-theme/focus behavior.
-
-#### Temporary lightbox backport
-
-Kit's `PhotoLightbox` has not been published in `0.3.0` yet. `patches/@atmo-dev__kit@0.3.0.patch` backports its packaged component, types, and exports from the local Kit checkout. Registry installs and CI therefore remain self-contained; Watch imports `PhotoLightbox` from `@atmo-dev/kit` rather than keeping a second app-owned carousel. Local mode skips only this Kit patch, since the checkout already includes it. Remove the patch and its `patchedDependencies` entry when adopting a Kit release that exports the lightbox.
 
 ### App icons
 

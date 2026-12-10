@@ -216,7 +216,7 @@
 		<Button
 			type="button"
 			onclick={startLog}
-			class="inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-base-50 px-4 text-sm font-semibold text-base-950 transition hover:bg-base-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/80 active:scale-[0.99] lg:h-10"
+			class="inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-base-50 px-4 text-sm font-semibold text-base-950 transition hover:bg-base-200 focus-visible:outline-2 focus-visible:outline-offset-2 active:scale-[0.99] lg:h-10 dark:focus-visible:outline-white/80"
 		>
 			<Icon img={Plus} class="size-4" strokeWidth={2.2} />
 			Log

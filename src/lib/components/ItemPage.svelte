@@ -586,7 +586,7 @@
 	<Modal
 		bind:open={() => reviewPopupOpen, handleReviewPopupOpenChange}
 		title={`Full review by ${handleLabel(selectedReview.author.handle)}`}
-		class="max-w-lg bg-base-950 p-5 sm:p-5 [&_h2]:text-sm"
+		class="max-w-lg p-5 sm:p-5 dark:bg-base-950 [&_h2]:text-sm"
 	>
 		<div class="pr-7">
 			<Review

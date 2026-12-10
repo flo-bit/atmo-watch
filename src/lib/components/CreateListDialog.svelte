@@ -61,7 +61,7 @@
 <Modal
 	bind:open={createListDialog.open}
 	title="new list"
-	class="max-w-sm bg-base-950 p-5 sm:p-5 [&_h2]:text-sm [&>header]:mb-4"
+	class="max-w-sm p-5 sm:p-5 dark:bg-base-950 [&_h2]:text-sm [&>header]:mb-4"
 >
 	{#if createListDialog.item}
 		<div class="mt-5 flex items-center gap-4">
@@ -93,7 +93,7 @@
 				required
 				maxlength={100}
 				placeholder="list title"
-				class="mt-2 min-h-9 bg-base-900 py-2 text-sm"
+				class="mt-2 min-h-9 py-2 text-sm dark:bg-base-900"
 			/>
 
 			<label for="list-description" class="mt-4 block text-xs font-medium text-base-300"
@@ -107,7 +107,7 @@
 				rows={3}
 				maxlength={500}
 				placeholder="optional"
-				class="mt-2 resize-none bg-base-900 text-sm"
+				class="mt-2 resize-none text-sm dark:bg-base-900"
 			></Textarea>
 
 			{#if listError}
