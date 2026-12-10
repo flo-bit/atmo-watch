@@ -6,6 +6,7 @@ import { lexicons } from '../../../../lexicons/generated';
 import type { Database } from '@atmo-dev/contrail';
 import { resolveAccount } from './identity';
 import { applyWatchIndexes } from './indexes';
+import { withOwnListItems } from './list-owner';
 
 // Bind lazily: D1 is unavailable during build/prerender. Cache by binding.
 const instances = new WeakMap<
@@ -72,7 +73,8 @@ export async function ensureInit(db: D1Database): Promise<Contrail> {
 
 export async function handleContrailRequest(request: Request, db: D1Database): Promise<Response> {
 	await ensureInit(db);
-	return instance(db).handle(request, db);
+	const { handle } = instance(db);
+	return withOwnListItems(request, db as unknown as Database, (request) => handle(request, db));
 }
 
 /** Handle and DID for an account without a profile record; `null` when it does not resolve. */
