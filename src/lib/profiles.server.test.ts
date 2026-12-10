@@ -1,12 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { installTestCache } from '$lib/testing/cache';
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), resolveAccount: vi.fn() }));
 vi.mock('$lib/contrail-client.server', () => ({
 	contrail: { get: mocks.get },
 	resolveAccount: mocks.resolveAccount
 }));
+vi.mock('@svelte-atproto/oauth/server/stores/cloudflare', () => ({ cloudflareKV: vi.fn() }));
 
-import { getActorProfile } from './profiles.server';
+import { getActorProfile, getCachedActorProfile } from './profiles.server';
 
 const did = 'did:plc:alice';
 
@@ -95,5 +97,37 @@ describe('getActorProfile', () => {
 	it('throws when Contrail fails', async () => {
 		mocks.get.mockResolvedValue({ ok: false, status: 500, data: {} });
 		await expect(getActorProfile(did)).rejects.toThrow();
+	});
+});
+
+describe('getCachedActorProfile', () => {
+	it('shares a lookup for a minute, by DID or case-insensitive handle, unless fresh', async () => {
+		installTestCache();
+		mocks.get.mockResolvedValue({
+			ok: true,
+			data: {
+				profiles: [
+					{
+						collection: 'app.bsky.actor.profile',
+						did: 'did:plc:cached',
+						handle: 'cached.test',
+						value: { displayName: 'Cached' }
+					}
+				]
+			}
+		});
+		expect(await getCachedActorProfile('Cached.test')).toMatchObject({ displayName: 'Cached' });
+		expect(await getCachedActorProfile('cached.test')).toMatchObject({ displayName: 'Cached' });
+		expect(mocks.get).toHaveBeenCalledTimes(1);
+		await getCachedActorProfile('cached.test', true);
+		expect(mocks.get).toHaveBeenCalledTimes(2);
+	});
+
+	it('does not cache accounts that do not exist', async () => {
+		installTestCache();
+		mocks.get.mockResolvedValue({ ok: false, status: 400, data: {} });
+		expect(await getCachedActorProfile('missing.test')).toBeNull();
+		expect(await getCachedActorProfile('missing.test')).toBeNull();
+		expect(mocks.get).toHaveBeenCalledTimes(2);
 	});
 });

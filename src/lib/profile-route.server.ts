@@ -2,7 +2,8 @@ import type { Did } from '@atcute/lexicons';
 import { isActorIdentifier } from '@atcute/lexicons/syntax';
 import { error } from '@sveltejs/kit';
 import { getRequestEvent } from '$app/server';
-import { getActorProfile, type ActorProfile } from '$lib/profiles.server';
+import { getCachedActorProfile, type ActorProfile } from '$lib/profiles.server';
+import { wroteRecently } from '$lib/server/fresh';
 import { timed } from '$lib/server/timing';
 
 export function parseActor(value: string) {
@@ -25,25 +26,27 @@ const lookups = new WeakMap<object, Map<string, Promise<ActorProfile>>>();
  * avatar) on every navigation, and wait for it.
  */
 export function loadProfileRoute(actorParam: string): Promise<ActorProfile> {
-	const { locals } = getRequestEvent();
+	const { cookies, locals } = getRequestEvent();
 	let perRequest = lookups.get(locals);
 	if (!perRequest) lookups.set(locals, (perRequest = new Map()));
 	let lookup = perRequest.get(actorParam);
 	if (!lookup) {
-		lookup = lookupProfile(actorParam);
+		lookup = lookupProfile(actorParam, Boolean(locals.did) && wroteRecently(cookies));
 		perRequest.set(actorParam, lookup);
 	}
 	return lookup;
 }
 
-async function lookupProfile(actorParam: string) {
+async function lookupProfile(actorParam: string, fresh: boolean) {
 	const actor = parseActor(actorParam);
 	if (!actor) error(404, 'Profile not found');
 
-	const profile = await timed('profile', () => getActorProfile(actor)).catch((cause) => {
-		console.error('Could not load profile from Contrail', cause);
-		error(502, 'Could not load profile');
-	});
+	const profile = await timed('profile', () => getCachedActorProfile(actor, fresh)).catch(
+		(cause) => {
+			console.error('Could not load profile from Contrail', cause);
+			error(502, 'Could not load profile');
+		}
+	);
 	if (!profile) error(404, 'Profile not found');
 	return profile;
 }

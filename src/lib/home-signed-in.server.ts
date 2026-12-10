@@ -1,7 +1,7 @@
 import type { Client } from '@atcute/client';
 import type { Did } from '@atcute/lexicons';
 import { contrail } from '$lib/contrail-client.server';
-import { getActorProfile } from '$lib/profiles.server';
+import { getCachedActorProfile } from '$lib/profiles.server';
 import { getProfileStats, getProfileWatchlist, toMedia } from '$lib/profile.server';
 import { getReviewAuthor, toReview, withViewerLikes } from '$lib/reviews.server';
 import { fillMissingPosters } from '$lib/tmdb-posters.server';
@@ -245,13 +245,13 @@ export async function loadFriends(viewer: Did, client: Client | null): Promise<F
  * Friends load separately (`loadFriends`) and stream in, since reading a large
  * follow list can take a few seconds.
  */
-export async function loadViewerHome(viewer: Did) {
+export async function loadViewerHome(viewer: Did, fresh = false) {
 	const [watchlist, stats, profile] = await Promise.all([
 		getProfileWatchlist(viewer, 1, WATCHLIST_LIMIT)
 			.then((page) => page.items)
 			.catch(logged('watchlist', [] as MediaSummary[])),
 		getProfileStats(viewer).catch(logged('stats', null)),
-		getActorProfile(viewer).catch(logged('profile', null))
+		getCachedActorProfile(viewer, fresh).catch(logged('profile', null))
 	]);
 
 	return {

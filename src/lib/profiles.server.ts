@@ -1,7 +1,11 @@
 import type { ActorIdentifier, Did } from '@atcute/lexicons';
 import { accountHandle } from '$lib/handles';
 import { getAtprotoCdnImageUrl } from '$lib/atproto/images';
+import { cachePublicData, getPublicDataCache } from '$lib/cache.server';
 import { contrail, resolveAccount } from '$lib/contrail-client.server';
+
+/** Profiles are public and change rarely; a new avatar or name can take a minute. */
+const PROFILE_TTL = 60;
 
 export type ActorProfile = {
 	did: Did;
@@ -58,6 +62,24 @@ export async function getActorProfile(actor: ActorIdentifier): Promise<ActorProf
 		bannerUrl,
 		...(customBannerUrl ? { customBanner: true } : {})
 	};
+}
+
+/**
+ * `getActorProfile` through the shared one-minute cache. Contrail's getProfile
+ * takes several sequential statements, and every profile page needs it first.
+ * `fresh` (the viewer just wrote something, such as a new cover) skips the cache.
+ */
+export function getCachedActorProfile(actor: ActorIdentifier, fresh = false) {
+	if (fresh) return getActorProfile(actor);
+	const key = actor.startsWith('did:') ? actor : actor.toLowerCase();
+	return cachePublicData(
+		getPublicDataCache(PROFILE_TTL),
+		`contrail:profile:v1:${key}`,
+		() => getActorProfile(actor),
+		// Unknown accounts stay out: probes for random names must not push real
+		// entries out of the shared memory cache (`resolveAccount` remembers misses).
+		(profile) => profile !== null
+	);
 }
 
 async function accountWithoutProfile(actor: ActorIdentifier): Promise<ActorProfile | null> {

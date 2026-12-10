@@ -6,6 +6,8 @@ import { wroteRecently } from '$lib/server/fresh';
 import { timed } from '$lib/server/timing';
 
 export const load: PageServerLoad = async ({ cookies, locals }) => {
+	// Shared caches, unless the viewer just wrote something.
+	const fresh = Boolean(locals.did) && wroteRecently(cookies);
 	// Not awaited: friends' activity streams in after the rest of the page.
 	const friends = locals.did
 		? timed('friends', () => loadFriends(locals.did!, locals.client))
@@ -13,10 +15,8 @@ export const load: PageServerLoad = async ({ cookies, locals }) => {
 	const [homePage, popularThisWeek, recentReviews, viewer] = await Promise.all([
 		timed('tmdb', getHomePage),
 		timed('trending', getPopularThisWeek),
-		timed('reviews', () =>
-			getCommunityReviews(locals.did, Boolean(locals.did) && wroteRecently(cookies))
-		),
-		locals.did ? timed('viewer', () => loadViewerHome(locals.did!)) : null
+		timed('reviews', () => getCommunityReviews(locals.did, fresh)),
+		locals.did ? timed('viewer', () => loadViewerHome(locals.did!, fresh)) : null
 	]);
 
 	return { ...homePage, popularThisWeek, recentReviews, viewer, friends };
