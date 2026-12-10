@@ -47,6 +47,19 @@ it('offers a small prompt to an owner without favourites', async () => {
 	await expect.element(page.getByRole('button', { name: 'Choose film 1' })).toBeVisible();
 });
 
+it('closes the editor when the owner signs out', async () => {
+	const { rerender } = render(FavoriteFilms, {
+		favorites: [],
+		editable: true,
+		did: 'did:plc:viewer'
+	});
+	await page.getByRole('button', { name: '+ Add favorite films' }).click();
+	const editor = page.getByRole('region', { name: 'Edit favorite films' });
+	await expect.element(editor).toBeVisible();
+	await rerender({ editable: false, did: null });
+	await expect.element(editor).not.toBeInTheDocument();
+});
+
 it('lets the owner fill, reorder and save the four slots', async () => {
 	render(FavoriteFilms, {
 		favorites: [film(1, 'Alien'), film(2, 'Heat')],

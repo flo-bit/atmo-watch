@@ -106,7 +106,7 @@
 <Modal
 	bind:open={videoDialog.open}
 	title="submit a video"
-	class="max-w-sm bg-base-950 p-5 sm:p-5 [&_h2]:text-sm [&>header]:mb-4"
+	class="max-w-sm p-5 sm:p-5 dark:bg-base-950 [&_h2]:text-sm [&>header]:mb-4"
 >
 	{#if videoDialog.target && submissionTarget}
 		<div class="mt-5 flex items-center gap-4">
@@ -133,7 +133,7 @@
 					bind:value={selectedEpisodeId}
 					onchange={markChanged}
 					disabled={saving || saved}
-					class="mt-2 block h-9 w-full rounded-lg border border-white/10 bg-base-900 px-3 text-sm text-white outline-none focus:border-white/25 focus:ring-0 disabled:cursor-wait"
+					class="mt-2 block h-9 w-full rounded-lg border px-3 text-sm outline-none focus:ring-0 disabled:cursor-wait dark:border-white/10 dark:bg-base-900 dark:text-white dark:focus:border-white/25"
 				>
 					<option value="">Entire season</option>
 					{#each videoDialog.target.episodeOptions as episode (episode.tmdbId)}
@@ -157,7 +157,7 @@
 				required
 				maxlength={2048}
 				placeholder="https://www.youtube.com/watch?v=…"
-				class="mt-2 min-h-9 bg-base-900 py-2 text-sm"
+				class="mt-2 min-h-9 py-2 text-sm dark:bg-base-900"
 			/>
 
 			<label for="video-type" class="mt-4 block text-xs font-medium text-base-300">video type</label
@@ -167,7 +167,7 @@
 				bind:value={videoType}
 				onchange={markChanged}
 				disabled={saving || saved}
-				class="mt-2 block h-9 w-full rounded-lg border border-white/10 bg-base-900 px-3 text-sm text-white outline-none focus:border-white/25 focus:ring-0 disabled:cursor-wait"
+				class="mt-2 block h-9 w-full rounded-lg border px-3 text-sm outline-none focus:ring-0 disabled:cursor-wait dark:border-white/10 dark:bg-base-900 dark:text-white dark:focus:border-white/25"
 			>
 				{#each VIDEO_TYPES as type (type)}
 					<option value={type}>{VIDEO_TYPE_LABELS[type]}</option>
@@ -179,6 +179,7 @@
 					bind:checked={containsSpoilers}
 					onchange={markChanged}
 					disabled={saving || saved}
+					class="dark:bg-base-900"
 				/>
 				contains spoilers
 			</label>

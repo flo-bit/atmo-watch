@@ -121,7 +121,7 @@
 				rows={parent ? 2 : 3}
 				maxlength={1000}
 				{placeholder}
-				class="block w-full resize-none border-0 bg-transparent px-3 pt-2.5 pb-2 text-sm leading-6 text-white shadow-none ring-0 outline-none placeholder:text-base-500 focus:border-0 focus:ring-0 disabled:cursor-wait disabled:opacity-60"
+				class="block w-full resize-none border-0 px-3 pt-2.5 pb-2 text-sm leading-6 ring-0 outline-none focus:border-0 focus:ring-0 disabled:cursor-wait disabled:opacity-60 dark:bg-transparent dark:text-white dark:shadow-none dark:placeholder:text-base-500"
 			></Textarea>
 
 			<div
@@ -138,7 +138,7 @@
 							type="button"
 							onclick={onCancel}
 							disabled={posting}
-							class="h-7 rounded-full px-2.5 text-xs font-semibold text-base-400 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-50"
+							class="h-7 rounded-full px-2.5 text-xs font-semibold transition-colors disabled:opacity-50 dark:text-base-400 dark:hover:bg-white/10 dark:hover:text-white"
 						>
 							Cancel
 						</Button>

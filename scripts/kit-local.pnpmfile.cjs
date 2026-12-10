@@ -39,7 +39,7 @@ module.exports = {
 				useLockfile: true,
 				saveLockfile: false,
 				frozenLockfile: false,
-				// The checkout already has PhotoLightbox; only registry 0.3.0 needs the backport.
+				// Kit patches are for registry versions; the local checkout is used as it is.
 				patchedDependencies: Object.fromEntries(
 					Object.entries(config.patchedDependencies || {}).filter(
 						([name]) => !/^@atmo-dev\/kit(?:@|$)/.test(name)

@@ -202,9 +202,11 @@
 
 			<FavoriteFilms favorites={data.favorites} editable={data.isOwnProfile} did={data.did} />
 
+			<!-- The line is an inset shadow, not a border, so the tabs' underline can cover it
+			without overflowing: overflow-x-auto also scrolls vertically. -->
 			<nav
 				aria-label="Profile sections"
-				class="-mx-4 mt-8 flex gap-5 overflow-x-auto border-b border-white/10 px-4 text-sm sm:mx-0 sm:px-0"
+				class="-mx-4 mt-8 flex gap-5 overflow-x-auto px-4 text-sm shadow-[inset_0_-1px_0_rgb(255_255_255/0.1)] sm:mx-0 sm:px-0"
 				{@attach horizontalWheel}
 			>
 				{#each tabs as tab (tab.value)}
@@ -213,7 +215,7 @@
 						aria-current={tab.value === data.tab ? 'page' : undefined}
 						data-sveltekit-noscroll
 						class={cn(
-							'-mb-px shrink-0 border-b-2 py-2.5',
+							'shrink-0 border-b-2 py-2.5',
 							linkClass,
 							tab.value === data.tab
 								? 'border-accent-400 font-semibold text-white'

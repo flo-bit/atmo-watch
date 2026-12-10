@@ -205,7 +205,7 @@
 <Modal
 	bind:open={reviewDialog.open}
 	title={editing ? 'edit entry' : 'log'}
-	class="max-w-sm bg-base-950 p-5 sm:p-5 [&_h2]:text-sm [&>header]:mb-4"
+	class="max-w-sm p-5 sm:p-5 dark:bg-base-950 [&_h2]:text-sm [&>header]:mb-4"
 >
 	{#if reviewDialog.item}
 		<div class:opacity-60={loading} class="mt-5">
@@ -272,12 +272,17 @@
 						min="1870-01-01"
 						required
 						disabled={busy}
-						class="h-8 w-auto bg-base-900 px-2 text-xs [color-scheme:dark]"
+						class="h-8 w-auto px-2 text-xs [color-scheme:dark] dark:bg-base-900"
 					/>
 				</label>
 
 				<label class="flex w-fit cursor-pointer items-center gap-2 text-xs text-base-300">
-					<Checkbox bind:checked={isRevisit} onchange={markChanged} disabled={busy} />
+					<Checkbox
+						bind:checked={isRevisit}
+						onchange={markChanged}
+						disabled={busy}
+						class="dark:bg-base-900"
+					/>
 					rewatch
 				</label>
 			</div>
@@ -291,11 +296,16 @@
 				rows={4}
 				maxlength={reviewLimit}
 				placeholder="write a review (optional)"
-				class="mt-4 resize-none bg-base-900 text-sm"
+				class="mt-4 resize-none text-sm dark:bg-base-900"
 			></Textarea>
 
 			<label class="mt-3 flex w-fit cursor-pointer items-center gap-2 text-xs text-base-300">
-				<Checkbox bind:checked={containsSpoilers} onchange={markChanged} disabled={busy} />
+				<Checkbox
+					bind:checked={containsSpoilers}
+					onchange={markChanged}
+					disabled={busy}
+					class="dark:bg-base-900"
+				/>
 				contains spoilers
 			</label>
 		</div>
@@ -312,7 +322,7 @@
 					onclick={remove}
 					disabled={busy || saved}
 					size="sm"
-					class={confirmDelete ? 'text-red-300' : ''}
+					class={confirmDelete ? 'dark:text-red-300' : ''}
 				>
 					{deleting ? 'deleting…' : confirmDelete ? 'really delete?' : 'delete'}
 				</Button>

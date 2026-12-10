@@ -1,5 +1,5 @@
 import { page, userEvent } from 'vitest/browser';
-import { expect, it } from 'vitest';
+import { expect, it, onTestFinished } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import WatchControls from '../testing/WatchControls.svelte';
 import '../../routes/layout.css';
@@ -55,7 +55,20 @@ it('keeps navigation links native, named once, and marked current', async () => 
 	await expect.element(link).toHaveAttribute('aria-current', 'page');
 });
 
+it('keeps Watch’s colors on Kit buttons, whose own colors are dark: classes', async () => {
+	render(WatchControls);
+	const search = page.getByRole('button', { name: 'Search', exact: true });
+	await expect.element(search).toBeVisible();
+	expect(getComputedStyle(search.element()).color).toBe(
+		getComputedStyle(page.getByTestId('base-200').element()).color
+	);
+});
+
 it('carries Watch’s dark fuchsia theme into portals and restores focus', async () => {
+	// As in app.html: the mode is on <body>, which also holds Kit's portals.
+	const theme = ['atmo', 'zinc', 'fuchsia', 'dark'];
+	document.body.classList.add(...theme);
+	onTestFinished(() => document.body.classList.remove(...theme));
 	render(WatchControls);
 	const trigger = page.getByRole('button', { name: 'Open dialog', exact: true });
 	await trigger.click();

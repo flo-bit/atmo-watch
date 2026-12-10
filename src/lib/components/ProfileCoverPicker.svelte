@@ -77,7 +77,7 @@
 <Modal
 	bind:open
 	title="Cover"
-	class="max-w-2xl bg-base-950 p-5 sm:p-5 [&_h2]:text-sm [&>header]:mb-4"
+	class="max-w-2xl p-5 sm:p-5 dark:bg-base-950 [&_h2]:text-sm [&>header]:mb-4"
 >
 	<SearchCommand {did} autofocus inline onSelect={pick} placeholder="Search a film or show…" />
 

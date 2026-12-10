@@ -42,7 +42,7 @@
 <Modal
 	bind:open
 	title="Search movies and TV shows"
-	class="top-[18vh] max-w-xl translate-y-0 overflow-visible bg-base-950 p-3 sm:p-3 [&_h2]:text-sm [&>header]:mb-3"
+	class="top-[18vh] max-w-xl translate-y-0 overflow-visible p-3 sm:p-3 dark:bg-base-950 [&_h2]:text-sm [&>header]:mb-3"
 >
 	<SearchCommand
 		{did}

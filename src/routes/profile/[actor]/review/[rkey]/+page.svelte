@@ -21,13 +21,11 @@
 
 	let liking = $state(false);
 	let interactionError = $state('');
-	// These are intentionally local snapshots so the like can update optimistically.
-	// svelte-ignore state_referenced_locally
-	let viewerLikeUri = $state(data.viewerLikeUri);
-	// svelte-ignore state_referenced_locally
-	let liked = $state(Boolean(data.viewerLikeUri));
-	// svelte-ignore state_referenced_locally
-	let likeCount = $state(data.likeCount);
+	// Assigned optimistically while liking; they follow the page's data again when it
+	// changes, e.g. after signing out.
+	let viewerLikeUri = $derived(data.did ? data.viewerLikeUri : null);
+	let liked = $derived(Boolean(viewerLikeUri));
+	let likeCount = $derived(data.likeCount);
 	// svelte-ignore state_referenced_locally
 	let threadCommentCount = $state(data.comments.length);
 	let commentCount = $derived(Math.max(data.commentCount, threadCommentCount));

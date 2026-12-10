@@ -57,6 +57,9 @@
 	let ratingSaving = $state(false);
 	let actionError = $state('');
 	let showDiaryHint = $state(false);
+	// Leftovers from before signing out are not shown.
+	let shownActionError = $derived(did ? actionError : '');
+	let shownDiaryHint = $derived(Boolean(did) && showDiaryHint);
 	// Until the first state load, the controls are dimmed instead of showing a wrong "off".
 	// Also true before hydration starts the request, so nothing flashes as "off".
 	let waiting = $derived(Boolean(did) && !mediaState && (loading || !stateError));
@@ -216,7 +219,7 @@
 		<Button
 			type="button"
 			onclick={startLog}
-			class="inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-base-50 px-4 text-sm font-semibold text-base-950 transition hover:bg-base-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/80 active:scale-[0.99] lg:h-10"
+			class="inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-base-50 px-4 text-sm font-semibold text-base-950 transition hover:bg-base-200 focus-visible:outline-2 focus-visible:outline-offset-2 active:scale-[0.99] lg:h-10 dark:focus-visible:outline-white/80"
 		>
 			<Icon img={Plus} class="size-4" strokeWidth={2.2} />
 			Log
@@ -239,7 +242,7 @@
 		{/if}
 	</div>
 
-	{#if showDiaryHint}
+	{#if shownDiaryHint}
 		<p class="border-t border-white/10 px-4 py-3 text-xs leading-5 text-base-300" role="status">
 			This has diary entries. Delete them first in
 			<a
@@ -247,10 +250,10 @@
 				class="font-semibold text-accent-400 hover:text-accent-300">your diary</a
 			>.
 		</p>
-	{:else if actionError || stateError}
+	{:else if shownActionError || stateError}
 		<p class="border-t border-white/10 px-4 py-3 text-xs leading-5 text-red-300" role="alert">
-			{actionError || stateError}
-			{#if !actionError && !mediaState}
+			{shownActionError || stateError}
+			{#if !shownActionError && !mediaState}
 				<button
 					type="button"
 					onclick={() => void onRefresh()}

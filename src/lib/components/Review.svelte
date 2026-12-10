@@ -58,13 +58,11 @@
 	let spoilerHidden = $derived(hasSpoilerText && !revealSpoilers && !spoilerRevealed);
 	let liking = $state(false);
 	let interactionError = $state('');
-	// These are local snapshots so likes can update optimistically.
-	// svelte-ignore state_referenced_locally
-	let viewerLikeUri = $state(review.viewerLikeUri ?? null);
-	// svelte-ignore state_referenced_locally
-	let liked = $state(Boolean(review.viewerLikeUri));
-	// svelte-ignore state_referenced_locally
-	let likeCount = $state(review.likeCount);
+	// Assigned optimistically while liking; they follow the review and the viewer again
+	// when those change, e.g. after signing out.
+	let viewerLikeUri = $derived(viewerDid ? (review.viewerLikeUri ?? null) : null);
+	let liked = $derived(Boolean(viewerLikeUri));
+	let likeCount = $derived(review.likeCount);
 
 	function openReview(event: MouseEvent) {
 		if (!onOpen) return;
