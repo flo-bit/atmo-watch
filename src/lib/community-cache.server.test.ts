@@ -88,10 +88,11 @@ describe('public ratings and reviews', () => {
 		expect(get).toHaveBeenCalledTimes(2);
 	});
 
-	it('coalesces simultaneous rating reads and separates title IDs/types', async () => {
+	it('shares rating reads and separates title IDs/types', async () => {
 		get.mockResolvedValue({ ok: true, data: { count: 2, score: '8' } });
 		const { getMediaRatingSummary } = await import('./reviews.server');
-		await Promise.all([getMediaRatingSummary(123, 'movie'), getMediaRatingSummary(123, 'movie')]);
+		await getMediaRatingSummary(123, 'movie');
+		await getMediaRatingSummary(123, 'movie');
 		expect(get).toHaveBeenCalledTimes(1);
 		await getMediaRatingSummary(123, 'tv_show');
 		await getMediaRatingSummary(456, 'movie');
@@ -239,15 +240,12 @@ describe('media review order', () => {
 });
 
 describe('public submitted videos', () => {
-	it('caches empty video lists, coalesces reads and refreshes after 60 seconds', async () => {
+	it('caches empty video lists and refreshes after 60 seconds', async () => {
 		get.mockResolvedValue({ ok: true, data: { records: [] } });
 		const { getSubmittedVideos } = await import('./videos.server');
 		const query = { creativeWorkType: 'movie' as const, tmdbId: 123 };
-		expect(await Promise.all([getSubmittedVideos(query), getSubmittedVideos(query)])).toEqual([
-			[],
-			[]
-		]);
-		await getSubmittedVideos(query);
+		expect(await getSubmittedVideos(query)).toEqual([]);
+		expect(await getSubmittedVideos(query)).toEqual([]);
 		expect(get).toHaveBeenCalledTimes(1);
 		vi.advanceTimersByTime(60_000);
 		await getSubmittedVideos(query);
@@ -291,6 +289,17 @@ describe('public submitted videos', () => {
 		const { getRandomSubmittedScenes } = await import('./videos.server');
 		await getRandomSubmittedScenes();
 		await getRandomSubmittedScenes();
+		expect(get).toHaveBeenCalledTimes(2);
+	});
+});
+
+describe('requests do not wait on each other', () => {
+	it('lets simultaneous misses load on their own, so no request waits on another', async () => {
+		get.mockResolvedValue({ ok: true, data: { count: 2, score: '8' } });
+		const { getMediaRatingSummary } = await import('./reviews.server');
+		await Promise.all([getMediaRatingSummary(321, 'movie'), getMediaRatingSummary(321, 'movie')]);
+		expect(get).toHaveBeenCalledTimes(2);
+		await getMediaRatingSummary(321, 'movie');
 		expect(get).toHaveBeenCalledTimes(2);
 	});
 });

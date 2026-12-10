@@ -80,9 +80,10 @@ describe('catalog community gating', () => {
 		});
 	});
 
-	it('coalesces presence reads, separates IDs/types and caches across isolate resets', async () => {
+	it('shares presence reads, separates IDs/types and caches across isolate resets', async () => {
 		let { getCommunityPresence } = await import('./community-presence.server');
-		await Promise.all([getCommunityPresence(123, 'movie'), getCommunityPresence(123, 'movie')]);
+		await getCommunityPresence(123, 'movie');
+		await getCommunityPresence(123, 'movie');
 		vi.resetModules();
 		({ getCommunityPresence } = await import('./community-presence.server'));
 		await getCommunityPresence(123, 'movie');
