@@ -80,6 +80,9 @@ describe('friends on the title page', () => {
 		mocks.loadMediaFriends.mockReturnValue(new Promise(() => {}));
 		const signedIn = await titleLoad(event('movie', '123', 'did:plc:viewer'));
 		expect(signedIn).toMatchObject({ friends: expect.any(Promise) });
+		// They start once the page's response is on its way.
+		expect(mocks.loadMediaFriends).not.toHaveBeenCalled();
+		await new Promise((resolve) => setTimeout(resolve, 0));
 		expect(mocks.loadMediaFriends).toHaveBeenCalledWith(
 			'did:plc:viewer',
 			{},

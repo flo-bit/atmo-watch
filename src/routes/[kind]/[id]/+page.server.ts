@@ -5,7 +5,7 @@ import { loadMediaFriends } from '$lib/media-friends.server';
 import { getMediaPage, TMDBError } from '$lib/tmdb.server';
 import { mediaCanonicalPath, parseMediaRouteKind, parseTmdbId } from '$lib/utils';
 import { wroteRecently } from '$lib/server/fresh';
-import { timed } from '$lib/server/timing';
+import { afterThisTask, timed } from '$lib/server/timing';
 
 function normalizeRegion(value: string | null | undefined) {
 	const region = value?.trim().toUpperCase();
@@ -55,12 +55,6 @@ export const load: PageServerLoad = async ({
 		const mediaPage = await timed('tmdb', () =>
 			getMediaPage(tmdbId, creativeWorkType, getStreamingRegion(url, request))
 		);
-		// Per viewer and not awaited: friends stream in after the rest of the page.
-		const friends = locals.did
-			? timed('friends', () =>
-					loadMediaFriends(locals.did!, locals.client, { tmdbId, creativeWorkType })
-				)
-			: null;
 		const { submittedVideos, ...community } = await timed('community', () =>
 			getMediaCommunity({
 				tmdbId,
@@ -69,6 +63,16 @@ export const load: PageServerLoad = async ({
 				fresh: Boolean(locals.did) && wroteRecently(cookies)
 			})
 		);
+		// Per viewer and not awaited: friends stream in after the rest of the page.
+		// Started only now, and after the response is on its way, so their queries
+		// (over up to 2,500 people) do not hold up the page's own in D1, which runs
+		// one statement at a time.
+		const friends = locals.did
+			? timed('friends', async () => {
+					await afterThisTask();
+					return loadMediaFriends(locals.did!, locals.client, { tmdbId, creativeWorkType });
+				})
+			: null;
 		if (community.hasCommunityContent === false) {
 			setHeaders({ 'X-Robots-Tag': 'noindex, nofollow' });
 		}

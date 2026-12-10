@@ -73,3 +73,11 @@ export function serverTimingHeader(locals: object, total?: number) {
 	if (total !== undefined) entries.push(`total;dur=${total.toFixed(1)}`);
 	return entries.join(', ');
 }
+
+/**
+ * Waits for the next task, so work started now (such as a streamed section's
+ * queries) does not run before the response it belongs to has been sent.
+ */
+export function afterThisTask() {
+	return new Promise<void>((resolve) => setTimeout(resolve, 0));
+}
