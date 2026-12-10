@@ -75,6 +75,8 @@ pnpm check
 
 Commit the generated Lexicons and `src/lib/contrail/types/`. There is no remote provider lock or separate API deployment. The embedded client derives its methods and tracked collections from the bundled contract. Public queries are available at `/xrpc/watch.atmo.*`; HTTP mutations are not exposed. Server-side remote functions use in-process notify instead.
 
+`patches/@svelte-atproto__oauth@0.3.0.patch` makes the requests of an isolate share the OAuth client's caches of authorization server metadata and DPoP nonces. The library builds a new OAuth client per request, so without it every signed-in request fetched the server's metadata again (0.1–0.5 s) and the first PDS call of each request was refused once for a nonce. Drop it once the library keeps these caches itself; `src/lib/atproto/session-restore.test.ts` fails without it.
+
 The `patches/@atmo-dev__contrail@0.28.0.patch` retains Watch's fail-closed `FutureCursor` guard. Do not remove it until upstream rejects ahead-of-source cursors; `src/lib/server/contrail/jetstream-cursor.test.ts` covers that regression. The older Worker fetch/CPU fixes are already upstream, and cron error propagation is now app-owned.
 
 ### Validation
