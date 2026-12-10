@@ -4,6 +4,7 @@ import { getMediaCommunity } from '$lib/community.server';
 import { loadMediaFriends } from '$lib/media-friends.server';
 import { getMediaPage, TMDBError } from '$lib/tmdb.server';
 import { mediaCanonicalPath, parseMediaRouteKind, parseTmdbId } from '$lib/utils';
+import { timed } from '$lib/server/timing';
 
 function normalizeRegion(value: string | null | undefined) {
 	const region = value?.trim().toUpperCase();
@@ -43,20 +44,18 @@ export const load: PageServerLoad = async ({ locals, params, request, setHeaders
 
 	try {
 		// Resolve the catalog entry first: nonexistent IDs must not trigger community work.
-		const mediaPage = await getMediaPage(
-			tmdbId,
-			creativeWorkType,
-			getStreamingRegion(url, request)
+		const mediaPage = await timed('tmdb', () =>
+			getMediaPage(tmdbId, creativeWorkType, getStreamingRegion(url, request))
 		);
 		// Per viewer and not awaited: friends stream in after the rest of the page.
 		const friends = locals.did
-			? loadMediaFriends(locals.did, locals.client, { tmdbId, creativeWorkType })
+			? timed('friends', () =>
+					loadMediaFriends(locals.did!, locals.client, { tmdbId, creativeWorkType })
+				)
 			: null;
-		const { submittedVideos, ...community } = await getMediaCommunity({
-			tmdbId,
-			creativeWorkType,
-			viewerDid: locals.did
-		});
+		const { submittedVideos, ...community } = await timed('community', () =>
+			getMediaCommunity({ tmdbId, creativeWorkType, viewerDid: locals.did })
+		);
 		if (community.hasCommunityContent === false) {
 			setHeaders({ 'X-Robots-Tag': 'noindex, nofollow' });
 		}

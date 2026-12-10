@@ -3,6 +3,7 @@ import type { Nsid } from '@atcute/lexicons';
 import { createPublicServiceClient } from '@atmo-dev/contrail/client';
 import { config } from '$lib/contrail.config';
 import { lexicons } from '../../../../lexicons/generated';
+import { timed } from '../timing';
 import { handleContrailRequest } from './runtime';
 
 const serviceMethods = (lexicons as { id: Nsid; defs: Record<string, { type?: string }> }[])
@@ -26,6 +27,10 @@ export function createEmbeddedClient(getDb: () => D1Database) {
 		serviceMethods,
 		collections,
 		notifyMethod: 'watch.atmo.notifyOfUpdate',
-		fetch: (input, init) => handleContrailRequest(new Request(input, init), getDb())
+		fetch: (input, init) => {
+			const request = new Request(input, init);
+			const method = new URL(request.url).pathname.replace(/^\/xrpc\/(watch\.atmo\.)?/, '');
+			return timed(`db.${method}`, () => handleContrailRequest(request, getDb()));
+		}
 	});
 }

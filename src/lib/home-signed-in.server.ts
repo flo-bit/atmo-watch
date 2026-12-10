@@ -5,6 +5,7 @@ import { getActorProfile } from '$lib/profiles.server';
 import { getProfileStats, getProfileWatchlist, toMedia } from '$lib/profile.server';
 import { getReviewAuthor, toReview } from '$lib/reviews.server';
 import { fillMissingPosters } from '$lib/tmdb-posters.server';
+import { timed } from '$lib/server/timing';
 import type { ActorSummary, MediaSummary, ReviewCardModel, ReviewFeedPage } from '$lib/types';
 
 /** Newest follows first; enough for anyone but very large accounts. */
@@ -52,7 +53,10 @@ export async function getFollowedDids(
 ): Promise<Did[]> {
 	const cached = followsCache.get(viewer);
 	if (cached && cached.expiresAt > Date.now()) return cached.dids;
+	return timed('follows', () => fetchFollowedDids(client, viewer, deadlineMs));
+}
 
+async function fetchFollowedDids(client: Client, viewer: Did, deadlineMs: number) {
 	const dids = new Set<Did>();
 	const deadline = AbortSignal.timeout(deadlineMs);
 	let cursor: string | undefined;

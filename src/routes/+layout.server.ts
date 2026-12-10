@@ -1,6 +1,7 @@
 import type { Did } from '@atcute/lexicons';
 import { getAtprotoCdnImageUrl } from '$lib/atproto/images';
 import { contrail } from '$lib/contrail-client.server';
+import { timed } from '$lib/server/timing';
 import type { LayoutServerLoad } from './$types';
 
 async function getViewerAvatar(did: Did) {
@@ -22,5 +23,5 @@ async function getViewerAvatar(did: Did) {
 
 export const load: LayoutServerLoad = async ({ locals }) => ({
 	did: locals.did,
-	avatarUrl: locals.did ? await getViewerAvatar(locals.did) : undefined
+	avatarUrl: locals.did ? await timed('avatar', () => getViewerAvatar(locals.did!)) : undefined
 });

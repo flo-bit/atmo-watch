@@ -15,6 +15,7 @@ import {
 	type ProfileTab
 } from '$lib/profile';
 import { getProfileReviewsPage } from '$lib/reviews.server';
+import { timed } from '$lib/server/timing';
 import type { PageServerLoad } from './$types';
 
 const REVIEW_PAGE_SIZE = 30;
@@ -33,7 +34,7 @@ function logged<T>(label: string, fallback: T) {
 }
 
 export const load: PageServerLoad = async ({ locals, parent, url }) => {
-	const { profile } = await parent();
+	const { profile } = await timed('parent', parent);
 	const did = profile.did as Did;
 	const rawTab = url.searchParams.get('tab');
 	const tab: ProfileTab =
