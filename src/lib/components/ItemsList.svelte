@@ -13,7 +13,10 @@
 	} = $props();
 </script>
 
-<div class={cn('flex gap-x-4 overflow-x-auto', className)} {@attach horizontalWheel}>
+<div
+	class={cn('flex gap-x-4 overflow-x-auto overflow-y-hidden', className)}
+	{@attach horizontalWheel}
+>
 	{#each items as item (mediaKey(item))}
 		<div class="w-24 shrink-0 sm:w-32">
 			<ItemCard {item} showTitle={false} />
