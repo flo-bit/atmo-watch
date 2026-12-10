@@ -1,0 +1,168 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { ResourceUri } from '@atcute/lexicons';
+import { Contrail, createIngestEvent, ingestRecords, type Database } from '@atmo-dev/contrail';
+import { createHandler } from '@atmo-dev/contrail/server';
+import { createSqliteDatabase } from '@atmo-dev/contrail/sqlite';
+import { config } from '$lib/contrail.config';
+import { applyWatchIndexes } from '$lib/server/contrail/indexes';
+import { withOwnListItems } from '$lib/server/contrail/list-owner';
+import { lexicons } from '../../lexicons/generated';
+
+// The app's reads go to a real index, through the same guard as in production.
+const index = vi.hoisted(() => ({
+	handle: undefined as ((request: Request) => Promise<Response>) | undefined
+}));
+vi.mock('$lib/contrail-client.server', async () => {
+	const { Client } = await import('@atcute/client');
+	return {
+		contrail: new Client({
+			handler: (pathname, init) =>
+				index.handle!(new Request(new URL(pathname, 'https://atmo.watch'), init))
+		})
+	};
+});
+vi.mock('$lib/tmdb-posters.server', () => ({ fillMissingPosters: async () => {} }));
+
+import { getActorLists, getMediaListPage, getProfileMediaLists } from './lists.server';
+import { getProfileFavorites } from './profile.server';
+
+const ALICE = 'did:plc:alice';
+const MALLORY = 'did:plc:mallory';
+const LIST = 'social.popfeed.feed.list';
+const ITEM = 'social.popfeed.feed.listItem';
+const FAVORITES = `at://${ALICE}/${LIST}/favs`;
+const BEST = `at://${ALICE}/${LIST}/best`;
+const LATER = `at://${ALICE}/${LIST}/later`;
+const author = { did: ALICE, handle: 'alice.test' };
+
+let dir: string;
+let db: Database;
+let time = 0;
+
+function event(did: string, collection: string, rkey: string, value: Record<string, unknown>) {
+	return createIngestEvent({
+		did,
+		collection,
+		rkey,
+		operation: 'create',
+		cid: `bafy${rkey}`,
+		value: { $type: collection, ...value },
+		timeUs: ++time
+	});
+}
+
+function list(rkey: string, name: string, listType?: string) {
+	return event(ALICE, LIST, rkey, {
+		name,
+		...(listType ? { listType } : {}),
+		createdAt: '2026-01-01T00:00:00.000Z'
+	});
+}
+
+/** `day` orders a list without `itemOrder`: the newest `addedAt` comes first. */
+function item(did: string, rkey: string, listUri: string, tmdbId: number, day: number, extra = {}) {
+	return event(did, ITEM, rkey, {
+		listUri,
+		creativeWorkType: 'movie',
+		identifiers: { tmdbId: String(tmdbId) },
+		title: `Film ${tmdbId}`,
+		posterUrl: `https://image.tmdb.org/t/p/w500/${tmdbId}.jpg`,
+		addedAt: new Date(Date.UTC(2026, 0, day)).toISOString(),
+		...extra
+	});
+}
+
+const flood = (listUri: string, count: number, from: number) =>
+	Array.from({ length: count }, (_, n) =>
+		item(MALLORY, `${listUri.slice(-4)}${n}`, listUri, from + n, 100 + n)
+	);
+
+beforeAll(async () => {
+	vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('No network in tests')));
+	dir = mkdtempSync(path.join(tmpdir(), 'watch-lists-'));
+	db = createSqliteDatabase(path.join(dir, 'db.sqlite'));
+	const contrail = new Contrail({ ...config, lexicons });
+	await contrail.init(db);
+	await applyWatchIndexes(db);
+	const handle = createHandler(contrail, { lexicons });
+	index.handle = (request) => withOwnListItems(request, db, (request) => handle(request, db));
+	for (const did of [ALICE, MALLORY]) {
+		for (const collection of [LIST, ITEM]) {
+			await db
+				.prepare('INSERT INTO backfills (did, collection, completed) VALUES (?, ?, 1)')
+				.bind(did, collection)
+				.run();
+		}
+	}
+
+	await ingestRecords(
+		db,
+		[
+			list('favs', 'Favorites', 'favorites'),
+			list('best', 'Best of 2025'),
+			list('later', 'Later'),
+			// Alice's favourites, newest first: 1, 2, 2 again (her own duplicate), 3, 4.
+			item(ALICE, 'f1', FAVORITES, 1, 50),
+			item(ALICE, 'f2', FAVORITES, 2, 40),
+			item(ALICE, 'f2again', FAVORITES, 2, 35),
+			item(ALICE, 'f3', FAVORITES, 3, 30),
+			item(ALICE, 'f4', FAVORITES, 4, 20),
+			...[5, 6, 7].map((n) => item(ALICE, `b${n}`, BEST, n, n)),
+			// Mallory's item asks to come first, with a picture from Mallory's repository.
+			item(MALLORY, 'first', FAVORITES, 666, 1, {
+				position: -1,
+				poster: { $type: 'blob', ref: { $link: 'bafkreimallory' }, mimeType: 'image/jpeg', size: 1 }
+			}),
+			// A copy of Alice's first, and many newer items to crowd hers out.
+			item(MALLORY, 'copy', FAVORITES, 1, 60),
+			...flood(FAVORITES, 60, 1000),
+			...flood(BEST, 30, 2000),
+			...flood(LATER, 5, 3000)
+		],
+		contrail.config
+	);
+});
+
+afterAll(() => {
+	vi.unstubAllGlobals();
+	rmSync(dir, { recursive: true, force: true });
+});
+
+const ids = (items: { tmdbId: number }[]) => items.map((item) => item.tmdbId);
+
+describe("other accounts' list items", () => {
+	it('stay out of the favourite four, which show each title once', async () => {
+		const favorites = await getProfileFavorites(await getActorLists(ALICE));
+		expect(ids(favorites)).toEqual([1, 2, 3, 4]);
+		expect(new Set(favorites.map((item) => `${item.creativeWorkType}:${item.tmdbId}`)).size).toBe(
+			4
+		);
+		expect(JSON.stringify(favorites)).not.toContain(MALLORY);
+	});
+
+	it('stay out of list cards, their counts and previews', async () => {
+		const lists = await getProfileMediaLists(author);
+		// "Later" has only Mallory's items: no list with items.
+		expect(lists.map((list) => list.uri)).toEqual([BEST, FAVORITES]);
+		const best = lists[0];
+		expect(best.itemCount).toBe(3);
+		expect(ids(best.previewItems)).toEqual([7, 6, 5]);
+		const favorites = lists[1];
+		expect(favorites.itemCount).toBe(5);
+		expect(ids(favorites.previewItems)).toEqual([1, 2, 2, 3, 4]);
+	});
+
+	it("stay out of the list's own page", async () => {
+		const page = await getMediaListPage({ uri: BEST as ResourceUri, author, page: 1 });
+		expect(page.list?.itemCount).toBe(3);
+		expect(ids(page.items ?? [])).toEqual([7, 6, 5]);
+		expect(page.totalPages).toBe(1);
+
+		const later = await getMediaListPage({ uri: LATER as ResourceUri, author, page: 1 });
+		expect(later.list?.itemCount).toBe(0);
+		expect(later.items).toEqual([]);
+	});
+});

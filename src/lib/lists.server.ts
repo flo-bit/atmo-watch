@@ -4,6 +4,7 @@ import { isLikedList } from '$lib/liked';
 import type * as ListRecords from '$lib/contrail/types/types/watch/atmo/list/listRecords';
 import type * as ListItemRecords from '$lib/contrail/types/types/watch/atmo/listItem/listRecords';
 import type { ActorSummary, MediaImage, MediaListModel, MediaSummary } from '$lib/types';
+import { uriOwner } from '$lib/server/contrail/list-owner';
 import { fillMissingPosters } from '$lib/tmdb-posters.server';
 import { yearOf } from '$lib/utils';
 import type { ActorIdentifier, ResourceUri } from '@atcute/lexicons';
@@ -121,13 +122,16 @@ export async function getActorLists(actor: string) {
 	return records;
 }
 
+/** The items of a list: only its owner's, as anyone can write an item that names any list. */
 export async function getListItems(listUri: ResourceUri) {
 	const records: ListItemRecord[] = [];
+	const owner = uriOwner(listUri);
+	if (!owner) return records;
 	let cursor: string | undefined;
 
 	do {
 		const response = await contrail.get('watch.atmo.listItem.listRecords', {
-			params: { listUri, cursor, limit: 200 }
+			params: { actor: owner as ActorIdentifier, listUri, cursor, limit: 200 }
 		});
 		if (!response.ok) {
 			throw new Error(`Could not load list items from Contrail (${response.status})`);

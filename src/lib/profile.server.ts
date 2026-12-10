@@ -5,7 +5,7 @@ import { FAVORITE_SLOTS, pickFavoritesList } from '$lib/favorites';
 import { getActorLists, getListItems, listItemToMedia, orderListItems } from '$lib/lists.server';
 import { fillMissingPosters } from '$lib/tmdb-posters.server';
 import type { MediaSummary } from '$lib/types';
-import { yearOf } from '$lib/utils';
+import { mediaKey, yearOf } from '$lib/utils';
 import type { ProfileFilmSort } from '$lib/profile';
 
 export const PROFILE_PAGE_SIZE = 60;
@@ -75,7 +75,7 @@ export async function getProfileStats(did: Did, year = new Date().getUTCFullYear
 	return response.data;
 }
 
-/** The first four items of the person's favourites list, in list order. */
+/** The first four titles of the person's favourites list, in list order, each once. */
 export async function getProfileFavorites(
 	lists: Awaited<ReturnType<typeof getActorLists>>
 ): Promise<MediaSummary[]> {
@@ -83,7 +83,16 @@ export async function getProfileFavorites(
 	if (!list) return [];
 
 	const items = orderListItems(await getListItems(list.uri), list.value.itemOrder);
-	const favorites = items.flatMap((item) => listItemToMedia(item) ?? []).slice(0, FAVORITE_SLOTS);
+	const seen = new Set<string>();
+	const favorites = items
+		.flatMap((item) => {
+			const media = listItemToMedia(item);
+			// A title listed twice would show twice, under one key.
+			if (!media || seen.has(mediaKey(media))) return [];
+			seen.add(mediaKey(media));
+			return [media];
+		})
+		.slice(0, FAVORITE_SLOTS);
 	await fillMissingPosters(favorites);
 	return favorites;
 }
