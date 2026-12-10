@@ -2,6 +2,7 @@ import type { ResourceUri } from '@atcute/lexicons';
 import { isRecordKey } from '@atcute/lexicons/syntax';
 import { error } from '@sveltejs/kit';
 import { getMediaListPage } from '$lib/lists.server';
+import { loadProfileRoute } from '$lib/profile-route.server';
 import type { PageServerLoad } from './$types';
 
 function parsePage(value: string | null) {
@@ -10,10 +11,10 @@ function parsePage(value: string | null) {
 	return Number.isSafeInteger(page) && page > 0 ? page : 1;
 }
 
-export const load: PageServerLoad = async ({ params, parent, url }) => {
+export const load: PageServerLoad = async ({ params, url }) => {
 	if (!isRecordKey(params.rkey)) error(404, 'List not found');
 
-	const { profile } = await parent();
+	const profile = await loadProfileRoute(params.actor);
 	const uri = `at://${profile.did}/social.popfeed.feed.list/${params.rkey}` as ResourceUri;
 	const result = await getMediaListPage({
 		uri,
