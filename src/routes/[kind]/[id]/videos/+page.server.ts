@@ -3,6 +3,7 @@ import { getMediaVideosPage, TMDBError } from '$lib/tmdb.server';
 import type { MediaVideo } from '$lib/types';
 import { parseMediaRouteKind, parseTmdbId } from '$lib/utils';
 import { getCatalogSubmittedVideos } from '$lib/videos.server';
+import { wroteRecently } from '$lib/server/fresh';
 import type { PageServerLoad } from './$types';
 
 function parseSeason(value: string | null) {
@@ -11,7 +12,7 @@ function parseSeason(value: string | null) {
 	return Number.isSafeInteger(season) ? season : null;
 }
 
-export const load: PageServerLoad = async ({ locals, params, url }) => {
+export const load: PageServerLoad = async ({ cookies, locals, params, url }) => {
 	const tmdbId = parseTmdbId(params.id);
 	const creativeWorkType = parseMediaRouteKind(params.kind);
 	if (!tmdbId || !creativeWorkType) error(404, 'Not found');
@@ -21,7 +22,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 		const submittedVideos = await getCatalogSubmittedVideos(
 			tmdbId,
 			creativeWorkType,
-			Boolean(locals.did)
+			Boolean(locals.did) && wroteRecently(cookies)
 		).catch((cause) => {
 			console.error('Could not load submitted videos from Contrail', cause);
 			return [];

@@ -1,4 +1,4 @@
-import type { ActorIdentifier, Did } from '@atcute/lexicons';
+import type { ActorIdentifier, Did, ResourceUri } from '@atcute/lexicons';
 import { accountHandle } from '$lib/handles';
 import { getAtprotoCdnImageUrl } from '$lib/atproto/images';
 import { cachePublicData, getPublicDataCache } from '$lib/cache.server';
@@ -26,6 +26,9 @@ const REVIEW_LIST_METHOD = 'watch.atmo.review.listRecords' as const;
 const WRITTEN_REVIEW_LIST_METHOD = 'watch.atmo.review.listWrittenRecords' as const;
 const RATING_SUMMARY_METHOD = 'watch.atmo.review.getRatingSummary' as const;
 const TOP_RATED_METHOD = 'watch.atmo.review.getTopRated' as const;
+const VIEWER_LIKES_METHOD = 'watch.atmo.like.getViewerLikes' as const;
+/** The most subjects `getViewerLikes` takes at once. */
+const VIEWER_LIKES_BATCH = 100;
 const PUBLIC_REVIEW_TTL = 60;
 
 function getCreativeWorkType(value: string): SupportedCreativeWorkType | undefined {
@@ -143,13 +146,13 @@ async function getCommentRecords(filter: CommentFilter) {
 async function getViewerLikeUri(reviewUri: string, viewerDid: Did | null) {
 	if (!viewerDid) return null;
 
-	const response = await contrail.get('watch.atmo.like.listRecords', {
-		params: { actor: viewerDid, subjectUri: reviewUri, limit: 1 }
+	const response = await contrail.get(VIEWER_LIKES_METHOD, {
+		params: { actor: viewerDid, subjectUris: [reviewUri as ResourceUri] }
 	});
 	if (!response.ok) {
 		throw new Error(`Could not load viewer review like from Contrail (${response.status})`);
 	}
-	return response.data.records[0]?.uri ?? null;
+	return response.data.likes[0]?.uri ?? null;
 }
 
 export async function getReviewInteractions(
@@ -212,20 +215,29 @@ export async function getReviewInteractions(
 export async function getRecentReviewsPage({
 	cursor,
 	limit,
-	viewerDid
+	viewerDid,
+	fresh = false
 }: {
 	cursor?: string;
 	limit: number;
 	viewerDid?: Did | null;
+	/** Skip the shared cache (the viewer just wrote something). */
+	fresh?: boolean;
 }): Promise<ReviewFeedPage> {
+	const load = () => loadRecentReviewsPage(cursor, limit);
+	const page = fresh
+		? await load()
+		: await cachePublicData(
+				getPublicDataCache(PUBLIC_REVIEW_TTL),
+				`contrail:recent-reviews:v1:${JSON.stringify([cursor ?? null, limit])}`,
+				load
+			);
+	return { ...page, reviews: await withViewerLikes(page.reviews, viewerDid) };
+}
+
+async function loadRecentReviewsPage(cursor: string | undefined, limit: number) {
 	const response = await contrail.get(WRITTEN_REVIEW_LIST_METHOD, {
-		params: {
-			cursor,
-			limit,
-			order: 'desc',
-			profiles: true,
-			...(viewerDid ? { hydrateLikes: 50 } : {})
-		}
+		params: { cursor, limit, order: 'desc', profiles: true }
 	});
 
 	if (!response.ok) {
@@ -238,17 +250,38 @@ export async function getRecentReviewsPage({
 		const review = toReview(record, author.handle);
 		if (!review?.text.trim()) return [];
 
-		return [
-			{
-				...review,
-				author,
-				viewerLikeUri: record.likes?.find((like) => like.did === viewerDid)?.uri ?? null
-			}
-		];
+		return [{ ...review, author, viewerLikeUri: null }];
 	});
 
 	await fillMissingPosters(reviews.map((review) => review.media));
 	return { reviews, cursor: response.data.cursor ?? null };
+}
+
+/**
+ * Marks the reviews the viewer liked, with one small query for their likes of
+ * these reviews. The reviews may come from a shared cache: this returns new
+ * objects and never changes the ones passed in.
+ */
+export async function withViewerLikes<T extends ReviewCardModel>(
+	reviews: T[],
+	viewerDid?: Did | null
+): Promise<T[]> {
+	if (!viewerDid || !reviews.length) return reviews;
+	const uris = [...new Set(reviews.map((review) => review.uri))];
+	const likes = new Map<string, string>();
+	for (let start = 0; start < uris.length; start += VIEWER_LIKES_BATCH) {
+		const response = await contrail.get(VIEWER_LIKES_METHOD, {
+			params: {
+				actor: viewerDid,
+				subjectUris: uris.slice(start, start + VIEWER_LIKES_BATCH) as ResourceUri[]
+			}
+		});
+		if (!response.ok) throw new Error(`Could not load the viewer's likes (${response.status})`);
+		for (const like of response.data.likes) {
+			if (!likes.has(like.subjectUri)) likes.set(like.subjectUri, like.uri);
+		}
+	}
+	return reviews.map((review) => ({ ...review, viewerLikeUri: likes.get(review.uri) ?? null }));
 }
 
 export async function getTopRatedMedia(signal?: AbortSignal): Promise<TopRatedMedia[]> {
@@ -349,14 +382,7 @@ export async function getProfileReviewsPage({
 	written?: boolean;
 }): Promise<ReviewFeedPage> {
 	const response = await contrail.get(written ? WRITTEN_REVIEW_LIST_METHOD : REVIEW_LIST_METHOD, {
-		params: {
-			actor,
-			cursor,
-			limit,
-			order: 'desc',
-			profiles: true,
-			...(viewerDid ? { hydrateLikes: 50 } : {})
-		}
+		params: { actor, cursor, limit, order: 'desc', profiles: true }
 	});
 	if (!response.ok) {
 		throw new Error(`Could not load profile reviews from Contrail (${response.status})`);
@@ -366,19 +392,14 @@ export async function getProfileReviewsPage({
 	const reviews = response.data.records.flatMap((record) => {
 		const author = getReviewAuthor(record.did, profiles);
 		const review = toReview(record, author.handle);
-		return review
-			? [
-					{
-						...review,
-						author,
-						viewerLikeUri: record.likes?.find((like) => like.did === viewerDid)?.uri ?? null
-					}
-				]
-			: [];
+		return review ? [{ ...review, author, viewerLikeUri: null }] : [];
 	});
 
-	await fillMissingPosters(reviews.map((review) => review.media));
-	return { reviews, cursor: response.data.cursor ?? null };
+	const [withLikes] = await Promise.all([
+		withViewerLikes(reviews, viewerDid),
+		fillMissingPosters(reviews.map((review) => review.media))
+	]);
+	return { reviews: withLikes, cursor: response.data.cursor ?? null };
 }
 
 type MediaReviewsQuery = {
@@ -387,23 +408,25 @@ type MediaReviewsQuery = {
 	cursor?: string;
 	limit: number;
 	viewerDid?: Did | null;
+	/** Skip the shared cache (the viewer just wrote something). */
+	fresh?: boolean;
 };
 
 export async function getMediaReviewsPage(query: MediaReviewsQuery): Promise<ReviewFeedPage> {
-	// Authenticated requests hydrate likes and must never enter the shared cache.
-	if (query.viewerDid) return loadMediaReviewsPage(query);
-
-	const key = JSON.stringify([
-		query.creativeWorkType,
-		query.tmdbId,
-		query.cursor ?? null,
-		query.limit
-	]);
-	return cachePublicData(
-		getPublicDataCache(PUBLIC_REVIEW_TTL),
-		`contrail:media-reviews:v2:${key}`,
-		() => loadMediaReviewsPage(query)
-	);
+	const page = query.fresh
+		? await loadMediaReviewsPage(query)
+		: await cachePublicData(
+				getPublicDataCache(PUBLIC_REVIEW_TTL),
+				`contrail:media-reviews:v2:${JSON.stringify([
+					query.creativeWorkType,
+					query.tmdbId,
+					query.cursor ?? null,
+					query.limit
+				])}`,
+				() => loadMediaReviewsPage(query)
+			);
+	// The viewer's likes are added to a copy and never enter the shared cache.
+	return { ...page, reviews: await withViewerLikes(page.reviews, query.viewerDid) };
 }
 
 /** Liked reviews shown before the newest ones on a title's first page. */
@@ -412,8 +435,7 @@ export const POPULAR_REVIEW_LIMIT = 6;
 function toMediaReviews(
 	records: ReviewListRecords.Record[],
 	profiles: ReviewListRecords.ProfileEntry[],
-	media: { tmdbId: number; creativeWorkType: SupportedCreativeWorkType },
-	viewerDid?: Did | null
+	media: { tmdbId: number; creativeWorkType: SupportedCreativeWorkType }
 ): ReviewCardModel[] {
 	return records.flatMap((record) => {
 		const author = getReviewAuthor(record.did, profiles);
@@ -426,13 +448,7 @@ function toMediaReviews(
 			return [];
 		}
 
-		return [
-			{
-				...review,
-				author,
-				viewerLikeUri: record.likes?.find((like) => like.did === viewerDid)?.uri ?? null
-			}
-		];
+		return [{ ...review, author, viewerLikeUri: null }];
 	});
 }
 
@@ -445,14 +461,12 @@ async function loadMediaReviewsPage({
 	tmdbId,
 	creativeWorkType,
 	cursor,
-	limit,
-	viewerDid
+	limit
 }: MediaReviewsQuery): Promise<ReviewFeedPage> {
 	const params = {
 		creativeWorkType,
 		identifiersTmdbId: String(tmdbId),
-		profiles: true,
-		...(viewerDid ? { hydrateLikes: 50 } : {})
+		profiles: true
 	};
 	const [recent, popular] = await Promise.all([
 		contrail.get(WRITTEN_REVIEW_LIST_METHOD, {
@@ -479,14 +493,13 @@ async function loadMediaReviewsPage({
 
 	const media = { tmdbId, creativeWorkType };
 	const popularReviews = popular
-		? toMediaReviews(popular.data.records, popular.data.profiles ?? [], media, viewerDid)
+		? toMediaReviews(popular.data.records, popular.data.profiles ?? [], media)
 		: [];
 	const popularUris = new Set(popularReviews.map((review) => review.uri));
 	const recentReviews = toMediaReviews(
 		recent.data.records,
 		recent.data.profiles ?? [],
-		media,
-		viewerDid
+		media
 	).filter((review) => !popularUris.has(review.uri));
 
 	return { reviews: [...popularReviews, ...recentReviews], cursor: recent.data.cursor ?? null };

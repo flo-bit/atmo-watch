@@ -2,7 +2,7 @@ import type { Client } from '@atcute/client';
 import type { Did } from '@atcute/lexicons';
 import { contrail } from '$lib/contrail-client.server';
 import { getFollowedDids } from '$lib/home-signed-in.server';
-import { getReviewAuthor, toReview } from '$lib/reviews.server';
+import { getReviewAuthor, toReview, withViewerLikes } from '$lib/reviews.server';
 import type { ActorSummary, ReviewCardModel, SupportedCreativeWorkType } from '$lib/types';
 
 const FRIEND_REVIEW_LIMIT = 20;
@@ -49,14 +49,13 @@ async function getMediaFriendReviews(actors: Did[], media: Media, viewer: Did) {
 			identifiersTmdbId: String(media.tmdbId),
 			limit: FRIEND_REVIEW_LIMIT,
 			order: 'desc',
-			profiles: true,
-			hydrateLikes: 50
+			profiles: true
 		}
 	});
 	if (!response.ok) throw new Error(`Could not load friends' reviews (${response.status})`);
 
 	const profiles = response.data.profiles ?? [];
-	return response.data.records.flatMap((record): ReviewCardModel[] => {
+	const reviews = response.data.records.flatMap((record): ReviewCardModel[] => {
 		const author = getReviewAuthor(record.did, profiles);
 		const review = toReview(record, author.handle);
 		if (
@@ -66,14 +65,9 @@ async function getMediaFriendReviews(actors: Did[], media: Media, viewer: Did) {
 		) {
 			return [];
 		}
-		return [
-			{
-				...review,
-				author,
-				viewerLikeUri: record.likes?.find((like) => like.did === viewer)?.uri ?? null
-			}
-		];
+		return [{ ...review, author, viewerLikeUri: null }];
 	});
+	return withViewerLikes(reviews, viewer);
 }
 
 export function summarizeFriends(friends: MediaFriend[]) {

@@ -169,9 +169,31 @@ function writtenRecord(n: number, did = 'did:plc:a') {
 			text: `Review ${n}`,
 			rating: 8,
 			createdAt: '2026-12-01T00:00:00.000Z'
-		},
-		likes: n === 1 ? [{ did: VIEWER, uri: 'at://like/1' }] : []
+		}
 	};
+}
+
+const LIKES = 'watch.atmo.like.getViewerLikes';
+const WRITTEN = 'watch.atmo.review.listWrittenByActors';
+
+/** Answers with these pages of written reviews in turn; the viewer liked review 1. */
+function serve(...pages: ReturnType<typeof writtenPage>[]) {
+	let next = 0;
+	mocks.contrailGet.mockImplementation(
+		async (method: string, { params }: { params: { subjectUris?: string[] } }) => {
+			if (method !== LIKES) return pages[Math.min(next++, pages.length - 1)];
+			const liked = (params.subjectUris ?? []).filter((uri) => uri.endsWith('/r1'));
+			return {
+				ok: true,
+				status: 200,
+				data: { likes: liked.map((subjectUri) => ({ uri: 'at://like/1', subjectUri })) }
+			};
+		}
+	);
+}
+
+function writtenCalls() {
+	return mocks.contrailGet.mock.calls.filter(([method]) => method === WRITTEN);
 }
 
 function writtenPage(numbers: number[], cursor?: string) {
@@ -190,7 +212,7 @@ function writtenPage(numbers: number[], cursor?: string) {
 
 describe('getFriendReviewsPage', () => {
 	it('passes the cursor through and maps reviews with the viewer like', async () => {
-		mocks.contrailGet.mockResolvedValue(writtenPage([1, 2], 'next'));
+		serve(writtenPage([1, 2], 'next'));
 		const page = await getFriendReviewsPage(['did:plc:a' as Did], VIEWER, {
 			limit: 2,
 			cursor: 'prev'
@@ -202,26 +224,37 @@ describe('getFriendReviewsPage', () => {
 			viewerLikeUri: 'at://like/1'
 		});
 		expect(mocks.contrailGet.mock.calls[0]).toEqual([
-			'watch.atmo.review.listWrittenByActors',
+			WRITTEN,
 			{
 				params: {
 					actors: ['did:plc:a'],
 					limit: 2,
 					order: 'desc',
 					profiles: true,
-					hydrateLikes: 50,
 					cursor: 'prev'
+				}
+			}
+		]);
+		// Only the viewer's likes of these reviews, not everyone's.
+		expect(mocks.contrailGet.mock.calls[1]).toEqual([
+			LIKES,
+			{
+				params: {
+					actor: VIEWER,
+					subjectUris: [
+						'at://did:plc:a/social.popfeed.feed.review/r1',
+						'at://did:plc:a/social.popfeed.feed.review/r2'
+					]
 				}
 			}
 		]);
 	});
 
 	it('ends when the cursor is missing or repeats, and skips the query without follows', async () => {
-		mocks.contrailGet.mockResolvedValueOnce(writtenPage([3]));
+		serve(writtenPage([3]), writtenPage([3], 'same'));
 		expect((await getFriendReviewsPage(['did:plc:a' as Did], VIEWER, { limit: 2 })).cursor).toBe(
 			null
 		);
-		mocks.contrailGet.mockResolvedValueOnce(writtenPage([3], 'same'));
 		expect(
 			(await getFriendReviewsPage(['did:plc:a' as Did], VIEWER, { limit: 2, cursor: 'same' }))
 				.cursor
@@ -230,13 +263,13 @@ describe('getFriendReviewsPage', () => {
 			reviews: [],
 			cursor: null
 		});
-		expect(mocks.contrailGet).toHaveBeenCalledTimes(2);
+		expect(writtenCalls()).toHaveLength(2);
 	});
 });
 
 describe('getFriendReviews', () => {
 	it('shows three and says there are more when a fourth exists', async () => {
-		mocks.contrailGet.mockResolvedValue(writtenPage([1, 2, 3, 4], 'next'));
+		serve(writtenPage([1, 2, 3, 4], 'next'));
 		const result = await getFriendReviews(['did:plc:a' as Did], VIEWER);
 		expect(result.reviews).toHaveLength(3);
 		expect(result.more).toBe(true);
@@ -244,7 +277,7 @@ describe('getFriendReviews', () => {
 	});
 
 	it('has no more when everything fits', async () => {
-		mocks.contrailGet.mockResolvedValue(writtenPage([1, 2]));
+		serve(writtenPage([1, 2]));
 		expect((await getFriendReviews(['did:plc:a' as Did], VIEWER)).more).toBe(false);
 	});
 });
@@ -252,7 +285,7 @@ describe('getFriendReviews', () => {
 describe('friends reviews page', () => {
 	it('loads the first page for the viewer follows', async () => {
 		const { client } = followClient([['did:plc:a', 'did:plc:b']]);
-		mocks.contrailGet.mockResolvedValue(writtenPage([1], 'next'));
+		serve(writtenPage([1], 'next'));
 		expect(await loadFriendReviewsPage(VIEWER, client)).toMatchObject({
 			cursor: 'next',
 			followsCount: 2,
@@ -288,7 +321,7 @@ describe('friends reviews page', () => {
 
 	it('loads later pages from a cursor', async () => {
 		const { client } = followClient([['did:plc:a']]);
-		mocks.contrailGet.mockResolvedValue(writtenPage([5]));
+		serve(writtenPage([5]));
 		expect(await loadMoreFriendReviews(VIEWER, client, 'c1')).toMatchObject({ cursor: null });
 		expect(mocks.contrailGet.mock.calls[0][1].params).toMatchObject({ cursor: 'c1' });
 	});

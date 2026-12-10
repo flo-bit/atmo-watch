@@ -3,6 +3,7 @@ import type { Nsid } from '@atcute/lexicons';
 import { createPublicServiceClient } from '@atmo-dev/contrail/client';
 import { config } from '$lib/contrail.config';
 import { lexicons } from '../../../../lexicons/generated';
+import { markViewerWrote } from '../fresh';
 import { timed } from '../timing';
 import { handleContrailRequest } from './runtime';
 
@@ -30,6 +31,8 @@ export function createEmbeddedClient(getDb: () => D1Database) {
 		fetch: (input, init) => {
 			const request = new Request(input, init);
 			const method = new URL(request.url).pathname.replace(/^\/xrpc\/(watch\.atmo\.)?/, '');
+			// The viewer wrote something: their next pages show it rather than cached copies.
+			if (method === 'notifyOfUpdate') markViewerWrote();
 			return timed(`db.${method}`, () => handleContrailRequest(request, getDb()));
 		}
 	});

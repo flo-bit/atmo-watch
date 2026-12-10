@@ -40,12 +40,18 @@ const community = {
 	hasCommunityContent: false
 };
 
-function event(kind = 'movie', id = '000123-arbitrary-slug?region=DE', did: string | null = null) {
+function event(
+	kind = 'movie',
+	id = '000123-arbitrary-slug?region=DE',
+	did: string | null = null,
+	{ wrote = false } = {}
+) {
 	const url = new URL(`https://atmo.watch/${kind}/${id}`);
 	return {
 		params: { kind, id: url.pathname.split('/')[2], season: '0' },
 		url,
 		request: new Request(url),
+		cookies: { get: (name: string) => (wrote && name === 'watch_wrote' ? '1' : undefined) },
 		locals: { did, client: did ? {} : null },
 		setHeaders: vi.fn()
 	} as unknown as Parameters<typeof titleLoad>[0] & Parameters<typeof seasonLoad>[0];
@@ -106,13 +112,26 @@ describe('catalog title SEO and validation', () => {
 		}
 	);
 
-	it('passes the viewer through for uncached authenticated enrichment', async () => {
+	it('passes the viewer through, and reads past the caches just after they wrote', async () => {
 		await titleLoad(event('movie', '123-example', 'did:plc:alice'));
-		expect(mocks.getMediaCommunity).toHaveBeenCalledWith({
+		expect(mocks.getMediaCommunity).toHaveBeenLastCalledWith({
 			tmdbId: 123,
 			creativeWorkType: 'movie',
-			viewerDid: 'did:plc:alice'
+			viewerDid: 'did:plc:alice',
+			fresh: false
 		});
+		await titleLoad(event('movie', '123-example', 'did:plc:alice', { wrote: true }));
+		expect(mocks.getMediaCommunity).toHaveBeenLastCalledWith({
+			tmdbId: 123,
+			creativeWorkType: 'movie',
+			viewerDid: 'did:plc:alice',
+			fresh: true
+		});
+		// The cookie means nothing without a session.
+		await titleLoad(event('movie', '123-example', null, { wrote: true }));
+		expect(mocks.getMediaCommunity).toHaveBeenLastCalledWith(
+			expect.objectContaining({ viewerDid: null, fresh: false })
+		);
 	});
 
 	it('rejects invalid routes before catalog or community calls', async () => {
@@ -136,15 +155,21 @@ describe('secondary catalog page gating', () => {
 		expect(mocks.getSubmittedVideos).not.toHaveBeenCalled();
 	});
 
-	it('loads season videos for descendants, and bypasses negatives for authenticated requests', async () => {
-		mocks.getCommunityPresence.mockResolvedValueOnce({ hasDescendantVideos: true });
+	it('loads season videos for descendants, and bypasses negatives just after the viewer wrote', async () => {
+		mocks.getCommunityPresence.mockResolvedValue({ hasDescendantVideos: true });
 		await seasonLoad(event('tv'));
 		expect(mocks.getSubmittedVideos).toHaveBeenLastCalledWith(
 			{ tmdbTvSeriesId: 123, seasonNumber: 0 },
 			false
 		);
 		await seasonLoad(event('tv', '123-example', 'did:plc:alice'));
-		expect(mocks.getCommunityPresence).toHaveBeenCalledTimes(1);
+		expect(mocks.getCommunityPresence).toHaveBeenCalledTimes(2);
+		expect(mocks.getSubmittedVideos).toHaveBeenLastCalledWith(
+			{ tmdbTvSeriesId: 123, seasonNumber: 0 },
+			false
+		);
+		await seasonLoad(event('tv', '123-example', 'did:plc:alice', { wrote: true }));
+		expect(mocks.getCommunityPresence).toHaveBeenCalledTimes(2);
 		expect(mocks.getSubmittedVideos).toHaveBeenLastCalledWith(
 			{ tmdbTvSeriesId: 123, seasonNumber: 0 },
 			true
@@ -157,8 +182,10 @@ describe('secondary catalog page gating', () => {
 		expect(mocks.getSubmittedVideos).toHaveBeenCalledTimes(1);
 	});
 
-	it('uses the gated helper on catalog video pages with the authentication flag', async () => {
+	it('uses the gated helper on catalog video pages, fresh just after the viewer wrote', async () => {
 		await videosLoad(event('tv', '123-example', 'did:plc:alice'));
-		expect(mocks.getCatalogSubmittedVideos).toHaveBeenCalledWith(123, 'tv_show', true);
+		expect(mocks.getCatalogSubmittedVideos).toHaveBeenLastCalledWith(123, 'tv_show', false);
+		await videosLoad(event('tv', '123-example', 'did:plc:alice', { wrote: true }));
+		expect(mocks.getCatalogSubmittedVideos).toHaveBeenLastCalledWith(123, 'tv_show', true);
 	});
 });

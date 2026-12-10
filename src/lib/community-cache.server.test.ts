@@ -140,28 +140,45 @@ describe('public ratings and reviews', () => {
 		expect(get).toHaveBeenCalledTimes(9);
 	});
 
-	it('never caches authenticated reviews or leaks viewer likes into public/other-user responses', async () => {
-		get.mockImplementation(async () => reviewResponse());
+	it('shares cached reviews with signed-in viewers and adds only their own likes', async () => {
+		const reviewUri = 'at://did:plc:author/social.popfeed.feed.review/review';
+		get.mockImplementation(async (method: string, { params }: { params: { actor?: string } }) =>
+			method === 'watch.atmo.like.getViewerLikes'
+				? {
+						ok: true,
+						data: {
+							likes:
+								params.actor === alice ? [{ uri: 'at://alice/like/1', subjectUri: reviewUri }] : []
+						}
+					}
+				: reviewResponse()
+		);
 		const { getMediaReviewsPage } = await import('./reviews.server');
 		const firstAlice = await getMediaReviewsPage({ ...reviewQuery, viewerDid: alice });
 		expect(firstAlice.reviews[0].viewerLikeUri).toBe('at://alice/like/1');
 		// The same review is both popular and new; it is shown once.
 		expect(firstAlice.reviews).toHaveLength(1);
-		expect(get.mock.calls[0][1].params.hydrateLikes).toBe(50);
-		expect(get.mock.calls[1][1].params.hydrateLikes).toBe(50);
+		expect(get.mock.calls[0][1].params).not.toHaveProperty('hydrateLikes');
+		expect(get.mock.calls[1][1].params).not.toHaveProperty('hydrateLikes');
+		expect(get.mock.calls[2]).toEqual([
+			'watch.atmo.like.getViewerLikes',
+			{ params: { actor: alice, subjectUris: [reviewUri] } }
+		]);
 
 		const anonymous = await getMediaReviewsPage(reviewQuery);
 		expect(anonymous.reviews[0].viewerLikeUri).toBeNull();
-		expect(get.mock.calls[2][1].params).not.toHaveProperty('hydrateLikes');
-		expect(get.mock.calls[3][1].params).not.toHaveProperty('hydrateLikes');
-		await getMediaReviewsPage(reviewQuery);
-		expect(get).toHaveBeenCalledTimes(4);
+		expect(get).toHaveBeenCalledTimes(3);
 
 		const bobPage = await getMediaReviewsPage({ ...reviewQuery, viewerDid: bob });
-		expect(bobPage.reviews[0].viewerLikeUri).toBe('at://bob/like/2');
-		await getMediaReviewsPage({ ...reviewQuery, viewerDid: alice });
-		expect(get).toHaveBeenCalledTimes(8);
+		expect(bobPage.reviews[0].viewerLikeUri).toBeNull();
+		expect(
+			(await getMediaReviewsPage({ ...reviewQuery, viewerDid: alice })).reviews[0]
+		).toMatchObject({ viewerLikeUri: 'at://alice/like/1' });
+		// Only the likes were read again; the cached page never holds a viewer's like.
+		expect(get).toHaveBeenCalledTimes(5);
 		expect((await getMediaReviewsPage(reviewQuery)).reviews[0].viewerLikeUri).toBeNull();
+
+		await getMediaReviewsPage({ ...reviewQuery, viewerDid: alice, fresh: true });
 		expect(get).toHaveBeenCalledTimes(8);
 	});
 

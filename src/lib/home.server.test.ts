@@ -1,12 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { installTestCache } from '$lib/testing/cache';
 
-const { getTmdbJson, getRecentReviewsPage } = vi.hoisted(() => ({
+const { getTmdbJson, getRecentReviewsPage, withViewerLikes } = vi.hoisted(() => ({
 	getTmdbJson: vi.fn(),
-	getRecentReviewsPage: vi.fn()
+	getRecentReviewsPage: vi.fn(),
+	withViewerLikes: vi.fn(async (reviews: unknown[]) => reviews)
 }));
 vi.mock('$lib/tmdb-request.server', () => ({ getTmdbJson }));
-vi.mock('$lib/reviews.server', () => ({ getRecentReviewsPage }));
+vi.mock('$lib/reviews.server', () => ({ getRecentReviewsPage, withViewerLikes }));
 vi.mock('@svelte-atproto/oauth/server/stores/cloudflare', () => ({ cloudflareKV: vi.fn() }));
 
 import type { ReviewCardModel } from '$lib/types';
@@ -73,15 +74,14 @@ describe('home loaders', () => {
 
 		expect(first.popularThisWeek).toHaveLength(1);
 		expect(first.recentReviews).toEqual({ reviews: [], cursor: 'next' });
-		expect(getRecentReviewsPage).toHaveBeenCalledWith({ limit: 50, viewerDid: undefined });
+		expect(getRecentReviewsPage).toHaveBeenCalledWith({ limit: 50, fresh: false });
 		expect(getTmdbJson).toHaveBeenCalledTimes(1);
 		expect(getTmdbJson).toHaveBeenCalledWith('trending/all/week');
 
 		await loadHome('did:plc:viewer');
-		expect(getRecentReviewsPage).toHaveBeenLastCalledWith({
-			limit: 50,
-			viewerDid: 'did:plc:viewer'
-		});
+		// The scanned feed is shared; only the picked reviews get the viewer's likes.
+		expect(getRecentReviewsPage).toHaveBeenLastCalledWith({ limit: 50, fresh: false });
+		expect(withViewerLikes).toHaveBeenLastCalledWith([], 'did:plc:viewer');
 		// Trending stays shared: the signed-in load reuses the same cached list.
 		expect(getTmdbJson).toHaveBeenCalledTimes(1);
 	});

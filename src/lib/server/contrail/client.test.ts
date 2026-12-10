@@ -2,11 +2,14 @@ import { Client } from '@atcute/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const handle = vi.hoisted(() => vi.fn());
+const markViewerWrote = vi.hoisted(() => vi.fn());
 vi.mock('./runtime', () => ({ handleContrailRequest: handle }));
+vi.mock('../fresh', () => ({ markViewerWrote }));
 import { createEmbeddedClient } from './client';
 
 beforeEach(() => {
 	handle.mockReset();
+	markViewerWrote.mockReset();
 });
 
 describe('embedded client transport', () => {
@@ -26,6 +29,8 @@ describe('embedded client transport', () => {
 			expect(handle.mock.calls[1][1]).toBe(db);
 			expect(client.scope).toBeNull();
 			expect(network).not.toHaveBeenCalled();
+			// Reads are not writes: the viewer's pages keep using the shared caches.
+			expect(markViewerWrote).not.toHaveBeenCalled();
 		} finally {
 			network.mockRestore();
 		}
@@ -53,6 +58,8 @@ describe('embedded client transport', () => {
 		expect(request.url).toBe('https://atmo.watch/xrpc/watch.atmo.notifyOfUpdate');
 		expect(await request.json()).toEqual({ uris: [uri] });
 		expect(request.headers.has('authorization')).toBe(false);
+		// The writer's next pages skip the shared caches, so they see what they wrote.
+		expect(markViewerWrote).toHaveBeenCalledOnce();
 	});
 
 	it('does not fail a committed PDS write when notification fails', async () => {

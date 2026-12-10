@@ -161,13 +161,14 @@ async function loadSubmittedVideos(query: SubmittedVideoQuery): Promise<MediaVid
 	return toSubmittedVideos(response.data.records, response.data.profiles ?? []);
 }
 
+/** `fresh`: read past the shared caches (the viewer just wrote something). */
 export async function getCatalogSubmittedVideos(
 	tmdbId: number,
 	creativeWorkType: 'movie' | 'tv_show',
-	isAuthenticated = false
+	fresh = false
 ) {
-	const presence = isAuthenticated ? null : await getCommunityPresence(tmdbId, creativeWorkType);
-	return getMediaSubmittedVideos(tmdbId, creativeWorkType, presence, isAuthenticated);
+	const presence = fresh ? null : await getCommunityPresence(tmdbId, creativeWorkType);
+	return getMediaSubmittedVideos(tmdbId, creativeWorkType, presence, fresh);
 }
 
 export async function getMediaSubmittedVideos(

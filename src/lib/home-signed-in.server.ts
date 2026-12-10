@@ -3,7 +3,7 @@ import type { Did } from '@atcute/lexicons';
 import { contrail } from '$lib/contrail-client.server';
 import { getActorProfile } from '$lib/profiles.server';
 import { getProfileStats, getProfileWatchlist, toMedia } from '$lib/profile.server';
-import { getReviewAuthor, toReview } from '$lib/reviews.server';
+import { getReviewAuthor, toReview, withViewerLikes } from '$lib/reviews.server';
 import { fillMissingPosters } from '$lib/tmdb-posters.server';
 import { timed } from '$lib/server/timing';
 import type { ActorSummary, MediaSummary, ReviewCardModel, ReviewFeedPage } from '$lib/types';
@@ -133,7 +133,6 @@ export async function getFriendReviewsPage(
 			limit,
 			order: 'desc',
 			profiles: true,
-			hydrateLikes: 50,
 			...(cursor ? { cursor } : {})
 		}
 	});
@@ -144,17 +143,14 @@ export async function getFriendReviewsPage(
 		const author = getReviewAuthor(record.did, profiles);
 		const review = toReview(record, author.handle);
 		if (!review?.text.trim()) return [];
-		return [
-			{
-				...review,
-				author,
-				viewerLikeUri: record.likes?.find((like) => like.did === viewer)?.uri ?? null
-			}
-		];
+		return [{ ...review, author, viewerLikeUri: null }];
 	});
-	await fillMissingPosters(reviews.map((review) => review.media));
+	const [withLikes] = await Promise.all([
+		withViewerLikes(reviews, viewer),
+		fillMissingPosters(reviews.map((review) => review.media))
+	]);
 	const next = response.data.cursor;
-	return { reviews, cursor: next && next !== cursor ? next : null };
+	return { reviews: withLikes, cursor: next && next !== cursor ? next : null };
 }
 
 /** The newest few for the home page, and whether there are more. */

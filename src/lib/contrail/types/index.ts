@@ -14,6 +14,7 @@ export * as WatchAtmoCommentListRecords from "./types/watch/atmo/comment/listRec
 export * as WatchAtmoGetCursor from "./types/watch/atmo/getCursor.js";
 export * as WatchAtmoGetProfile from "./types/watch/atmo/getProfile.js";
 export * as WatchAtmoLikeGetRecord from "./types/watch/atmo/like/getRecord.js";
+export * as WatchAtmoLikeGetViewerLikes from "./types/watch/atmo/like/getViewerLikes.js";
 export * as WatchAtmoLikeListRecords from "./types/watch/atmo/like/listRecords.js";
 export * as WatchAtmoListGetRecord from "./types/watch/atmo/list/getRecord.js";
 export * as WatchAtmoListListRecords from "./types/watch/atmo/list/listRecords.js";

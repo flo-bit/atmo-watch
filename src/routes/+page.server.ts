@@ -2,9 +2,10 @@ import type { PageServerLoad } from './$types';
 import { getCommunityReviews, getPopularThisWeek } from '$lib/home.server';
 import { loadFriends, loadViewerHome } from '$lib/home-signed-in.server';
 import { getHomePage } from '$lib/tmdb.server';
+import { wroteRecently } from '$lib/server/fresh';
 import { timed } from '$lib/server/timing';
 
-export const load: PageServerLoad = async ({ locals }) => {
+export const load: PageServerLoad = async ({ cookies, locals }) => {
 	// Not awaited: friends' activity streams in after the rest of the page.
 	const friends = locals.did
 		? timed('friends', () => loadFriends(locals.did!, locals.client))
@@ -12,7 +13,9 @@ export const load: PageServerLoad = async ({ locals }) => {
 	const [homePage, popularThisWeek, recentReviews, viewer] = await Promise.all([
 		timed('tmdb', getHomePage),
 		timed('trending', getPopularThisWeek),
-		timed('reviews', () => getCommunityReviews(locals.did)),
+		timed('reviews', () =>
+			getCommunityReviews(locals.did, Boolean(locals.did) && wroteRecently(cookies))
+		),
 		locals.did ? timed('viewer', () => loadViewerHome(locals.did!)) : null
 	]);
 
