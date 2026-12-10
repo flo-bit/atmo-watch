@@ -249,6 +249,7 @@
 		}
 
 		if (!did) {
+			listStateRequest++;
 			listState = null;
 			listStateLoading = false;
 			listStateError = '';

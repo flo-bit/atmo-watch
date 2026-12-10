@@ -39,3 +39,18 @@ it('hides a long spoiler behind a short block and reveals it from the keyboard',
 	await expect.element(paragraph).toBeVisible();
 	expect(paragraph.element().getAttribute('aria-hidden')).toBe('false');
 });
+
+it('drops the viewer’s like when they sign out', async () => {
+	const liked = { ...review, text: 'Good.', containsSpoilers: false, likeCount: 1 };
+	const { rerender } = render(Review, {
+		review: { ...liked, viewerLikeUri: 'at://did:plc:me/social.popfeed.feed.like/l1' },
+		viewerDid: 'did:plc:me'
+	});
+	const like = page.getByRole('button', { name: /like this review/i });
+	await expect.element(like).toHaveAttribute('aria-pressed', 'true');
+
+	// The same review card, reused by the page once its data loads signed out.
+	await rerender({ viewerDid: null });
+	await expect.element(like).toHaveAttribute('aria-pressed', 'false');
+	await expect.element(like).toHaveAccessibleName('Like this review, 1 like');
+});

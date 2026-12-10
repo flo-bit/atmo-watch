@@ -177,7 +177,7 @@
 							<button
 								type="button"
 								onclick={() => startReply(comment)}
-								aria-expanded={replyingTo?.uri === comment.uri}
+								aria-expanded={Boolean(viewerDid) && replyingTo?.uri === comment.uri}
 								class="mt-1.5 -ml-2 rounded-md px-2 py-1 text-xs font-semibold text-base-500 transition-colors hover:bg-white/[0.06] hover:text-base-200 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent-400"
 							>
 								Reply

@@ -77,7 +77,8 @@
 	}
 </script>
 
-{#if editing}
+<!-- editable ends with the session: signing out closes the editor. -->
+{#if editing && editable}
 	<section class="mt-6" aria-label="Edit favorite films">
 		<div class="grid grid-cols-4 gap-3 sm:gap-4">
 			{#each slots as slot, index (index)}
