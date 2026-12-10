@@ -11,6 +11,9 @@ patchedDependencies:
   '@atmo-dev/kit@0.3.0':
     hash: b15720e5b5699be5f29647ad7a1536dcb7fe74394e9d2280aa6f74bee41c1f2e
     path: patches/@atmo-dev__kit@0.3.0.patch
+  '@svelte-atproto/oauth@0.3.0':
+    hash: f1c6a2a859db4f30522328230e46ccf59bfa0cf90993cbb54682cafd16a07694
+    path: patches/@svelte-atproto__oauth@0.3.0.patch
   partysocket@1.3.0:
     hash: 7f929c21cc06e713191f2e26002ad3902b37b0548de7c5d4a4d4c31504625f08
     path: patches/partysocket@1.3.0.patch
@@ -48,7 +51,7 @@ importers:
         version: 0.5.0(svelte@5.56.9(@typescript-eslint/types@8.67.0))
       '@svelte-atproto/oauth':
         specifier: ^0.3.0
-        version: 0.3.0(@atcute/identity@2.0.2(@atcute/lexicons@2.1.1)(typescript@6.0.3))(@sveltejs/kit@2.70.2(@opentelemetry/api@1.9.0)(@sveltejs/vite-plugin-svelte@7.3.0(svelte@5.56.9(@typescript-eslint/types@8.67.0))(vite@8.2.1(@types/node@24.13.3)(esbuild@0.28.1)(jiti@2.7.0)(yaml@2.9.0)))(svelte@5.56.9(@typescript-eslint/types@8.67.0))(typescript@6.0.3)(vite@8.2.1(@types/node@24.13.3)(esbuild@0.28.1)(jiti@2.7.0)(yaml@2.9.0)))(svelte@5.56.9(@typescript-eslint/types@8.67.0))(typescript@6.0.3)
+        version: 0.3.0(patch_hash=f1c6a2a859db4f30522328230e46ccf59bfa0cf90993cbb54682cafd16a07694)(@atcute/identity@2.0.2(@atcute/lexicons@2.1.1)(typescript@6.0.3))(@sveltejs/kit@2.70.2(@opentelemetry/api@1.9.0)(@sveltejs/vite-plugin-svelte@7.3.0(svelte@5.56.9(@typescript-eslint/types@8.67.0))(vite@8.2.1(@types/node@24.13.3)(esbuild@0.28.1)(jiti@2.7.0)(yaml@2.9.0)))(svelte@5.56.9(@typescript-eslint/types@8.67.0))(typescript@6.0.3)(vite@8.2.1(@types/node@24.13.3)(esbuild@0.28.1)(jiti@2.7.0)(yaml@2.9.0)))(svelte@5.56.9(@typescript-eslint/types@8.67.0))(typescript@6.0.3)
       '@takumi-rs/helpers':
         specifier: 2.18.2
         version: 2.18.2
@@ -4818,7 +4821,7 @@ snapshots:
 
   '@standard-schema/spec@1.1.0': {}
 
-  '@svelte-atproto/oauth@0.3.0(@atcute/identity@2.0.2(@atcute/lexicons@2.1.1)(typescript@6.0.3))(@sveltejs/kit@2.70.2(@opentelemetry/api@1.9.0)(@sveltejs/vite-plugin-svelte@7.3.0(svelte@5.56.9(@typescript-eslint/types@8.67.0))(vite@8.2.1(@types/node@24.13.3)(esbuild@0.28.1)(jiti@2.7.0)(yaml@2.9.0)))(svelte@5.56.9(@typescript-eslint/types@8.67.0))(typescript@6.0.3)(vite@8.2.1(@types/node@24.13.3)(esbuild@0.28.1)(jiti@2.7.0)(yaml@2.9.0)))(svelte@5.56.9(@typescript-eslint/types@8.67.0))(typescript@6.0.3)':
+  '@svelte-atproto/oauth@0.3.0(patch_hash=f1c6a2a859db4f30522328230e46ccf59bfa0cf90993cbb54682cafd16a07694)(@atcute/identity@2.0.2(@atcute/lexicons@2.1.1)(typescript@6.0.3))(@sveltejs/kit@2.70.2(@opentelemetry/api@1.9.0)(@sveltejs/vite-plugin-svelte@7.3.0(svelte@5.56.9(@typescript-eslint/types@8.67.0))(vite@8.2.1(@types/node@24.13.3)(esbuild@0.28.1)(jiti@2.7.0)(yaml@2.9.0)))(svelte@5.56.9(@typescript-eslint/types@8.67.0))(typescript@6.0.3)(vite@8.2.1(@types/node@24.13.3)(esbuild@0.28.1)(jiti@2.7.0)(yaml@2.9.0)))(svelte@5.56.9(@typescript-eslint/types@8.67.0))(typescript@6.0.3)':
     dependencies:
       '@atcute/atproto': 4.0.4(@atcute/lexicons@2.1.1)
       '@atcute/bluesky': 4.0.18(@atcute/lexicons@2.1.1)

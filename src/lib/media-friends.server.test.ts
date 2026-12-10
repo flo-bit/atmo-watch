@@ -23,8 +23,7 @@ function writtenReview(did: string, tmdbId = '123') {
 			createdAt: '2026-11-01T12:00:00.000Z',
 			rating: 8,
 			text: 'Great'
-		},
-		likes: [{ did: VIEWER, uri: 'at://viewer/like/1' }]
+		}
 	};
 }
 
@@ -67,10 +66,22 @@ describe('loadMediaFriends', () => {
 							]
 						}
 					}
-				: {
-						ok: true,
-						data: { records: [writtenReview('did:plc:a'), writtenReview('did:plc:b', '999')] }
-					}
+				: method === 'watch.atmo.like.getViewerLikes'
+					? {
+							ok: true,
+							data: {
+								likes: [
+									{
+										uri: 'at://viewer/like/1',
+										subjectUri: 'at://did:plc:a/social.popfeed.feed.review/r1'
+									}
+								]
+							}
+						}
+					: {
+							ok: true,
+							data: { records: [writtenReview('did:plc:a'), writtenReview('did:plc:b', '999')] }
+						}
 		);
 		const result = await loadMediaFriends(VIEWER, client, media);
 		expect(result.score).toBe(9);
@@ -89,6 +100,7 @@ describe('loadMediaFriends', () => {
 			creativeWorkType: 'movie',
 			identifiersTmdbId: '123'
 		});
+		expect(reviewParams).not.toHaveProperty('hydrateLikes');
 	});
 
 	it('is empty without a client or follows, and on errors', async () => {

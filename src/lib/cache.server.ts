@@ -23,7 +23,6 @@ const CACHE_URL_BASE = 'https://atmo.watch/__data-cache/';
 const CACHE_EXPIRY_HEADER = 'X-Atmo-Cache-Expires-At';
 const MAX_MEMORY_ENTRIES = 500;
 const memoryCache = new Map<string, MemoryEntry>();
-const pendingLoads = new Map<string, Promise<unknown>>();
 
 function versionedKey(key: string) {
 	return `${CACHE_VERSION}:${key}`;
@@ -151,6 +150,12 @@ export async function writePublicDataCache(
 	}
 }
 
+/**
+ * Reads `key` from `cache`, or loads and stores it. Requests do not wait on
+ * each other's loads: on Workers a promise belongs to the request that made it,
+ * and when that request ends first, the others fail with "This promise was
+ * created by a request that has since ended". Simultaneous misses each load.
+ */
 export async function cachePublicData<T>(
 	cache: PublicDataCache | undefined,
 	key: string,
@@ -160,18 +165,7 @@ export async function cachePublicData<T>(
 	const cached = await readPublicDataCache<T>(cache, key);
 	if (cached !== undefined) return cached;
 
-	const pendingKey = versionedKey(key);
-	const existing = pendingLoads.get(pendingKey);
-	if (existing) return existing as Promise<T>;
-
-	const pending = load()
-		.then(async (value) => {
-			if (shouldCache(value)) await writePublicDataCache(cache, key, value);
-			return value;
-		})
-		.finally(() => {
-			pendingLoads.delete(pendingKey);
-		});
-	pendingLoads.set(pendingKey, pending);
-	return pending;
+	const value = await load();
+	if (shouldCache(value)) await writePublicDataCache(cache, key, value);
+	return value;
 }

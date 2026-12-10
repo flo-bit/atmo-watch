@@ -1,6 +1,7 @@
 import { getDialect, recordsTableName, type ContrailConfig } from '@atmo-dev/contrail';
 import { communityPresenceResponse } from './server/contrail/community-presence';
 import { diaryResponse } from './server/contrail/diary';
+import { viewerLikesResponse } from './server/contrail/likes';
 import {
 	activityResponse,
 	mediaFriendsResponse,
@@ -137,6 +138,9 @@ export const config: ContrailConfig = {
 			queryable: {
 				subjectUri: {},
 				subjectType: {}
+			},
+			queries: {
+				getViewerLikes: viewerLikesResponse
 			}
 		},
 		list: {

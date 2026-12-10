@@ -1,26 +1,22 @@
 import type { Did } from '@atcute/lexicons';
-import { getAtprotoCdnImageUrl } from '$lib/atproto/images';
-import { contrail } from '$lib/contrail-client.server';
+import { getCachedActorProfile } from '$lib/profiles.server';
+import { wroteRecently } from '$lib/server/fresh';
+import { timed } from '$lib/server/timing';
 import type { LayoutServerLoad } from './$types';
 
-async function getViewerAvatar(did: Did) {
+async function getViewerAvatar(did: Did, fresh: boolean) {
 	try {
-		const response = await contrail.get('watch.atmo.getProfile', { params: { actor: did } });
-		if (!response.ok) return undefined;
-
-		const bskyProfile = response.data.profiles.find(
-			(entry) => entry.collection === 'app.bsky.actor.profile'
-		);
-		const avatar =
-			bskyProfile?.value && 'avatar' in bskyProfile.value ? bskyProfile.value.avatar : undefined;
-		return avatar ? getAtprotoCdnImageUrl({ did, blob: avatar, preset: 'avatar' }) : undefined;
+		return (await getCachedActorProfile(did, fresh))?.avatarUrl;
 	} catch (cause) {
 		console.error('Could not load viewer avatar from Contrail', cause);
 		return undefined;
 	}
 }
 
-export const load: LayoutServerLoad = async ({ locals }) => ({
+export const load: LayoutServerLoad = async ({ cookies, locals }) => ({
 	did: locals.did,
-	avatarUrl: locals.did ? await getViewerAvatar(locals.did) : undefined
+	// The same cached lookup as profile pages and the home page's greeting.
+	avatarUrl: locals.did
+		? await timed('avatar', () => getViewerAvatar(locals.did!, wroteRecently(cookies)))
+		: undefined
 });

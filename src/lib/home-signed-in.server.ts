@@ -1,19 +1,26 @@
 import type { Client } from '@atcute/client';
 import type { Did } from '@atcute/lexicons';
 import { contrail } from '$lib/contrail-client.server';
-import { getActorProfile } from '$lib/profiles.server';
+import { getCachedActorProfile } from '$lib/profiles.server';
 import { getProfileStats, getProfileWatchlist, toMedia } from '$lib/profile.server';
-import { getReviewAuthor, toReview } from '$lib/reviews.server';
+import { getReviewAuthor, toReview, withViewerLikes } from '$lib/reviews.server';
 import { fillMissingPosters } from '$lib/tmdb-posters.server';
+import { getRequestEvent } from '$app/server';
+import { d1FollowsStore, type FollowsStore, type StoredFollows } from '$lib/server/follows-store';
+import { timed } from '$lib/server/timing';
 import type { ActorSummary, MediaSummary, ReviewCardModel, ReviewFeedPage } from '$lib/types';
 
 /** Newest follows first; enough for anyone but very large accounts. */
 export const MAX_FOLLOWS = 2_500;
 const FOLLOW_PAGE_SIZE = 100;
+/** How long a page waits for follows it has never read. */
 const FOLLOWS_DEADLINE_MS = 5_000;
-/** Follows change rarely; this per-viewer cache lives only in this isolate's memory. */
-const FOLLOWS_TTL_MS = 10 * 60 * 1000;
-const MAX_CACHED_VIEWERS = 500;
+/** Refreshes run after the response, so they may take longer. */
+const REFRESH_DEADLINE_MS = 15_000;
+/** Older follows are still used, and read again after the response. */
+export const FOLLOWS_FRESH_MS = 10 * 60 * 1000;
+/** Up to 2,500 DIDs each: keep this isolate's share of memory small. */
+const MAX_CACHED_VIEWERS = 100;
 const ACTIVITY_LIMIT = 12;
 const FRIEND_REVIEW_LIMIT = 3;
 const WATCHLIST_LIMIT = 8;
@@ -34,25 +41,122 @@ export type FriendActivity = {
 export type FriendActivityKind = 'review' | 'watched' | 'liked' | 'watchlist';
 const ACTIVITY_KINDS = new Set<string>(['review', 'watched', 'liked', 'watchlist']);
 
-const followsCache = new Map<string, { expiresAt: number; dids: Did[] }>();
+/** This isolate's copy of the stored follows. */
+const followsCache = new Map<string, StoredFollows>();
+/** Viewers whose follows this isolate is reading again. A flag, not a shared promise. */
+const refreshing = new Set<string>();
 
 /** Test hook. */
 export function clearFollowsCache() {
 	followsCache.clear();
+	refreshing.clear();
+}
+
+function requestFollowsStore() {
+	try {
+		const db = getRequestEvent().platform?.env.DB;
+		return db ? d1FollowsStore(db) : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** Lets `work` finish after the response. */
+function afterResponse(work: Promise<unknown>) {
+	try {
+		getRequestEvent().platform?.context?.waitUntil(work);
+	} catch {
+		// Outside a request it runs anyway.
+	}
+}
+
+function isStale(follows: StoredFollows) {
+	return Date.now() - follows.fetchedAt > FOLLOWS_FRESH_MS;
+}
+
+function remember(viewer: Did, follows: StoredFollows) {
+	followsCache.delete(viewer);
+	if (followsCache.size >= MAX_CACHED_VIEWERS) {
+		followsCache.delete(followsCache.keys().next().value as string);
+	}
+	followsCache.set(viewer, follows);
 }
 
 /**
  * The DIDs the viewer follows, read from their own repository (newest first,
- * capped). Cached briefly per viewer in memory, never in the shared cache.
+ * capped). Never in the shared cache. They are kept per viewer, in this
+ * isolate's memory and in D1, so pages wait for the PDS only the first time:
+ * follows older than ten minutes are still used, and read again after the
+ * response.
  */
 export async function getFollowedDids(
 	client: Client,
 	viewer: Did,
-	deadlineMs = FOLLOWS_DEADLINE_MS
+	{
+		deadlineMs = FOLLOWS_DEADLINE_MS,
+		store = requestFollowsStore()
+	}: { deadlineMs?: number; store?: FollowsStore } = {}
 ): Promise<Did[]> {
-	const cached = followsCache.get(viewer);
-	if (cached && cached.expiresAt > Date.now()) return cached.dids;
+	let known = followsCache.get(viewer);
+	if (store && (!known || isStale(known))) {
+		// Another isolate may have read them since.
+		const stored = await store.read(viewer).catch((cause) => {
+			console.error('Could not read stored follows', cause);
+			return null;
+		});
+		if (stored && (!known || stored.fetchedAt > known.fetchedAt)) known = stored;
+	}
+	if (known) {
+		remember(viewer, known);
+		if (isStale(known)) refreshFollows(client, viewer, store, known);
+		return known.dids;
+	}
+	const { follows, complete } = await timed('follows', () =>
+		fetchFollowedDids(client, viewer, deadlineMs)
+	);
+	if (complete) {
+		afterResponse(keepFollows(viewer, follows, store));
+	} else {
+		// Out of time: use the newest follows now, kept as already stale, and read
+		// the whole list after the response.
+		const partial = { ...follows, fetchedAt: 0 };
+		afterResponse(keepFollows(viewer, partial, store));
+		refreshFollows(client, viewer, store, partial);
+	}
+	return follows.dids;
+}
 
+/** Keeps follows in memory and in D1; settles once they are stored. */
+async function keepFollows(viewer: Did, follows: StoredFollows, store: FollowsStore | undefined) {
+	remember(viewer, follows);
+	await store
+		?.write(viewer, follows)
+		.catch((cause) => console.error('Could not store follows', cause));
+}
+
+function refreshFollows(
+	client: Client,
+	viewer: Did,
+	store: FollowsStore | undefined,
+	previous: StoredFollows
+) {
+	if (refreshing.has(viewer)) return;
+	refreshing.add(viewer);
+	// One waitUntil covers the read and the write; the flag clears once stored.
+	afterResponse(
+		timed('follows refresh', () => fetchFollowedDids(client, viewer, REFRESH_DEADLINE_MS))
+			.then(({ follows, complete }) => {
+				// A slow PDS that gave only part of the list does not replace a whole one.
+				if (complete || follows.dids.length >= previous.dids.length) {
+					return keepFollows(viewer, follows, store);
+				}
+			})
+			.catch((cause) => console.error('Could not refresh follows', cause))
+			.finally(() => refreshing.delete(viewer))
+	);
+}
+
+async function fetchFollowedDids(client: Client, viewer: Did, deadlineMs: number) {
 	const dids = new Set<Did>();
 	const deadline = AbortSignal.timeout(deadlineMs);
 	let cursor: string | undefined;
@@ -78,12 +182,10 @@ export async function getFollowedDids(
 		cursor = response.data.cursor;
 	} while (cursor && dids.size < MAX_FOLLOWS && !deadline.aborted);
 
-	const result = [...dids].slice(0, MAX_FOLLOWS);
-	if (followsCache.size >= MAX_CACHED_VIEWERS) {
-		followsCache.delete(followsCache.keys().next().value as string);
-	}
-	followsCache.set(viewer, { expiresAt: Date.now() + FOLLOWS_TTL_MS, dids: result });
-	return result;
+	return {
+		follows: { dids: [...dids].slice(0, MAX_FOLLOWS), fetchedAt: Date.now() },
+		complete: !cursor || dids.size >= MAX_FOLLOWS
+	};
 }
 
 export async function getFriendActivity(actors: Did[]): Promise<FriendActivity[]> {
@@ -129,7 +231,6 @@ export async function getFriendReviewsPage(
 			limit,
 			order: 'desc',
 			profiles: true,
-			hydrateLikes: 50,
 			...(cursor ? { cursor } : {})
 		}
 	});
@@ -140,17 +241,14 @@ export async function getFriendReviewsPage(
 		const author = getReviewAuthor(record.did, profiles);
 		const review = toReview(record, author.handle);
 		if (!review?.text.trim()) return [];
-		return [
-			{
-				...review,
-				author,
-				viewerLikeUri: record.likes?.find((like) => like.did === viewer)?.uri ?? null
-			}
-		];
+		return [{ ...review, author, viewerLikeUri: null }];
 	});
-	await fillMissingPosters(reviews.map((review) => review.media));
+	const [withLikes] = await Promise.all([
+		withViewerLikes(reviews, viewer),
+		fillMissingPosters(reviews.map((review) => review.media))
+	]);
 	const next = response.data.cursor;
-	return { reviews, cursor: next && next !== cursor ? next : null };
+	return { reviews: withLikes, cursor: next && next !== cursor ? next : null };
 }
 
 /** The newest few for the home page, and whether there are more. */
@@ -245,13 +343,13 @@ export async function loadFriends(viewer: Did, client: Client | null): Promise<F
  * Friends load separately (`loadFriends`) and stream in, since reading a large
  * follow list can take a few seconds.
  */
-export async function loadViewerHome(viewer: Did) {
+export async function loadViewerHome(viewer: Did, fresh = false) {
 	const [watchlist, stats, profile] = await Promise.all([
 		getProfileWatchlist(viewer, 1, WATCHLIST_LIMIT)
 			.then((page) => page.items)
 			.catch(logged('watchlist', [] as MediaSummary[])),
 		getProfileStats(viewer).catch(logged('stats', null)),
-		getActorProfile(viewer).catch(logged('profile', null))
+		getCachedActorProfile(viewer, fresh).catch(logged('profile', null))
 	]);
 
 	return {

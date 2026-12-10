@@ -1,0 +1,40 @@
+diff --git a/dist/server/index.mjs b/dist/server/index.mjs
+index 40942bd3edd80c8a3dce60ffdba49384ffc56d0f..a8416284c0489419505f57008dfa6e773e8d56ed 100644
+--- a/dist/server/index.mjs
++++ b/dist/server/index.mjs
+@@ -78,10 +78,34 @@ function actorResolver(doh) {
+ 		} })
+ 	});
+ }
++const SERVER_METADATA_TTL_MS = 600 * 1e3;
++const sharedCaches = /* @__PURE__ */ new WeakMap();
++/**
++ * A new OAuthClient is made for every request, and each used to start with
++ * empty caches: every signed-in request fetched the authorization server's
++ * metadata again, and the first PDS call of each request was refused once
++ * for a DPoP nonce. These caches hold only public metadata and nonces, so
++ * requests share them (per config, for the life of the isolate). No autopurge:
++ * its timers would outlive the request; expired entries are dropped on read
++ * and the size is bounded.
++ */
++function cachesFor(config) {
++	let caches = sharedCaches.get(config);
++	if (!caches) {
++		caches = {
++			asMetadata: new MemoryStore({ maxSize: 100, ttl: SERVER_METADATA_TTL_MS }),
++			prMetadata: new MemoryStore({ maxSize: 100, ttl: SERVER_METADATA_TTL_MS }),
++			dpopNonces: new MemoryStore({ maxSize: 100, ttl: 60e3 })
++		};
++		sharedCaches.set(config, caches);
++	}
++	return caches;
++}
+ function createOAuthClient(config) {
+ 	const stores = {
+ 		sessions: config.resolveSessions(),
+-		states: config.resolveStates()
++		states: config.resolveStates(),
++		...cachesFor(config)
+ 	};
+ 	if (config.dev && !config.origin) return new OAuthClient({
+ 		metadata: {

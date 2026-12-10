@@ -1,5 +1,6 @@
 import { json } from '@sveltejs/kit';
 import { getMediaReviewsPage } from '$lib/reviews.server';
+import { wroteRecently } from '$lib/server/fresh';
 import type { SupportedCreativeWorkType } from '$lib/types';
 import type { RequestHandler } from './$types';
 
@@ -10,7 +11,7 @@ function parseMediaType(value: string | null): SupportedCreativeWorkType | null 
 	return value === 'movie' || value === 'tv_show' ? value : null;
 }
 
-export const GET: RequestHandler = async ({ url, locals }) => {
+export const GET: RequestHandler = async ({ cookies, url, locals }) => {
 	const tmdbId = Number(url.searchParams.get('tmdbId'));
 	const creativeWorkType = parseMediaType(url.searchParams.get('type'));
 	const cursor = url.searchParams.get('cursor');
@@ -31,7 +32,9 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 				creativeWorkType,
 				cursor,
 				limit: PAGE_SIZE,
-				viewerDid: locals.did
+				viewerDid: locals.did,
+				// Like the first page: past the shared cache just after the viewer wrote.
+				fresh: Boolean(locals.did) && wroteRecently(cookies)
 			})
 		);
 	} catch (cause) {

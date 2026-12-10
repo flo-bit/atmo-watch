@@ -4,6 +4,7 @@ import { getTvSeasonPage, TMDBError } from '$lib/tmdb.server';
 import { getCommunityPresence } from '$lib/community-presence.server';
 import { parseMediaRouteKind, parseTmdbId } from '$lib/utils';
 import { getSubmittedVideos } from '$lib/videos.server';
+import { wroteRecently } from '$lib/server/fresh';
 
 function parseSeasonNumber(value: string) {
 	if (!/^\d{1,3}$/.test(value)) return null;
@@ -11,7 +12,7 @@ function parseSeasonNumber(value: string) {
 	return Number.isSafeInteger(seasonNumber) ? seasonNumber : null;
 }
 
-export const load: PageServerLoad = async ({ locals, params }) => {
+export const load: PageServerLoad = async ({ cookies, locals, params }) => {
 	const tmdbId = parseTmdbId(params.id);
 	const creativeWorkType = parseMediaRouteKind(params.kind);
 	const seasonNumber = parseSeasonNumber(params.season);
@@ -22,17 +23,18 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 
 	try {
 		const seasonPage = await getTvSeasonPage(tmdbId, seasonNumber);
-		const presence = locals.did ? null : await getCommunityPresence(tmdbId, creativeWorkType);
+		// Shared caches, unless the viewer just wrote something.
+		const fresh = Boolean(locals.did) && wroteRecently(cookies);
+		const presence = fresh ? null : await getCommunityPresence(tmdbId, creativeWorkType);
 		const submittedVideos =
 			presence?.hasDescendantVideos === false
 				? []
-				: await getSubmittedVideos(
-						{ tmdbTvSeriesId: tmdbId, seasonNumber },
-						Boolean(locals.did)
-					).catch((cause) => {
-						console.error('Could not load submitted season videos from Contrail', cause);
-						return [];
-					});
+				: await getSubmittedVideos({ tmdbTvSeriesId: tmdbId, seasonNumber }, fresh).catch(
+						(cause) => {
+							console.error('Could not load submitted season videos from Contrail', cause);
+							return [];
+						}
+					);
 		return {
 			...seasonPage,
 			submittedVideos,

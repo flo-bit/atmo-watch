@@ -26,7 +26,13 @@ it('shows the title and year in a poster-shaped placeholder without a poster', a
 
 it('keeps 2:3 when the card is narrow, as in the favourites row on a phone', async () => {
 	const { container } = render(ItemCard, {
-		item: { creativeWorkType: 'movie', tmdbId: 2, title: 'Her', poster: '/her.jpg', year: '2013' },
+		item: {
+			creativeWorkType: 'movie',
+			tmdbId: 2,
+			title: 'Her',
+			poster: { source: 'tmdb', path: '/her.jpg' },
+			year: '2013'
+		},
 		showTitle: false,
 		actions: false
 	});

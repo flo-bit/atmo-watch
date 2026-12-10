@@ -1,6 +1,6 @@
 import type { Did } from '@atcute/lexicons';
 import { cachePublicData, getPublicDataCache } from '$lib/cache.server';
-import { getRecentReviewsPage } from '$lib/reviews.server';
+import { getRecentReviewsPage, withViewerLikes } from '$lib/reviews.server';
 import { getTmdbJson } from '$lib/tmdb-request.server';
 import type { MediaSummary, ReviewCardModel, ReviewFeedPage } from '$lib/types';
 
@@ -75,14 +75,20 @@ export function pickCommunityReviews(
 }
 
 /**
- * A few recent written reviews from different people, without spoilers. Not
- * cached; `viewerDid` only adds the viewer's own like state. The cursor continues
- * the unfiltered feed after the scanned window.
+ * A few recent written reviews from different people, without spoilers. The
+ * feed is cached for a minute for everyone (`fresh` skips that); `viewerDid`
+ * only adds the viewer's own like state. The cursor continues the unfiltered
+ * feed after the scanned window.
  */
-export async function getCommunityReviews(viewerDid?: Did | null): Promise<ReviewFeedPage> {
+export async function getCommunityReviews(
+	viewerDid?: Did | null,
+	fresh = false
+): Promise<ReviewFeedPage> {
 	try {
-		const page = await getRecentReviewsPage({ limit: COMMUNITY_REVIEW_SCAN, viewerDid });
-		return { reviews: pickCommunityReviews(page.reviews), cursor: page.cursor };
+		const page = await getRecentReviewsPage({ limit: COMMUNITY_REVIEW_SCAN, fresh });
+		// Likes only for the handful shown, not the whole scanned window.
+		const reviews = await withViewerLikes(pickCommunityReviews(page.reviews), viewerDid);
+		return { reviews, cursor: page.cursor };
 	} catch (cause) {
 		console.error('Could not load recent reviews from Contrail', cause);
 		return { reviews: [], cursor: null };

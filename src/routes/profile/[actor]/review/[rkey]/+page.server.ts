@@ -4,12 +4,13 @@ import { isRecordKey } from '@atcute/lexicons/syntax';
 import { contrail } from '$lib/contrail-client.server';
 import { getReviewInteractions, toReview } from '$lib/reviews.server';
 import { getMediaHeader } from '$lib/tmdb.server';
+import { loadProfileRoute } from '$lib/profile-route.server';
 import type { PageServerLoad } from './$types';
 
-export const load: PageServerLoad = async ({ locals, params, parent }) => {
+export const load: PageServerLoad = async ({ locals, params }) => {
 	if (!isRecordKey(params.rkey)) error(404, 'Review not found');
 
-	const { profile } = await parent();
+	const profile = await loadProfileRoute(params.actor);
 	const reviewUri = `at://${profile.did}/social.popfeed.feed.review/${params.rkey}` as ResourceUri;
 	const reviewResponse = await contrail.get('watch.atmo.review.getRecord', {
 		params: { uri: reviewUri, profiles: true }

@@ -1,0 +1,40 @@
+{
+  "lexicon": 1,
+  "id": "watch.atmo.like.getViewerLikes",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "Which of the given records one person liked, with their like's URI. For marking liked reviews without hydrating everyone's likes.",
+      "parameters": {
+        "type": "params",
+        "required": ["actor", "subjectUris"],
+        "properties": {
+          "actor": { "type": "string", "format": "did" },
+          "subjectUris": {
+            "type": "array",
+            "items": { "type": "string", "format": "at-uri" },
+            "maxLength": 100
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["likes"],
+          "properties": {
+            "likes": { "type": "array", "items": { "type": "ref", "ref": "#like" } }
+          }
+        }
+      }
+    },
+    "like": {
+      "type": "object",
+      "required": ["uri", "subjectUri"],
+      "properties": {
+        "uri": { "type": "string", "format": "at-uri" },
+        "subjectUri": { "type": "string", "format": "at-uri" }
+      }
+    }
+  }
+}

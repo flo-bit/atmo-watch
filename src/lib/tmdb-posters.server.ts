@@ -3,6 +3,7 @@ import { cachePublicData, getPublicDataCache } from '$lib/cache.server';
 import { getTmdbJson } from '$lib/tmdb-request.server';
 import type { MediaSummary } from '$lib/types';
 import { mediaKey, yearOf } from '$lib/utils';
+import { timed } from '$lib/server/timing';
 
 const POSTER_TTL = 7 * 24 * 60 * 60;
 /** Workers allow six open connections per request; more would only queue. */
@@ -75,5 +76,7 @@ export async function fillMissingPosters(items: readonly MediaSummary[]): Promis
 			}
 		}
 	};
-	await Promise.all(Array.from({ length: Math.min(CONCURRENCY, queue.length) }, worker));
+	await timed('posters', () =>
+		Promise.all(Array.from({ length: Math.min(CONCURRENCY, queue.length) }, worker))
+	);
 }

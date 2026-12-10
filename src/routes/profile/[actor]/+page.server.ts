@@ -1,4 +1,3 @@
-import type { Did } from '@atcute/lexicons';
 import { pickFavoritesList } from '$lib/favorites';
 import { getActorLists, getProfileMediaLists } from '$lib/lists.server';
 import {
@@ -15,6 +14,7 @@ import {
 	type ProfileTab
 } from '$lib/profile';
 import { getProfileReviewsPage } from '$lib/reviews.server';
+import { loadProfileRoute, profileRouteDid } from '$lib/profile-route.server';
 import type { PageServerLoad } from './$types';
 
 const REVIEW_PAGE_SIZE = 30;
@@ -32,9 +32,9 @@ function logged<T>(label: string, fallback: T) {
 	};
 }
 
-export const load: PageServerLoad = async ({ locals, parent, url }) => {
-	const { profile } = await parent();
-	const did = profile.did as Did;
+export const load: PageServerLoad = async ({ locals, params, url }) => {
+	const did = await profileRouteDid(params.actor);
+	const profile = loadProfileRoute(params.actor);
 	const rawTab = url.searchParams.get('tab');
 	const tab: ProfileTab =
 		PROFILE_TABS.includes(rawTab as ProfileTab) && rawTab !== 'diary'
@@ -46,16 +46,26 @@ export const load: PageServerLoad = async ({ locals, parent, url }) => {
 		: 'date';
 	const page = readPage(url.searchParams.get('page'));
 
-	const listRecords = await getActorLists(did).catch(logged('lists', []));
-	const favoritesList = pickFavoritesList(listRecords);
-	const [lists, favorites, stats, films, reviews, watchlist, liked] = await Promise.all([
-		// The favourites list already shows as the favourite four.
-		getProfileMediaLists(
-			profile,
-			listRecords.filter((record) => record !== favoritesList),
-			{ posters: tab === 'lists' }
-		),
-		getProfileFavorites(listRecords).catch(logged('favorites', [])),
+	// Everything starts at once; only the favourites and list cards wait for the lists.
+	const fromLists = getActorLists(did)
+		.catch(logged('lists', []))
+		.then(async (listRecords) => {
+			const favoritesList = pickFavoritesList(listRecords);
+			const [lists, favorites] = await Promise.all([
+				// The favourites list already shows as the favourite four.
+				profile.then((author) =>
+					getProfileMediaLists(
+						author,
+						listRecords.filter((record) => record !== favoritesList),
+						{ posters: tab === 'lists' }
+					)
+				),
+				getProfileFavorites(listRecords).catch(logged('favorites', []))
+			]);
+			return { lists, favorites };
+		});
+	const [{ lists, favorites }, stats, films, reviews, watchlist, liked] = await Promise.all([
+		fromLists,
 		getProfileStats(did).catch(logged('stats', null)),
 		tab === 'films'
 			? getProfileFilms(did, sort, page).catch(logged('films', null))
@@ -73,7 +83,9 @@ export const load: PageServerLoad = async ({ locals, parent, url }) => {
 			: Promise.resolve(null),
 		tab === 'liked'
 			? getProfileLiked(did, page).catch(logged('liked', null))
-			: Promise.resolve(null)
+			: Promise.resolve(null),
+		// A missing profile is a 404, even when its queries were already running.
+		profile
 	]);
 
 	return {

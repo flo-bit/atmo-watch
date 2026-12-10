@@ -8,8 +8,8 @@ export type CommunityPresence = {
 	hasDescendantVideos: boolean;
 };
 
-// Anonymous first-time community content may take up to five minutes to appear.
-// Authenticated catalog loads bypass this hint entirely, including cached negatives.
+// First-time community content may take up to five minutes to appear. Only a
+// viewer who just wrote something reads past this hint (see `$lib/server/fresh`).
 const PRESENCE_TTL = 5 * 60;
 
 export function hasCommunityContent(presence: CommunityPresence) {

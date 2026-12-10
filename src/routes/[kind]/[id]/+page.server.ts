@@ -4,6 +4,8 @@ import { getMediaCommunity } from '$lib/community.server';
 import { loadMediaFriends } from '$lib/media-friends.server';
 import { getMediaPage, TMDBError } from '$lib/tmdb.server';
 import { mediaCanonicalPath, parseMediaRouteKind, parseTmdbId } from '$lib/utils';
+import { wroteRecently } from '$lib/server/fresh';
+import { afterThisTask, timed } from '$lib/server/timing';
 
 function normalizeRegion(value: string | null | undefined) {
 	const region = value?.trim().toUpperCase();
@@ -33,7 +35,14 @@ function getStreamingRegion(url: URL, request: Request) {
 	return null;
 }
 
-export const load: PageServerLoad = async ({ locals, params, request, setHeaders, url }) => {
+export const load: PageServerLoad = async ({
+	cookies,
+	locals,
+	params,
+	request,
+	setHeaders,
+	url
+}) => {
 	const tmdbId = parseTmdbId(params.id);
 	const creativeWorkType = parseMediaRouteKind(params.kind);
 
@@ -43,20 +52,27 @@ export const load: PageServerLoad = async ({ locals, params, request, setHeaders
 
 	try {
 		// Resolve the catalog entry first: nonexistent IDs must not trigger community work.
-		const mediaPage = await getMediaPage(
-			tmdbId,
-			creativeWorkType,
-			getStreamingRegion(url, request)
+		const mediaPage = await timed('tmdb', () =>
+			getMediaPage(tmdbId, creativeWorkType, getStreamingRegion(url, request))
+		);
+		const { submittedVideos, ...community } = await timed('community', () =>
+			getMediaCommunity({
+				tmdbId,
+				creativeWorkType,
+				viewerDid: locals.did,
+				fresh: Boolean(locals.did) && wroteRecently(cookies)
+			})
 		);
 		// Per viewer and not awaited: friends stream in after the rest of the page.
+		// Started only now, and after the response is on its way, so their queries
+		// (over up to 2,500 people) do not hold up the page's own in D1, which runs
+		// one statement at a time.
 		const friends = locals.did
-			? loadMediaFriends(locals.did, locals.client, { tmdbId, creativeWorkType })
+			? timed('friends', async () => {
+					await afterThisTask();
+					return loadMediaFriends(locals.did!, locals.client, { tmdbId, creativeWorkType });
+				})
 			: null;
-		const { submittedVideos, ...community } = await getMediaCommunity({
-			tmdbId,
-			creativeWorkType,
-			viewerDid: locals.did
-		});
 		if (community.hasCommunityContent === false) {
 			setHeaders({ 'X-Robots-Tag': 'noindex, nofollow' });
 		}

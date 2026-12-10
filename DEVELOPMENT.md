@@ -75,6 +75,8 @@ pnpm check
 
 Commit the generated Lexicons and `src/lib/contrail/types/`. There is no remote provider lock or separate API deployment. The embedded client derives its methods and tracked collections from the bundled contract. Public queries are available at `/xrpc/watch.atmo.*`; HTTP mutations are not exposed. Server-side remote functions use in-process notify instead.
 
+`patches/@svelte-atproto__oauth@0.3.0.patch` makes the requests of an isolate share the OAuth client's caches of authorization server metadata and DPoP nonces. The library builds a new OAuth client per request, so without it every signed-in request fetched the server's metadata again (0.1–0.5 s) and the first PDS call of each request was refused once for a nonce. Drop it once the library keeps these caches itself; `src/lib/atproto/session-restore.test.ts` fails without it.
+
 The `patches/@atmo-dev__contrail@0.28.0.patch` retains Watch's fail-closed `FutureCursor` guard. Do not remove it until upstream rejects ahead-of-source cursors; `src/lib/server/contrail/jetstream-cursor.test.ts` covers that regression. The older Worker fetch/CPU fixes are already upstream, and cron error propagation is now app-owned.
 
 ### Validation
@@ -101,6 +103,16 @@ node scripts/bench/pages.ts http://127.0.0.1:5173   # page loads against `pnpm d
 ```
 
 Synthetic accounts use `did:plc:bench…` DIDs. `BENCH_NO_INDEXES=1` measures without Watch's indexes. CPU time in `--direct` mode is the steadiest number on a busy machine.
+
+Every response has a `Server-Timing` header (browser network panel → Timing): `session` (restoring the OAuth session), `db.<method>` (each embedded Contrail call), `tmdb`, `posters`, `follows` and the loaders' main steps, all in ms. Streamed parts (friends) end after the header is sent; when they take over a second they are logged as `[timing] … (streamed)`. To time client-side navigations signed out and signed in:
+
+```sh
+node scripts/bench/signed-in.ts &         # fake session for the bench viewer + mock PDS with its 2,500 follows
+node scripts/bench/navigation.ts http://127.0.0.1:5173
+node scripts/bench/navigation.ts http://127.0.0.1:5173 --cookie "$(cat .wrangler/bench-cookie.txt)"
+```
+
+`navigation.ts` requests each page's `__data.json` as a link click does and prints when the page can render (`first`), when streamed parts arrived (`end`) and the median server steps. Without a cookie it also works against production.
 
 Median time per query for the heaviest account, `main` → with these indexes (2026-12-09, `--direct`): friends' activity over 2,500 follows 1,276 → 49 ms, film page friends over 2,500 follows 408 → 26 ms, profile stats 181 → 18 ms, profile films 144 → 39 ms (page 50 the same), diary 122 → 12 ms (deep page 48 → 9 ms), profile reviews tab 14 → 5 ms. Rating summary with histogram (8 ms), liked (15 ms) and watchlist (15 ms) were already fast. Top rated (≈58 ms, all recent reviews, cached six hours) is unchanged. Wall times through the local D1 proxy are several times higher; local D1 runs one statement at a time, so a page's parallel queries queue.
 
@@ -175,11 +187,13 @@ Media artwork can be curated at `/movie/[id]/edit` or `/tv/[id]/edit`. Access is
 ## Public response caching
 
 - Preview images (`/movie|tv/[id]/og.jpg` and `/profile/[actor]/review/[rkey]/og.jpg`) are rendered once and stored in R2; see [Preview images](#preview-images). The old `og.png` URLs redirect.
-- Public rating summaries, anonymous media review pages, and submitted video lists use a **60-second** Cache API + per-isolate memory cache. Successful empty results are cached; failures are not. Pagination, media types/IDs, and TV seasons have separate keys. Signed-in catalog loads bypass community caches; authenticated review results and hydrated viewer likes never enter the shared cache.
-- Anonymous catalog loads first check `watch.atmo.review.getCommunityPresence`, cached for **five minutes** by media type/numeric ID. This avoids unnecessary enrichment calls for empty titles and loads only relevant review/video branches. TV presence includes season/episode videos; video and season subpages use the same hint. First-time community content can take up to five minutes to appear anonymously, plus ingestion delay. Signed-in loads bypass the hint. Errors fall back to normal enrichment rather than being cached as empty; nonexistent catalog entries fail before community queries.
+- Public rating summaries, media review pages, the home page's recent reviews and submitted video lists use a **60-second** Cache API + per-isolate memory cache, for everyone. Successful empty results are cached; failures are not. Pagination, media types/IDs, and TV seasons have separate keys. Signed-in pages add the viewer's likes of the shown reviews per request with one small query (`watch.atmo.like.getViewerLikes`); they never enter the shared cache. Review lists no longer hydrate everyone's likes (`hydrateLikes`), which also resolved every liker's profile.
+- After a signed-in write reaches the AppView (any `notifyOfUpdate`), the writer gets an HTTP-only `watch_wrote` cookie for five minutes (`src/lib/server/fresh.ts`). While it is set, their catalog and home loads skip the community caches and the presence hint, so they see what they wrote at once. Everyone else sees new community content within a minute (five for a title's first content).
+- Anonymous catalog loads first check `watch.atmo.review.getCommunityPresence`, cached for **five minutes** by media type/numeric ID. This avoids unnecessary enrichment calls for empty titles and loads only relevant review/video branches. TV presence includes season/episode videos; video and season subpages use the same hint. First-time community content can take up to five minutes to appear, plus ingestion delay. Only the writer's own loads bypass the hint (see above). Errors fall back to normal enrichment rather than being cached as empty; nonexistent catalog entries fail before community queries.
 - Healthy homepage results use a **six-hour** cache, including displayed Popfeed ratings; partial/empty results expire after **one minute**. Titles are selected and ordered by ratings from the last 30 days, but displayed scores and counts use all-time summaries. A new rating can take up to six hours to appear on the homepage; underlying TMDB/OMDb data keeps its longer caches.
 
 - `/friends/reviews` and `/api/friends/reviews` read the viewer's follows and send `private, no-store`; they page `listWrittenByActors` with Contrail's keyset cursor, which seeks each person's range of the written-reviews index.
+- The friends sections (title pages, home, `/friends/reviews`) need the viewer's follows: up to 2,500 `app.bsky.graph.follow` records, read from their PDS 100 at a time (about 3 s for 2,500 at 120 ms per request). They are kept per viewer in this isolate's memory and in the D1 table `watch_follows` (created on first write; one row per viewer with the DIDs as JSON). Only a viewer's first visit waits for their PDS (at most 5 s; if that is not enough, the follows read so far are used and the rest is read after the response). Follows older than ten minutes are still used, and read again after the response (`waitUntil`, up to 15 s, including the write); a refresh that fails or gets only part of the list keeps the stored one.
 
 Cache API storage is best-effort and local to each Cloudflare data center. Cache failures fall back to normal generation/fetching. Outside Cloudflare, public JSON caching still uses memory.
 
