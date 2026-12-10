@@ -2,10 +2,21 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ contrailGet: vi.fn() }));
 vi.mock('$lib/contrail-client.server', () => ({ contrail: { get: mocks.contrailGet } }));
+/** What the current request left running after its response (`waitUntil`). */
+const afterResponse = vi.hoisted(() => [] as Promise<unknown>[]);
+vi.mock('$app/server', () => ({
+	getRequestEvent: () => ({
+		locals: {},
+		platform: { context: { waitUntil: (work: Promise<unknown>) => afterResponse.push(work) } }
+	})
+}));
 
 import type { Client } from '@atcute/client';
 import type { Did } from '@atcute/lexicons';
+import { testDb } from '$lib/server/og/testing';
+import { d1FollowsStore } from '$lib/server/follows-store';
 import {
+	FOLLOWS_FRESH_MS,
 	FRIEND_REVIEWS_PAGE_SIZE,
 	MAX_FOLLOWS,
 	clearFollowsCache,
@@ -49,7 +60,16 @@ function followClient(pages: string[][], options: { fail?: boolean; hang?: numbe
 beforeEach(() => {
 	clearFollowsCache();
 	mocks.contrailGet.mockReset();
+	afterResponse.length = 0;
 });
+
+/** Waits for everything the request handed to `waitUntil`, including work started meanwhile. */
+async function responseWorkDone() {
+	for (let settled = 0; settled < afterResponse.length;) {
+		settled = afterResponse.length;
+		await Promise.all(afterResponse);
+	}
+}
 
 describe('getFollowedDids', () => {
 	it('reads every page, drops invalid subjects, duplicates and the viewer, and caches per viewer', async () => {
@@ -74,9 +94,91 @@ describe('getFollowedDids', () => {
 		expect(await getFollowedDids(client, VIEWER)).toHaveLength(MAX_FOLLOWS);
 	});
 
-	it('keeps the follows read so far when time runs out', async () => {
-		const { client } = followClient([['did:plc:a'], ['did:plc:b']], { hang: 1 });
-		expect(await getFollowedDids(client, VIEWER, 50)).toEqual(['did:plc:a']);
+	it('uses the follows read so far when time runs out, and reads the rest after the response', async () => {
+		const store = d1FollowsStore(testDb({ schema: false }).db);
+		const { client, get } = followClient([['did:plc:a'], ['did:plc:b']]);
+		const answer = get.getMockImplementation()!;
+		// Only the page's own read is slow on its second page.
+		get
+			.mockImplementationOnce(answer)
+			.mockImplementationOnce(
+				async (_method, { signal }) =>
+					new Promise((_, reject) =>
+						signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+					)
+			);
+		expect(await getFollowedDids(client, VIEWER, { deadlineMs: 50, store })).toEqual(['did:plc:a']);
+		await responseWorkDone();
+		expect(await store.read(VIEWER)).toMatchObject({ dids: ['did:plc:a', 'did:plc:b'] });
+		expect(await getFollowedDids(client, VIEWER, { store })).toEqual(['did:plc:a', 'did:plc:b']);
+		expect(get).toHaveBeenCalledTimes(4);
+	});
+});
+
+describe('stored follows', () => {
+	it('stores what it read, and later pages use it without asking the PDS', async () => {
+		const store = d1FollowsStore(testDb({ schema: false }).db);
+		expect(await store.read(VIEWER)).toBeNull();
+		const first = followClient([['did:plc:a', 'did:plc:b']]);
+		expect(await getFollowedDids(first.client, VIEWER, { store })).toEqual([
+			'did:plc:a',
+			'did:plc:b'
+		]);
+		await responseWorkDone();
+		expect((await store.read(VIEWER))?.dids).toEqual(['did:plc:a', 'did:plc:b']);
+
+		// Another isolate: nothing in memory, the stored follows are fresh.
+		clearFollowsCache();
+		const second = followClient([['did:plc:c']]);
+		expect(await getFollowedDids(second.client, VIEWER, { store })).toEqual([
+			'did:plc:a',
+			'did:plc:b'
+		]);
+		expect(second.get).not.toHaveBeenCalled();
+	});
+
+	it('uses old follows at once and reads them again after the response', async () => {
+		const store = d1FollowsStore(testDb({ schema: false }).db);
+		await store.write(VIEWER, {
+			dids: ['did:plc:old' as Did],
+			fetchedAt: Date.now() - FOLLOWS_FRESH_MS - 1
+		});
+		const { client, get } = followClient([['did:plc:new']]);
+		expect(await getFollowedDids(client, VIEWER, { store })).toEqual(['did:plc:old']);
+		// One waitUntil covers reading them again and storing them.
+		expect(afterResponse).toHaveLength(1);
+		await responseWorkDone();
+		expect((await store.read(VIEWER))?.dids).toEqual(['did:plc:new']);
+		expect(await getFollowedDids(client, VIEWER, { store })).toEqual(['did:plc:new']);
+		expect(get).toHaveBeenCalledTimes(1);
+	});
+
+	it('keeps the stored list when reading it again fails', async () => {
+		const store = d1FollowsStore(testDb({ schema: false }).db);
+		const old = ['did:plc:a', 'did:plc:b', 'did:plc:c'] as Did[];
+		await store.write(VIEWER, { dids: old, fetchedAt: Date.now() - FOLLOWS_FRESH_MS - 1 });
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		// The second page fails.
+		const { client, get } = followClient([['did:plc:a'], ['did:plc:b']]);
+		get.mockImplementationOnce(async () => ({
+			ok: true,
+			status: 200,
+			data: { records: [{ value: { subject: 'did:plc:a' } }], cursor: '1' }
+		}));
+		get.mockImplementationOnce(async () => {
+			throw new Error('PDS down');
+		});
+		expect(await getFollowedDids(client, VIEWER, { store })).toEqual(old);
+		await responseWorkDone();
+		expect(get).toHaveBeenCalledTimes(2);
+		expect((await store.read(VIEWER))?.dids).toEqual(old);
+	});
+
+	it('never replaces stored follows with older ones', async () => {
+		const store = d1FollowsStore(testDb({ schema: false }).db);
+		await store.write(VIEWER, { dids: ['did:plc:new' as Did], fetchedAt: 2_000 });
+		await store.write(VIEWER, { dids: ['did:plc:old' as Did], fetchedAt: 1_000 });
+		expect(await store.read(VIEWER)).toEqual({ dids: ['did:plc:new'], fetchedAt: 2_000 });
 	});
 });
 
