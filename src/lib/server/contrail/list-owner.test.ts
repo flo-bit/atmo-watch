@@ -302,7 +302,8 @@ describe('a list read through Contrail', () => {
 			.bind(...statement.bindings)
 			.all<{ detail: string }>();
 		const details = plan.results.map((row) => row.detail).join('\n');
-		expect(details).toMatch(/SEARCH li USING COVERING INDEX idx_watch_listItem_did_media/);
+		// Node's SQLite treats the expression index as covering; D1's (3.47) does not.
+		expect(details).toMatch(/SEARCH li USING (COVERING )?INDEX idx_watch_listItem_did_media/);
 		expect(details).not.toMatch(/SCAN li\b/);
 	});
 });
@@ -440,6 +441,17 @@ describe('a HEAD request', () => {
 		expect(response.status).toBe(200);
 		expect(new URL(sent[0].url).searchParams.get('actor')).toBe(ALICE);
 		expect(sent[0].method).toBe('HEAD');
+	});
+});
+
+describe('the config the guard relies on', () => {
+	it('has no labelers and no groups of items', () => {
+		// The guard hydrates items itself, without labels, as one flat array.
+		expect(config.labels).toBeUndefined();
+		expect(config.collections.list.relations?.items).toEqual({
+			collection: 'listItem',
+			field: 'listUri'
+		});
 	});
 });
 

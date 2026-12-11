@@ -137,8 +137,14 @@ async function lists(
  * `hydrate` of them, newest first as Contrail hydrates. Items backfilled
  * together share a `time_us`; among those the newest record key comes first,
  * the order Contrail's own hydration gives them (the order they were fetched).
- * Read through `idx_watch_listItem_did_media`, which covers all but the
- * records themselves. Watch configures no labelers, so items need no labels.
+ *
+ * Each list's items are found through `idx_watch_listItem_did_media`
+ * (`did`, `listUri`). Newer SQLite answers the count from the index alone;
+ * D1's SQLite (3.47) also reads each item's row. Only the hydrated records are
+ * returned.
+ *
+ * Contrail would label the items it hydrates. Watch configures no labelers,
+ * and the `items` relation has no `groupBy`; the tests check both.
  */
 async function ownItems(db: Database, lists: FormattedRecord[], hydrate: number) {
 	const result = new Map<string, { total: number; items: FormattedRecord[] }>();
@@ -148,7 +154,9 @@ async function ownItems(db: Database, lists: FormattedRecord[], hydrate: number)
 	const listUri = getDialect(db).jsonExtract('li.record', 'listUri');
 	const rows = await db
 		.prepare(
-			// The lists go in as one JSON array, under D1's bound-parameter limit.
+			// SQLite (D1) only: `json_each` and JSON paths. The `listUri` expression
+			// comes from the dialect to match the index expression exactly. The
+			// lists go in as one JSON array, under D1's bound-parameter limit.
 			`WITH lists AS (
 			   SELECT json_extract(value, '$[0]') AS uri, json_extract(value, '$[1]') AS did
 			     FROM json_each(?)

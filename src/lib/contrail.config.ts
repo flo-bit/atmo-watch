@@ -150,6 +150,9 @@ export const config: ContrailConfig = {
 				createdAt: { type: 'range' }
 			},
 			relations: {
+				// Matched by `listUri` alone, so other accounts' items would count:
+				// `server/contrail/list-owner.ts` keeps only the owner's items, and
+				// relies on this relation having no `groupBy` and on no `labels`.
 				items: {
 					collection: 'listItem',
 					field: 'listUri'
