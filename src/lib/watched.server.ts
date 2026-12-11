@@ -58,7 +58,7 @@ async function getListMedia(did: Did) {
 		watchlist: unique(
 			watchlist.flatMap((item) => {
 				const media = listItemToMedia(item);
-				return media?.poster && media.title ? [media] : [];
+				return media?.title ? [media] : [];
 			})
 		)
 	};
