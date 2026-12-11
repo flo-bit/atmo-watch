@@ -30,8 +30,13 @@ export async function withOwnListItems(
 	db: Database,
 	next: (request: Request) => Promise<Response>
 ): Promise<Response> {
-	if (request.method !== 'GET') return next(request);
 	const url = new URL(request.url);
+	// Contrail's router decodes the path, so `list%2ElistRecords` would reach the
+	// method without matching below. No method name contains '%'.
+	if (url.pathname.includes('%')) {
+		return Response.json({ error: 'InvalidRequest', message: 'Invalid method' }, { status: 400 });
+	}
+	if (request.method !== 'GET' && request.method !== 'HEAD') return next(request);
 	switch (url.pathname) {
 		case '/xrpc/watch.atmo.list.listRecords':
 			return lists(request, url, db, next, 'page');

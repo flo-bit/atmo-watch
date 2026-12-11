@@ -382,6 +382,46 @@ describe("a list's items read through Contrail", () => {
 	});
 });
 
+describe('a method name with percent-encoding', () => {
+	const encoded = [
+		`watch.atmo.list%2ElistRecords?actor=${ALICE}&hydrateItems=10`,
+		`watch.atmo.%6Cist.listRecords?actor=${ALICE}&hydrateItems=10`,
+		`watch.atmo.list.get%52ecord?uri=${encodeURIComponent(FAVORITES)}&hydrateItems=10`,
+		`watch.atmo.listItem.listRecord%73?listUri=${encodeURIComponent(FAVORITES)}`
+	];
+
+	it.each(encoded)('is refused, as Contrail would answer it uncorrected: %s', async (path) => {
+		const url = `https://atmo.watch/xrpc/${path}`;
+		// Contrail's router decodes the path and serves the method, Mallory's items included.
+		const direct = await handle(new Request(url), db);
+		expect(direct.status).toBe(200);
+		expect(JSON.stringify(await direct.json())).toContain(MALLORY);
+
+		const next = vi.fn((request: Request) => handle(request, db));
+		const response = await withOwnListItems(new Request(url), db, next);
+		expect(response.status).toBe(400);
+		expect(next).not.toHaveBeenCalled();
+	});
+});
+
+describe('a HEAD request', () => {
+	it('is read like a GET', async () => {
+		const sent: Request[] = [];
+		const next = async (request: Request) => {
+			sent.push(request);
+			return new Response(null, { status: 200 });
+		};
+		const request = new Request(
+			`https://atmo.watch/xrpc/watch.atmo.listItem.listRecords?listUri=${encodeURIComponent(FAVORITES)}`,
+			{ method: 'HEAD' }
+		);
+		const response = await withOwnListItems(request, db, next);
+		expect(response.status).toBe(200);
+		expect(new URL(sent[0].url).searchParams.get('actor')).toBe(ALICE);
+		expect(sent[0].method).toBe('HEAD');
+	});
+});
+
 describe('uriOwner', () => {
 	it('reads the DID of an at-URI', () => {
 		expect(uriOwner(FAVORITES)).toBe(ALICE);
