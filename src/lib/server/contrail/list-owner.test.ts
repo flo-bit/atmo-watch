@@ -371,6 +371,27 @@ describe("a list's items read through Contrail", () => {
 		expect(one.body).not.toHaveProperty('list');
 	});
 
+	it('are by anyone asked for when the listUri is empty, as Contrail ignores it', async () => {
+		const { body } = await get('watch.atmo.listItem.listRecords', {
+			listUri: '',
+			actor: MALLORY,
+			limit: '5'
+		});
+		expect(body.records).toHaveLength(5);
+		expect(dids(body.records)).toEqual([MALLORY]);
+	});
+
+	it('pass on an answer that is not a page as it came', async () => {
+		const request = new Request(
+			`https://atmo.watch/xrpc/watch.atmo.listItem.listRecords?listUri=${encodeURIComponent(FAVORITES)}`
+		);
+		const response = await withOwnListItems(request, db, async () =>
+			Response.json({ error: 'Busy' }, { headers: { 'x-answer': 'contrail' } })
+		);
+		expect(response.headers.get('x-answer')).toBe('contrail');
+		expect(await response.json()).toEqual({ error: 'Busy' });
+	});
+
 	it('are left alone where no list is asked about', async () => {
 		const request = new Request(
 			`https://atmo.watch/xrpc/watch.atmo.listItem.listRecords?actor=${MALLORY}&limit=5`

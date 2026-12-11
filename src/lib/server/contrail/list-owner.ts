@@ -68,18 +68,28 @@ function hydrateLimit(value: string | null) {
 	return Number.isNaN(limit) || limit <= 0 ? 0 : Math.min(limit, MAX_HYDRATE);
 }
 
-async function readRecords(response: Response, shape: Shape) {
-	if (!response.ok) return undefined;
+/**
+ * The records of an answer to correct, or the answer to pass on as it is: an
+ * error, or a body that is not a page or record. The body is read once.
+ */
+async function readRecords(
+	response: Response,
+	shape: Shape
+): Promise<{ body: object; records: FormattedRecord[] } | { unchanged: Response }> {
+	if (!response.ok) return { unchanged: response };
+	const text = await response.text();
 	let body: unknown;
 	try {
-		body = await response.clone().json();
+		body = JSON.parse(text);
 	} catch {
-		return undefined;
+		body = undefined;
 	}
-	if (!body || typeof body !== 'object') return undefined;
-	if (shape === 'record') return { body, records: [body as FormattedRecord] };
-	const records = (body as Body).records;
-	return Array.isArray(records) ? { body: body as Body, records } : undefined;
+	if (body && typeof body === 'object') {
+		if (shape === 'record') return { body, records: [body as FormattedRecord] };
+		const records = (body as Body).records;
+		if (Array.isArray(records)) return { body, records };
+	}
+	return { unchanged: new Response(text || null, response) };
 }
 
 function respond(body: unknown, response: Response) {
@@ -102,7 +112,7 @@ async function lists(
 
 	const response = await next(new Request(url, request));
 	const read = await readRecords(response, shape);
-	if (!read) return response;
+	if ('unchanged' in read) return read.unchanged;
 
 	const own = await ownItems(db, read.records, hydrate);
 	for (const record of read.records) {
@@ -181,7 +191,8 @@ async function items(
 	next: (request: Request) => Promise<Response>,
 	shape: Shape
 ) {
-	const listUri = shape === 'page' ? url.searchParams.get('listUri') : null;
+	// Contrail ignores an empty filter, so an empty `listUri` asks about no list.
+	const listUri = (shape === 'page' && url.searchParams.get('listUri')) || null;
 	const hydrateList = ['true', '1'].includes(url.searchParams.get('hydrateList') ?? '');
 	if (listUri === null && !hydrateList) return next(request);
 
@@ -198,7 +209,7 @@ async function items(
 
 	const response = await next(new Request(url, request));
 	const read = await readRecords(response, shape);
-	if (!read) return response;
+	if ('unchanged' in read) return read.unchanged;
 
 	for (const record of read.records) {
 		const list = record.list as { did?: unknown } | undefined;
