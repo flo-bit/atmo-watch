@@ -1,14 +1,20 @@
+import {
+	reviewFromRecord,
+	type MediaSummary,
+	type ReviewCardModel,
+	type WatchActor
+} from '@atmo-dev/kit/watch-data';
 import type { Client } from '@atcute/client';
 import type { Did } from '@atcute/lexicons';
 import { contrail } from '$lib/contrail-client.server';
 import { getCachedActorProfile } from '$lib/profiles.server';
 import { getProfileStats, getProfileWatchlist, toMedia } from '$lib/profile.server';
-import { getReviewAuthor, toReview, withViewerLikes } from '$lib/reviews.server';
+import { getReviewAuthor, withViewerLikes } from '$lib/reviews.server';
 import { fillMissingPosters } from '$lib/tmdb-posters.server';
 import { getRequestEvent } from '$app/server';
 import { d1FollowsStore, type FollowsStore, type StoredFollows } from '$lib/server/follows-store';
 import { timed } from '$lib/server/timing';
-import type { ActorSummary, MediaSummary, ReviewCardModel, ReviewFeedPage } from '$lib/types';
+import type { ReviewFeedPage } from '$lib/types';
 
 /** Newest follows first; enough for anyone but very large accounts. */
 export const MAX_FOLLOWS = 2_500;
@@ -29,7 +35,7 @@ const DID_PATTERN = /^did:[a-z]+:[a-zA-Z0-9._:%-]{1,2048}$/;
 
 export type FriendActivity = {
 	uri: string;
-	author: ActorSummary;
+	author: WatchActor;
 	media: MediaSummary;
 	watchedAt: string;
 	rating?: number;
@@ -239,9 +245,9 @@ export async function getFriendReviewsPage(
 	const profiles = response.data.profiles ?? [];
 	const reviews = response.data.records.flatMap((record) => {
 		const author = getReviewAuthor(record.did, profiles);
-		const review = toReview(record, author.handle);
+		const review = reviewFromRecord(record, author);
 		if (!review?.text.trim()) return [];
-		return [{ ...review, author, viewerLikeUri: null }];
+		return [{ ...review, viewerLikeUri: null }];
 	});
 	const [withLikes] = await Promise.all([
 		withViewerLikes(reviews, viewer),

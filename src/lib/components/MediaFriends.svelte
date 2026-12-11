@@ -1,11 +1,11 @@
 <script lang="ts">
-	import { handleLabel } from '$lib/handles';
+	import { handleLabel } from '@atmo-dev/kit/watch-data';
 	import { resolve } from '$app/paths';
 	import { isCanonicalResourceUri, parseCanonicalResourceUri } from '@atcute/lexicons';
 	import type { MediaFriend } from '$lib/media-friends.server';
 	import Avatar from './Avatar.svelte';
 	import HorizontalScroller from './HorizontalScroller.svelte';
-	import Rating from './Rating.svelte';
+	import { Rating } from '@atmo-dev/kit/watch';
 
 	let { friends }: { friends: MediaFriend[] } = $props();
 

@@ -1,19 +1,19 @@
 <script lang="ts">
-	import { handleLabel } from '$lib/handles';
+	import { handleLabel, mediaKey } from '@atmo-dev/kit/watch-data';
 	import { resolve } from '$app/paths';
 	import { Button, UserProfile } from '@atmo-dev/kit';
 	import Container from '$lib/components/Container.svelte';
 	import DefaultOpenGraphImage from '$lib/components/DefaultOpenGraphImage.svelte';
 	import FavoriteFilms from '$lib/components/FavoriteFilms.svelte';
-	import ItemCard from '$lib/components/ItemCard.svelte';
-	import ListCard from '$lib/components/ListCard.svelte';
+	import { ListCard, PosterCard, Rating, ReviewCard } from '@atmo-dev/kit/watch';
+	import { links, likes } from '$lib/watch-cards';
+	import PosterActions from '$lib/components/PosterActions.svelte';
+	import { loginDialog } from '$lib/login.svelte';
 	import ProfileCoverPicker from '$lib/components/ProfileCoverPicker.svelte';
-	import Rating from '$lib/components/Rating.svelte';
-	import Review from '$lib/components/Review.svelte';
 	import type { ProfileFilmSort, ProfileTab } from '$lib/profile';
 	import type { ReviewFeedPage } from '$lib/types';
 	import { horizontalWheel } from '$lib/horizontal-wheel';
-	import { cn, mediaKey } from '$lib/utils';
+	import { cn } from '$lib/utils';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -248,7 +248,11 @@
 					<div class="mt-4 grid grid-cols-3 gap-x-3 gap-y-5 sm:grid-cols-5 sm:gap-x-4">
 						{#each data.films.films as film (mediaKey(film))}
 							<div>
-								<ItemCard item={film} showTitle={false} />
+								<PosterCard item={film} showTitle={false} {links}>
+									{#snippet actions(card, item)}
+										<PosterActions {item} overlayClass="aspect-2/3">{@render card()}</PosterActions>
+									{/snippet}
+								</PosterCard>
 								{#if film.rating}
 									<div class="mt-1.5 flex justify-center">
 										<Rating rating={film.rating} size="size-3" />
@@ -267,7 +271,18 @@
 				{#if reviews.length > 0}
 					<div class="mt-6 flex flex-col gap-4 text-sm text-white">
 						{#each reviews as review (review.uri)}
-							<Review {review} viewerDid={data.did} class="px-0 sm:px-0" />
+							<ReviewCard
+								{review}
+								viewerDid={data.did}
+								class="px-0 sm:px-0"
+								{links}
+								{likes}
+								onsignin={loginDialog.show}
+							>
+								{#snippet posterActions(poster, media)}
+									<PosterActions item={media} variant="more">{@render poster()}</PosterActions>
+								{/snippet}
+							</ReviewCard>
 						{/each}
 					</div>
 					{#if reviewCursor || loadError}
@@ -296,7 +311,11 @@
 				{#if data.watchlist && (data.watchlist.items.length > 0 || data.page > 1)}
 					<div class="mt-6 grid grid-cols-3 gap-x-3 gap-y-5 sm:grid-cols-5 sm:gap-x-4">
 						{#each data.watchlist.items as item (mediaKey(item))}
-							<ItemCard {item} showTitle={false} />
+							<PosterCard {item} showTitle={false} {links}>
+								{#snippet actions(card, item)}
+									<PosterActions {item} overlayClass="aspect-2/3">{@render card()}</PosterActions>
+								{/snippet}
+							</PosterCard>
 						{/each}
 					</div>
 					{@render pager(data.watchlist.hasMore)}
@@ -309,7 +328,11 @@
 				{#if data.liked && (data.liked.items.length > 0 || data.page > 1)}
 					<div class="mt-6 grid grid-cols-3 gap-x-3 gap-y-5 sm:grid-cols-5 sm:gap-x-4">
 						{#each data.liked.items as item (mediaKey(item))}
-							<ItemCard {item} showTitle={false} />
+							<PosterCard {item} showTitle={false} {links}>
+								{#snippet actions(card, item)}
+									<PosterActions {item} overlayClass="aspect-2/3">{@render card()}</PosterActions>
+								{/snippet}
+							</PosterCard>
 						{/each}
 					</div>
 					{@render pager(data.liked.hasMore)}
@@ -322,7 +345,7 @@
 				{#if data.lists.length > 0}
 					<div class="mt-6 grid grid-cols-1 gap-x-4 gap-y-7 sm:grid-cols-2">
 						{#each data.lists as list (list.uri)}
-							<ListCard {list} />
+							<ListCard {list} {links} />
 						{/each}
 					</div>
 				{:else}

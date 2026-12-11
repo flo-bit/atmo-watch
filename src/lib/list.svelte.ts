@@ -1,4 +1,4 @@
-import type { MediaSummary } from './types';
+import type { MediaSummary } from '@atmo-dev/kit/watch-data';
 
 export const createListDialog: {
 	open: boolean;

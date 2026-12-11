@@ -8,7 +8,7 @@ import {
 	rankMix,
 	type MixSource
 } from './mix';
-import type { MediaSummary, SupportedCreativeWorkType } from './types';
+import type { MediaSummary, SupportedCreativeWorkType } from '@atmo-dev/kit/watch-data';
 
 function media(
 	tmdbId: number,

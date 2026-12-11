@@ -3,7 +3,7 @@ import type { PageServerLoad } from './$types';
 import { getMediaCommunity } from '$lib/community.server';
 import { loadMediaFriends } from '$lib/media-friends.server';
 import { getMediaPage, TMDBError } from '$lib/tmdb.server';
-import { mediaCanonicalPath, parseMediaRouteKind, parseTmdbId } from '$lib/utils';
+import { mediaCanonicalPath, parseMediaRouteKind, parseTmdbId } from '@atmo-dev/kit/watch-data';
 import { wroteRecently } from '$lib/server/fresh';
 import { afterThisTask, timed } from '$lib/server/timing';
 

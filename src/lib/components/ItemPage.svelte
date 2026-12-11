@@ -1,5 +1,13 @@
 <script lang="ts">
-	import { handleLabel } from '$lib/handles';
+	import {
+		backdropUrl,
+		handleLabel,
+		posterUrl,
+		type ReviewCardModel,
+		slugify,
+		tmdbProfileUrl,
+		toMediaRouteKind
+	} from '@atmo-dev/kit/watch-data';
 	import { resolve } from '$app/paths';
 	import { Modal, Icon } from '@atmo-dev/kit';
 	import { Plus, ChevronDown } from '@sketchyicons/svelte';
@@ -8,27 +16,25 @@
 	import BackdropGallery from './BackdropGallery.svelte';
 	import Container from './Container.svelte';
 	import HorizontalScroller from './HorizontalScroller.svelte';
-	import ItemCard from './ItemCard.svelte';
-	import ItemsGrid from './ItemsGrid.svelte';
+	import { PosterCard, PosterGrid, ReviewCard } from '@atmo-dev/kit/watch';
+	import { links, likes } from '$lib/watch-cards';
+	import PosterActions from './PosterActions.svelte';
 	import MediaActions from './MediaActions.svelte';
 	import MediaFriends from './MediaFriends.svelte';
 	import MediaHero from './MediaHero.svelte';
 	import MediaRatings from './MediaRatings.svelte';
-	import Review from './Review.svelte';
 	import TvScheduleCard from './TvScheduleCard.svelte';
 	import TvSeasons from './TvSeasons.svelte';
 	import VideoGallery from './VideoGallery.svelte';
-	import { backdropUrl, posterUrl, profileUrl } from '$lib/images';
 	import { loadMediaListState, type MediaListState } from '$lib/list-write.remote';
 	import { loginDialog } from '$lib/login.svelte';
 	import { mixSearch } from '$lib/mix';
 	import { posterStates } from '$lib/poster-state.svelte';
-	import { slugify, toMediaRouteKind } from '$lib/utils';
 	import { videoDialog } from '$lib/video.svelte';
 	import type { MediaFriends as MediaFriendsData } from '$lib/media-friends.server';
 	import type { MediaRatingSummary } from '$lib/reviews.server';
 	import type { getMediaPage } from '$lib/tmdb.server';
-	import type { ReviewCardModel, ReviewFeedPage } from '$lib/types';
+	import type { ReviewFeedPage } from '$lib/types';
 
 	type ItemPageData = Awaited<ReturnType<typeof getMediaPage>> & {
 		did: string | null;
@@ -408,26 +414,32 @@
 					{#if writtenReviews.length > 0}
 						<HorizontalScroller class="mt-4 items-stretch gap-3 pb-3 lg:hidden" label="Reviews">
 							{#each writtenReviews as review (review.uri)}
-								<Review
+								<ReviewCard
 									{review}
 									viewerDid={data.did}
 									showItem={false}
 									compact={true}
-									onOpen={() => showFullReview(review)}
+									onopen={() => showFullReview(review)}
 									class="w-[82vw] max-w-sm shrink-0 snap-start rounded-xl border border-white/10 bg-black/25 backdrop-blur-xl"
+									{links}
+									{likes}
+									onsignin={loginDialog.show}
 								/>
 							{/each}
 						</HorizontalScroller>
 					{/if}
 					<div class="mt-4 hidden grid-cols-3 items-stretch gap-3 lg:grid">
 						{#each displayedReviews as review (review.uri)}
-							<Review
+							<ReviewCard
 								{review}
 								viewerDid={data.did}
 								showItem={false}
 								compact={true}
-								onOpen={() => showFullReview(review)}
+								onopen={() => showFullReview(review)}
 								class="rounded-xl border border-white/10 bg-black/25 backdrop-blur-xl"
+								{links}
+								{likes}
+								onsignin={loginDialog.show}
 							/>
 						{/each}
 					</div>
@@ -510,12 +522,20 @@
 					<HorizontalScroller class="mt-4 gap-3 pb-3 lg:hidden" label="Similar titles">
 						{#each data.recommendations as item (`${item.creativeWorkType}:${item.tmdbId}`)}
 							<div class="w-32 shrink-0 snap-start sm:w-36">
-								<ItemCard {item} nofollow />
+								<PosterCard {item} nofollow {links}>
+									{#snippet actions(card, item)}
+										<PosterActions {item} overlayClass="aspect-2/3">{@render card()}</PosterActions>
+									{/snippet}
+								</PosterCard>
 							</div>
 						{/each}
 					</HorizontalScroller>
 					<div class="hidden lg:block">
-						<ItemsGrid items={desktopRecommendations} class="mt-4" nofollow />
+						<PosterGrid items={desktopRecommendations} nofollow {links}>
+							{#snippet actions(card, item)}
+								<PosterActions {item} overlayClass="aspect-2/3">{@render card()}</PosterActions>
+							{/snippet}
+						</PosterGrid>
 					</div>
 
 					{#if !showAllRecommendations && data.recommendations.length > 5}
@@ -547,7 +567,7 @@
 								class={`flex w-24 min-w-0 shrink-0 snap-start flex-col items-center gap-1.5 transition-opacity hover:opacity-75 sm:w-28 lg:w-auto ${showAllCast || index < 5 ? 'lg:flex' : 'lg:hidden'}`}
 							>
 								<Avatar
-									src={profileUrl(castMember.profile_path, 'h632')}
+									src={tmdbProfileUrl(castMember.profile_path, 'h632')}
 									alt={castMember.name}
 									shape="rounded"
 									class="aspect-4/5 w-full"
@@ -590,12 +610,14 @@
 		class="max-w-lg p-5 sm:p-5 dark:bg-base-950 [&_h2]:text-sm"
 	>
 		<div class="pr-7">
-			<Review
+			<ReviewCard
 				review={selectedReview}
 				viewerDid={data.did}
 				showItem={false}
 				revealSpoilers={true}
-				class="py-0"
+				{links}
+				{likes}
+				onsignin={loginDialog.show}
 			/>
 		</div>
 	</Modal>

@@ -2,7 +2,7 @@ import { error } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
 import { getTvSeasonPage, TMDBError } from '$lib/tmdb.server';
 import { getCommunityPresence } from '$lib/community-presence.server';
-import { parseMediaRouteKind, parseTmdbId } from '$lib/utils';
+import { parseMediaRouteKind, parseTmdbId } from '@atmo-dev/kit/watch-data';
 import { getSubmittedVideos } from '$lib/videos.server';
 import { wroteRecently } from '$lib/server/fresh';
 

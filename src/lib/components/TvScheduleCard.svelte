@@ -1,11 +1,10 @@
 <script lang="ts">
+	import { slugify, stillUrl } from '@atmo-dev/kit/watch-data';
 	import { resolve } from '$app/paths';
 	import { Icon } from '@atmo-dev/kit';
 	import { ChevronRight } from '@sketchyicons/svelte';
 	import { formatCalendarDate, relativeCalendarDate } from '$lib/dates';
-	import { stillUrl } from '$lib/images';
 	import type { MediaDetails, TvEpisodeSummary } from '$lib/types';
-	import { slugify } from '$lib/utils';
 
 	let {
 		item,

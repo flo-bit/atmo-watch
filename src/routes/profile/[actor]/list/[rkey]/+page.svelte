@@ -1,10 +1,12 @@
 <script lang="ts">
-	import { handleLabel } from '$lib/handles';
+	import { handleLabel } from '@atmo-dev/kit/watch-data';
 	import { resolve } from '$app/paths';
 	import Avatar from '$lib/components/Avatar.svelte';
 	import Container from '$lib/components/Container.svelte';
 	import DefaultOpenGraphImage from '$lib/components/DefaultOpenGraphImage.svelte';
-	import ItemCard from '$lib/components/ItemCard.svelte';
+	import { PosterCard } from '@atmo-dev/kit/watch';
+	import { links } from '$lib/watch-cards';
+	import PosterActions from '$lib/components/PosterActions.svelte';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -63,7 +65,11 @@
 		{#if data.items.length > 0}
 			<div class="mt-10 grid grid-cols-3 gap-x-4 gap-y-8 sm:grid-cols-4 lg:grid-cols-5">
 				{#each data.items as item, index (`${item.creativeWorkType}:${item.tmdbId}:${index}`)}
-					<ItemCard {item} />
+					<PosterCard {item} {links}>
+						{#snippet actions(card, item)}
+							<PosterActions {item} overlayClass="aspect-2/3">{@render card()}</PosterActions>
+						{/snippet}
+					</PosterCard>
 				{/each}
 			</div>
 

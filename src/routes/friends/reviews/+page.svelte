@@ -2,10 +2,13 @@
 	import { resolve } from '$app/paths';
 	import { Button } from '@atmo-dev/kit';
 	import Container from '$lib/components/Container.svelte';
-	import Review from '$lib/components/Review.svelte';
+	import { ReviewCard } from '@atmo-dev/kit/watch';
+	import { links, likes } from '$lib/watch-cards';
+	import PosterActions from '$lib/components/PosterActions.svelte';
 	import { loginDialog } from '$lib/login.svelte';
 	import type { FriendReviewsPage } from '$lib/home-signed-in.server';
-	import type { ReviewCardModel, ReviewFeedPage } from '$lib/types';
+	import type { ReviewCardModel } from '@atmo-dev/kit/watch-data';
+	import type { ReviewFeedPage } from '$lib/types';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -67,7 +70,18 @@
 				{#if first.reviews.length > 0}
 					<div class="mt-8 flex flex-col gap-4 text-sm">
 						{#each [...first.reviews, ...more] as review (review.uri)}
-							<Review {review} viewerDid={data.did} class="px-0 sm:px-0" />
+							<ReviewCard
+								{review}
+								viewerDid={data.did}
+								class="px-0 sm:px-0"
+								{links}
+								{likes}
+								onsignin={loginDialog.show}
+							>
+								{#snippet posterActions(poster, media)}
+									<PosterActions item={media} variant="more">{@render poster()}</PosterActions>
+								{/snippet}
+							</ReviewCard>
 						{/each}
 					</div>
 					{#if cursor === undefined ? first.cursor : cursor}

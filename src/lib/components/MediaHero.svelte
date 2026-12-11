@@ -1,8 +1,14 @@
 <script lang="ts">
+	import {
+		backdropUrl,
+		logoUrl,
+		type MediaImage,
+		posterUrl,
+		stillUrl
+	} from '@atmo-dev/kit/watch-data';
 	import type { Snippet } from 'svelte';
 	import type { ResolvedPathname } from '$app/types';
-	import type { MediaImage, MediaLogo } from '$lib/types';
-	import { backdropUrl, logoUrl, posterUrl, stillUrl } from '$lib/images';
+	import type { MediaLogo } from '$lib/types';
 
 	let {
 		title,

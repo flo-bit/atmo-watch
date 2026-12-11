@@ -1,13 +1,13 @@
 <script lang="ts">
+	import { type MediaSummary, posterUrl } from '@atmo-dev/kit/watch-data';
 	import { resolve } from '$app/paths';
 	import { Button, Icon } from '@atmo-dev/kit';
 	import { Clock, Eye, Heart, Plus } from '@sketchyicons/svelte';
 	import ActionToggle from './ActionToggle.svelte';
 	import AddToListMenu from './AddToListMenu.svelte';
-	import RatingInput from './RatingInput.svelte';
+	import { RatingInput } from '@atmo-dev/kit/watch';
 	import TrailerDialog from './TrailerDialog.svelte';
 	import { localToday } from '$lib/diary';
-	import { posterUrl } from '$lib/images';
 	import {
 		setLikedStatus,
 		setWatchedStatus,
@@ -17,7 +17,6 @@
 	import { loginDialog } from '$lib/login.svelte';
 	import { reviewDialog } from '$lib/review.svelte';
 	import { rateMedia } from '$lib/review-write.remote';
-	import type { MediaSummary } from '$lib/types';
 
 	type Toggle = 'watched' | 'liked' | 'watchlisted';
 

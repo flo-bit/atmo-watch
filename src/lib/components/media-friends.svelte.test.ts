@@ -1,8 +1,8 @@
 import { page } from 'vitest/browser';
 import { expect, it } from 'vitest';
 import { render } from 'vitest-browser-svelte';
+import { RatingSummary } from '@atmo-dev/kit/watch';
 import MediaFriends from './MediaFriends.svelte';
-import RatingSummary from './RatingSummary.svelte';
 import '../../routes/layout.css';
 
 it('shows stars for rated friends and a word for the others', async () => {

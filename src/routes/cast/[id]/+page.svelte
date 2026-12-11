@@ -4,8 +4,10 @@
 	import Avatar from '$lib/components/Avatar.svelte';
 	import Container from '$lib/components/Container.svelte';
 	import DefaultOpenGraphImage from '$lib/components/DefaultOpenGraphImage.svelte';
-	import ItemsGrid from '$lib/components/ItemsGrid.svelte';
-	import { profileUrl } from '$lib/images';
+	import { PosterGrid } from '@atmo-dev/kit/watch';
+	import { links } from '$lib/watch-cards';
+	import PosterActions from '$lib/components/PosterActions.svelte';
+	import { tmdbProfileUrl } from '@atmo-dev/kit/watch-data';
 
 	let { data }: { data: PageData } = $props();
 	let showFullBiography = $state(false);
@@ -36,7 +38,7 @@
 	<meta property="og:title" content={`${data.personDetails.name} | skywatched`} />
 	<meta property="og:description" content={description} />
 	{#if data.personDetails.profile_path}
-		<meta property="og:image" content={profileUrl(data.personDetails.profile_path, 'h632')} />
+		<meta property="og:image" content={tmdbProfileUrl(data.personDetails.profile_path, 'h632')} />
 	{/if}
 </svelte:head>
 
@@ -47,7 +49,7 @@
 <Container class="relative z-10 pt-4 pb-8">
 	<div class="flex items-center gap-4 px-4 pt-8">
 		<Avatar
-			src={profileUrl(data.personDetails.profile_path, 'h632')}
+			src={tmdbProfileUrl(data.personDetails.profile_path, 'h632')}
 			alt={data.personDetails.name}
 			shape="rounded"
 			class="aspect-4/5 w-36 shrink-0 sm:w-44"
@@ -84,7 +86,11 @@
 		{#if data.combinedCredits.length > 0}
 			<section class="mb-4 max-w-2xl">
 				<h2 class="mb-2 text-lg font-semibold">appearing in</h2>
-				<ItemsGrid items={data.combinedCredits} nofollow />
+				<PosterGrid items={data.combinedCredits} nofollow {links}>
+					{#snippet actions(card, item)}
+						<PosterActions {item} overlayClass="aspect-2/3">{@render card()}</PosterActions>
+					{/snippet}
+				</PosterGrid>
 			</section>
 		{/if}
 	</div>

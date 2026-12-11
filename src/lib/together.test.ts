@@ -6,7 +6,7 @@ import {
 	togetherSearch,
 	TOGETHER_MAX_PEOPLE
 } from './together';
-import type { MediaSummary } from './types';
+import type { MediaSummary } from '@atmo-dev/kit/watch-data';
 
 const media = (tmdbId: number, creativeWorkType: 'movie' | 'tv_show' = 'movie'): MediaSummary => ({
 	tmdbId,

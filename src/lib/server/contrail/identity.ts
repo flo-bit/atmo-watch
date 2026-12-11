@@ -7,7 +7,7 @@ import {
 	type Database
 } from '@atmo-dev/contrail';
 import type { Did } from '@atcute/lexicons';
-import { accountHandle } from '$lib/handles';
+import { accountHandle } from '@atmo-dev/kit/watch-data';
 
 const FRESH_MS = 24 * 60 * 60 * 1000;
 /** How long this isolate remembers whether a handle or DID resolves to an active account. */

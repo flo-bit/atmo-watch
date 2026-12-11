@@ -1,11 +1,15 @@
 import type { Did } from '@atcute/lexicons';
-import { getAtprotoCdnImageUrl } from '$lib/atproto/images';
 import { contrail } from '$lib/contrail-client.server';
-import { FAVORITE_SLOTS, pickFavoritesList } from '$lib/favorites';
+import {
+	FAVORITE_SLOTS,
+	mediaKey,
+	type MediaSummary,
+	pickFavoritesList,
+	recordPoster,
+	yearOf
+} from '@atmo-dev/kit/watch-data';
 import { getActorLists, getListItems, listItemToMedia, orderListItems } from '$lib/lists.server';
 import { fillMissingPosters } from '$lib/tmdb-posters.server';
-import type { MediaSummary } from '$lib/types';
-import { mediaKey, yearOf } from '$lib/utils';
 import type { ProfileFilmSort } from '$lib/profile';
 
 export const PROFILE_PAGE_SIZE = 60;
@@ -23,15 +27,14 @@ export type ProfileFilm = MediaSummary & { rating?: number };
 
 export function toMedia(did: Did, row: MediaRow): MediaSummary | undefined {
 	if (row.creativeWorkType !== 'movie' && row.creativeWorkType !== 'tv_show') return undefined;
-	const cdnPoster = row.posterCid
-		? getAtprotoCdnImageUrl({ did, blob: { cid: row.posterCid }, preset: 'feed_thumbnail' })
-		: undefined;
-	const url = cdnPoster ?? row.posterUrl;
 	return {
 		creativeWorkType: row.creativeWorkType,
 		tmdbId: row.tmdbId,
 		title: row.title,
-		poster: url ? { source: 'remote', url } : null,
+		poster: recordPoster(did, {
+			poster: row.posterCid ? { cid: row.posterCid } : undefined,
+			posterUrl: row.posterUrl
+		}),
 		year: yearOf(row.releaseDate)
 	};
 }

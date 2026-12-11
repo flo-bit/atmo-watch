@@ -1,5 +1,5 @@
 import { error, type RequestHandler } from '@sveltejs/kit';
-import { backdropUrl, logoUrl } from '$lib/images';
+import { backdropUrl, logoUrl, parseMediaRouteKind, parseTmdbId } from '@atmo-dev/kit/watch-data';
 import { getMediaArtworkOverride } from '$lib/media-curation.server';
 import { getMediaRatingSummary } from '$lib/reviews.server';
 import { imageVersion } from '$lib/server/og/cache';
@@ -8,7 +8,6 @@ import { IMAGE_PLACEHOLDERS, OG_SIZE, withOgRenderer } from '$lib/server/og/taku
 import { loadThumbnail, LOGO_TYPES } from '$lib/server/og/thumbnail';
 import { getMediaOpenGraph } from '$lib/tmdb.server';
 import type { ExternalRating, MediaDetails, MediaLogo } from '$lib/types';
-import { parseMediaRouteKind, parseTmdbId } from '$lib/utils';
 
 function safeText(value: string) {
 	return value.replaceAll('<', '‹').replaceAll('>', '›');

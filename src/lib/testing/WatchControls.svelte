@@ -2,7 +2,7 @@
 	import { Button, Input, Modal } from '@atmo-dev/kit';
 	import Avatar from '../components/Avatar.svelte';
 	import MenuItem from '../components/MenuItem.svelte';
-	import RatingInput from '../components/RatingInput.svelte';
+	import { RatingInput } from '@atmo-dev/kit/watch';
 	import TabSelect from '../components/TabSelect.svelte';
 
 	let view = $state('movies');

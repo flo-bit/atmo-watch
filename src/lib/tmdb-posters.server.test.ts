@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 vi.mock('$env/dynamic/private', () => ({ env: { TMDB_ACCESS_TOKEN: 'header.payload.signature' } }));
 
 import { fillMissingPosters } from './tmdb-posters.server';
-import type { MediaSummary } from './types';
+import type { MediaSummary } from '@atmo-dev/kit/watch-data';
 
 afterEach(() => vi.unstubAllGlobals());
 

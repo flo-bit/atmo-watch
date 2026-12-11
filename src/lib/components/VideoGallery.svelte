@@ -1,10 +1,10 @@
 <script lang="ts">
+	import { slugify } from '@atmo-dev/kit/watch-data';
 	import { resolve } from '$app/paths';
 	import { Dialog } from 'bits-ui';
 	import { Icon } from '@atmo-dev/kit';
 	import { X } from '@sketchyicons/svelte';
 	import type { MediaVideo } from '$lib/types';
-	import { slugify } from '$lib/utils';
 	import HorizontalScroller from './HorizontalScroller.svelte';
 
 	let {

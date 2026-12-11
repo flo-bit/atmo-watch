@@ -1,8 +1,7 @@
 import { TMDBError } from '@lorenzopant/tmdb';
 import { cachePublicData, getPublicDataCache } from '$lib/cache.server';
 import { getTmdbJson } from '$lib/tmdb-request.server';
-import type { MediaSummary } from '$lib/types';
-import { mediaKey, yearOf } from '$lib/utils';
+import { mediaKey, type MediaSummary, yearOf } from '@atmo-dev/kit/watch-data';
 import { timed } from '$lib/server/timing';
 
 const POSTER_TTL = 7 * 24 * 60 * 60;

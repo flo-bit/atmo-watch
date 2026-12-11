@@ -1,17 +1,21 @@
 import type { ResourceUri } from '@atcute/lexicons';
-import { handleLabel } from '$lib/handles';
+import {
+	backdropUrl,
+	handleLabel,
+	logoUrl,
+	posterUrl,
+	reviewFromRecord,
+	type ReviewCardModel
+} from '@atmo-dev/kit/watch-data';
 import { isActorIdentifier, isRecordKey } from '@atcute/lexicons/syntax';
 import { error, type RequestHandler } from '@sveltejs/kit';
 import { contrail } from '$lib/contrail-client.server';
-import { backdropUrl, logoUrl, posterUrl } from '$lib/images';
 import { getActorProfile } from '$lib/profiles.server';
-import { toReview } from '$lib/reviews.server';
 import { imageVersion } from '$lib/server/og/cache';
 import { respondWithOgImage } from '$lib/server/og/respond';
 import { IMAGE_PLACEHOLDERS, OG_SIZE, withOgRenderer } from '$lib/server/og/takumi';
 import { loadThumbnail, LOGO_TYPES } from '$lib/server/og/thumbnail';
 import { getMediaHeader } from '$lib/tmdb.server';
-import type { ReviewCardModel } from '$lib/types';
 
 function parseActor(value: string | undefined) {
 	if (!value) return null;
@@ -150,7 +154,7 @@ export const GET: RequestHandler = async (event) => {
 		error(502, 'Could not load rating');
 	}
 
-	const review = toReview(reviewResponse.data, profile.handle);
+	const review = reviewFromRecord(reviewResponse.data, { handle: profile.handle });
 	if (!review) error(404, 'Rating not found');
 
 	const mediaHeader = await getMediaHeader(

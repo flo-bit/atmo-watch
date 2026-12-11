@@ -2,13 +2,18 @@ import type { Client } from '@atcute/client';
 import type { Did } from '@atcute/lexicons';
 import { contrail } from '$lib/contrail-client.server';
 import { getFollowedDids } from '$lib/home-signed-in.server';
-import { getReviewAuthor, toReview, withViewerLikes } from '$lib/reviews.server';
-import type { ActorSummary, ReviewCardModel, SupportedCreativeWorkType } from '$lib/types';
+import { getReviewAuthor, withViewerLikes } from '$lib/reviews.server';
+import {
+	reviewFromRecord,
+	type ReviewCardModel,
+	type SupportedCreativeWorkType,
+	type WatchActor
+} from '@atmo-dev/kit/watch-data';
 
 const FRIEND_REVIEW_LIMIT = 20;
 
 export type MediaFriend = {
-	author: ActorSummary;
+	author: WatchActor;
 	watchedAt?: string;
 	/** 1–10; absent when they only marked it watched or wrote a review without stars. */
 	rating?: number;
@@ -57,7 +62,7 @@ async function getMediaFriendReviews(actors: Did[], media: Media, viewer: Did) {
 	const profiles = response.data.profiles ?? [];
 	const reviews = response.data.records.flatMap((record): ReviewCardModel[] => {
 		const author = getReviewAuthor(record.did, profiles);
-		const review = toReview(record, author.handle);
+		const review = reviewFromRecord(record, author);
 		if (
 			!review?.text.trim() ||
 			review.media.tmdbId !== media.tmdbId ||
@@ -65,7 +70,7 @@ async function getMediaFriendReviews(actors: Did[], media: Media, viewer: Did) {
 		) {
 			return [];
 		}
-		return [{ ...review, author, viewerLikeUri: null }];
+		return [{ ...review, viewerLikeUri: null }];
 	});
 	return withViewerLikes(reviews, viewer);
 }

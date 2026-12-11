@@ -2,7 +2,7 @@
 	import type { MediaRatingSummary } from '$lib/reviews.server';
 	import type { ExternalRating } from '$lib/types';
 	import ExternalRatings from './ExternalRatings.svelte';
-	import RatingSummary from './RatingSummary.svelte';
+	import { RatingSummary } from '@atmo-dev/kit/watch';
 
 	// The title's score block: atmo.watch histogram and average (plus friends'
 	// average when signed in), with TMDB/IMDb/RT below it as secondary.

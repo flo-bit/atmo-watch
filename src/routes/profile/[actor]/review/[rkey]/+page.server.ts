@@ -2,7 +2,8 @@ import { error } from '@sveltejs/kit';
 import type { ResourceUri } from '@atcute/lexicons';
 import { isRecordKey } from '@atcute/lexicons/syntax';
 import { contrail } from '$lib/contrail-client.server';
-import { getReviewInteractions, toReview } from '$lib/reviews.server';
+import { reviewFromRecord } from '@atmo-dev/kit/watch-data';
+import { getReviewInteractions } from '$lib/reviews.server';
 import { getMediaHeader } from '$lib/tmdb.server';
 import { loadProfileRoute } from '$lib/profile-route.server';
 import type { PageServerLoad } from './$types';
@@ -23,7 +24,7 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 		error(502, 'Could not load review');
 	}
 
-	const review = toReview(reviewResponse.data, profile.handle);
+	const review = reviewFromRecord(reviewResponse.data, { handle: profile.handle });
 	if (!review) error(404, 'Review not found');
 
 	const [interactions, mediaHeader] = await Promise.all([

@@ -1,7 +1,7 @@
 <script lang="ts">
+	import { posterUrl } from '@atmo-dev/kit/watch-data';
 	import { invalidateAll } from '$app/navigation';
 	import { Modal, Button, Input, Textarea } from '@atmo-dev/kit';
-	import { posterUrl } from '$lib/images';
 	import { createListDialog } from '$lib/list.svelte';
 	import { createListWithItem } from '$lib/list-write.remote';
 

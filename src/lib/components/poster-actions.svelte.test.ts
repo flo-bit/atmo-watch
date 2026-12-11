@@ -2,8 +2,7 @@ import { page, userEvent } from 'vitest/browser';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import { posterSheet, posterStates, DIARY_HINT } from '../poster-state.svelte';
-import ItemCard from './ItemCard.svelte';
-import ItemsGrid from './ItemsGrid.svelte';
+import PosterCards from '$lib/testing/PosterCards.svelte';
 import PosterActions from './PosterActions.svelte';
 import { createRawSnippet } from 'svelte';
 import '../../routes/layout.css';
@@ -30,7 +29,7 @@ beforeEach(async () => {
 afterEach(() => posterSheet.hide());
 
 it('shows no actions when signed out', async () => {
-	render(ItemCard, { item, showTitle: false });
+	render(PosterCards, { item, showTitle: false });
 	await expect.element(page.getByRole('link', { name: 'Alien' })).toBeInTheDocument();
 	expect(page.getByRole('button', { name: 'Like' }).elements()).toHaveLength(0);
 	expect(remote.loadPosterStatesFor).not.toHaveBeenCalled();
@@ -43,7 +42,7 @@ it('loads state for visible posters in one request and toggles optimistically', 
 	});
 	lists.setLikedStatus.mockResolvedValue({ liked: true });
 	posterStates.setViewer('did:plc:me');
-	render(ItemsGrid, { items: [item, { ...item, tmdbId: 1, title: 'Heat' }] });
+	render(PosterCards, { items: [item, { ...item, tmdbId: 1, title: 'Heat' }] });
 
 	const like = page.getByRole('button', { name: 'Like' }).first();
 	await expect.element(like).toBeEnabled();
@@ -73,7 +72,7 @@ it('reverts a failed toggle and refuses to unmark a film with diary entries', as
 	});
 	lists.setWatchlistStatus.mockRejectedValue(new Error('Could not save'));
 	posterStates.setViewer('did:plc:me');
-	render(ItemCard, { item, showTitle: false });
+	render(PosterCards, { item, showTitle: false });
 
 	const watchlist = page.getByRole('button', { name: 'Watchlist' });
 	await expect.element(watchlist).toBeEnabled();
@@ -89,7 +88,7 @@ it('reverts a failed toggle and refuses to unmark a film with diary entries', as
 it('shows the bar when a poster gets keyboard focus', async () => {
 	remote.loadPosterStatesFor.mockResolvedValue({ 'movie:348': off });
 	posterStates.setViewer('did:plc:me');
-	render(ItemCard, { item, showTitle: false });
+	render(PosterCards, { item, showTitle: false });
 	await expect.element(page.getByRole('button', { name: 'Like' })).toBeEnabled();
 
 	const bar = page.getByRole('group', { name: 'Quick actions for Alien' });
@@ -103,7 +102,7 @@ it('shows the bar when a poster gets keyboard focus', async () => {
 it('opens the sheet on a long press, not on a tap', async () => {
 	remote.loadPosterStatesFor.mockResolvedValue({ 'movie:348': off });
 	posterStates.setViewer('did:plc:me');
-	render(ItemCard, { item, showTitle: false });
+	render(PosterCards, { item, showTitle: false });
 	const card = page.getByRole('link', { name: 'Alien' }).element().parentElement!;
 	const press = (type: string, x = 10, y = 10) =>
 		card.dispatchEvent(

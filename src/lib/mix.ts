@@ -1,5 +1,4 @@
-import type { MediaIdentity, MediaSummary } from './types';
-import { mediaKey } from './utils';
+import { type MediaIdentity, mediaKey, type MediaSummary } from '@atmo-dev/kit/watch-data';
 
 export const MIX_MAX_PICKS = 20;
 export const MIX_MAX_RESULTS = 60;

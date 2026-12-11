@@ -10,9 +10,8 @@
 	import TrailerDialog from '$lib/components/TrailerDialog.svelte';
 	import VideoGallery from '$lib/components/VideoGallery.svelte';
 	import { calendarDayDifference, formatCalendarDate, relativeCalendarDate } from '$lib/dates';
-	import { backdropUrl, posterUrl, stillUrl } from '$lib/images';
+	import { backdropUrl, posterUrl, slugify, stillUrl } from '@atmo-dev/kit/watch-data';
 	import { loginDialog } from '$lib/login.svelte';
-	import { slugify } from '$lib/utils';
 	import { videoDialog } from '$lib/video.svelte';
 	import type { PageData } from './$types';
 

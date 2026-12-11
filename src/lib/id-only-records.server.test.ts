@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('$lib/contrail-client.server', () => ({ contrail: {} }));
 
 import { listItemToMedia } from './lists.server';
-import { toReview } from './reviews.server';
+import { reviewFromRecord } from '@atmo-dev/kit/watch-data';
 
 const did = 'did:plc:c764uyv2vgzswy5gpc4jgknf' as const;
 
@@ -32,7 +32,7 @@ describe('records with only a TMDB id', () => {
 	});
 
 	it('keeps reviews', () => {
-		const review = toReview({
+		const record = {
 			uri: `at://${did}/social.popfeed.feed.review/3abc`,
 			did,
 			value: {
@@ -43,7 +43,8 @@ describe('records with only a TMDB id', () => {
 				rating: 8,
 				text: 'Great.'
 			}
-		});
+		};
+		const review = reviewFromRecord(record);
 		expect(review?.media).toMatchObject({ tmdbId: 603, title: '', poster: null });
 	});
 });

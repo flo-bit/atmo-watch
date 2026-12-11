@@ -1,8 +1,7 @@
 <script lang="ts">
+	import { backdropUrl, type MediaImage } from '@atmo-dev/kit/watch-data';
 	import { PhotoLightbox } from '@atmo-dev/kit';
 	import HorizontalScroller from './HorizontalScroller.svelte';
-	import { backdropUrl } from '$lib/images';
-	import type { MediaImage } from '$lib/types';
 
 	let { images, title }: { images: readonly MediaImage[]; title: string } = $props();
 	let open = $state(false);

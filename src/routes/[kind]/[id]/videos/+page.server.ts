@@ -1,7 +1,7 @@
 import { error } from '@sveltejs/kit';
 import { getMediaVideosPage, TMDBError } from '$lib/tmdb.server';
+import { parseMediaRouteKind, parseTmdbId } from '@atmo-dev/kit/watch-data';
 import type { MediaVideo } from '$lib/types';
-import { parseMediaRouteKind, parseTmdbId } from '$lib/utils';
 import { getCatalogSubmittedVideos } from '$lib/videos.server';
 import { wroteRecently } from '$lib/server/fresh';
 import type { PageServerLoad } from './$types';

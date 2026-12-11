@@ -15,6 +15,8 @@ The Cloudflare adapter supplies the local `DB` binding and persists it under `.w
 
 Watch uses published `@atmo-dev/kit` components and Sketchyicons. Keep the movie-specific layouts in Watch; shared controls, login, profiles, and theme tokens come from Kit. The app stays dark zinc/fuchsia, with the theme on `<body>` so portaled dialogs inherit the same color scheme.
 
+The film and show cards (`PosterCard`, `PosterGrid`, `ReviewCard`, `ListCard`), the stars and the record helpers come from `@atmo-dev/kit/watch` and `@atmo-dev/kit/watch-data`. `src/lib/watch-cards.ts` gives them atmo.watch's own paths (`watchLinks('')`) and liking. Kit merges classes with tailwind-merge, so a `class` passed to a Kit component replaces a conflicting default (`class="mt-4"` on `PosterGrid` wins over its `mt-6`).
+
 Kit components set their dark colors with `dark:` utilities (`dark:bg-base-925`). Watch is always dark, so a class that changes a Kit component's colors needs the `dark:` prefix too (`<Modal class="dark:bg-base-950">`); without it, Kit's `dark:` class wins.
 
 Use Corepack to honor the pinned pnpm version. To develop against the sibling checkout, first run Kit's package watcher in another terminal:
@@ -180,7 +182,7 @@ The Worker has three dedicated KV bindings:
 
 General TMDB data uses Cloudflare's Cache API with a small per-isolate memory cache, avoiding high-volume KV writes for media and search caching.
 
-Posters on profiles, lists, the diary, reviews and friends' activity come from the records. popfeed.social's own list items (and some of its reviews) carry only the TMDB id, without a poster or title. `fillMissingPosters` (`src/lib/tmdb-posters.server.ts`) looks those up per page in the loaders, at most six at a time within three seconds, and caches each title's poster, title and year for a week. Anything still without a poster shows `PosterPlaceholder` (title and year).
+Posters on profiles, lists, the diary, reviews and friends' activity come from the records. popfeed.social's own list items (and some of its reviews) carry only the TMDB id, without a poster or title. `fillMissingPosters` (`src/lib/tmdb-posters.server.ts`) looks those up per page in the loaders, at most six at a time within three seconds, and caches each title's poster, title and year for a week. Anything still without a poster shows Kit's `PosterPlaceholder` (title and year). A record's `posterUrl` is used only on `https://image.tmdb.org/` (Kit's `recordPoster`); other hosts count as no poster, so the title gets TMDB's.
 
 Media artwork can be curated at `/movie/[id]/edit` or `/tv/[id]/edit`. Access is restricted by AT Protocol DID; configure additional curators with the comma- or whitespace-separated `MEDIA_CURATOR_DIDS` private runtime value.
 
@@ -265,7 +267,7 @@ Records are built with the same helpers as the log dialog (`src/lib/server/log-r
 
 ## Poster quick actions
 
-Signed-in viewers get watched/like/watchlist toggles on every `ItemCard` poster: a bar on hover or keyboard focus (devices that hover), and a sheet on a 450 ms long-press (touch) that also has Log and add to list. The state comes from one batched remote command, `loadPosterStatesFor` (`src/lib/poster-state.remote.ts`, at most 100 titles), which reads the viewer's lists and only the matching list items and reviews through the per-person media indexes (`src/lib/server/poster-states.ts`) and reuses `toMediaListState`. It is a POST per viewer, never cached. On hover devices, posters ask for their state as they scroll into view and share one request; touch devices load nothing until a long-press. `src/lib/poster-state.svelte.ts` keeps the states by film, takes updates from the title page's panel and the log dialog, and writes through the title page's commands with the same rule that a title with diary entries can't be unmarked.
+Signed-in viewers get watched/like/watchlist toggles on every poster card (Kit's `PosterCard` and `PosterGrid`, with `PosterActions` in their `actions` snippet): a bar on hover or keyboard focus (devices that hover), and a sheet on a 450 ms long-press (touch) that also has Log and add to list. The state comes from one batched remote command, `loadPosterStatesFor` (`src/lib/poster-state.remote.ts`, at most 100 titles), which reads the viewer's lists and only the matching list items and reviews through the per-person media indexes (`src/lib/server/poster-states.ts`) and reuses `toMediaListState`. It is a POST per viewer, never cached. On hover devices, posters ask for their state as they scroll into view and share one request; touch devices load nothing until a long-press. `src/lib/poster-state.svelte.ts` keeps the states by film, takes updates from the title page's panel and the log dialog, and writes through the title page's commands with the same rule that a title with diary entries can't be unmarked.
 
 ## Catalog crawling and indexing
 

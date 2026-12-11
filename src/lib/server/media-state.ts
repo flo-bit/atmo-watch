@@ -1,7 +1,10 @@
-import { isWatchedList, isWatchlist } from '$lib/list-kinds';
+import {
+	isWatchedList,
+	isWatchlist,
+	type SupportedCreativeWorkType
+} from '@atmo-dev/kit/watch-data';
 import { isLikedList } from '$lib/liked';
 import { isWatchedMarker } from '$lib/server/log-records';
-import type { SupportedCreativeWorkType } from '$lib/types';
 
 export function watchlistType(creativeWorkType: SupportedCreativeWorkType) {
 	return creativeWorkType === 'movie' ? 'movie_watchlist' : 'tv_show_watchlist';

@@ -1,4 +1,4 @@
-import { pickFavoritesList } from '$lib/favorites';
+import { pickFavoritesList } from '@atmo-dev/kit/watch-data';
 import { getActorLists, getProfileMediaLists } from '$lib/lists.server';
 import {
 	getProfileFavorites,

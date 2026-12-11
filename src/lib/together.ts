@@ -1,8 +1,7 @@
 import { isActorIdentifier } from '@atcute/lexicons/syntax';
 import type { ActorIdentifier } from '@atcute/lexicons';
 import { MIX_MAX_PICKS } from './mix';
-import type { MediaSummary } from './types';
-import { mediaKey } from './utils';
+import { mediaKey, type MediaSummary } from '@atmo-dev/kit/watch-data';
 
 export const TOGETHER_MAX_PEOPLE = 6;
 /** Below this many watchlist matches, suggestions from ratings are added. */

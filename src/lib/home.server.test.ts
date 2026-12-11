@@ -1,3 +1,4 @@
+import type { ReviewCardModel } from '@atmo-dev/kit/watch-data';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { installTestCache } from '$lib/testing/cache';
 
@@ -10,7 +11,6 @@ vi.mock('$lib/tmdb-request.server', () => ({ getTmdbJson }));
 vi.mock('$lib/reviews.server', () => ({ getRecentReviewsPage, withViewerLikes }));
 vi.mock('@svelte-atproto/oauth/server/stores/cloudflare', () => ({ cloudflareKV: vi.fn() }));
 
-import type { ReviewCardModel } from '$lib/types';
 import { pickCommunityReviews, toTrendingMedia } from './home.server';
 
 // The public cache keeps a module-level memory layer; start each load test fresh.

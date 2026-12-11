@@ -1,12 +1,15 @@
+import {
+	defaultWatchedListName,
+	isWatchedList,
+	pickFavoritesList,
+	type SupportedCreativeWorkType
+} from '@atmo-dev/kit/watch-data';
 import { isCanonicalResourceUri, parseCanonicalResourceUri } from '@atcute/lexicons';
 import type { Did } from '@atcute/lexicons';
-import { pickFavoritesList } from '$lib/favorites';
 import { isLikedList } from '$lib/liked';
-import { defaultWatchedListName, isWatchedList } from '$lib/list-kinds';
 import { oldestFirst } from '$lib/server/find-or-create-list';
 import { LIST_COLLECTION } from '$lib/server/log-records';
 import { pickWatchlist, watchlistsFor } from '$lib/server/media-state';
-import type { SupportedCreativeWorkType } from '$lib/types';
 import type { ExistingList, ExistingState, ImportedRecord } from './plan';
 import { isPlainList, mediaId, reviewKey } from './plan';
 import { itemFingerprint, reviewFingerprint } from './keys';

@@ -1,13 +1,12 @@
 <script lang="ts">
+	import { backdropUrl, type MediaSummary } from '@atmo-dev/kit/watch-data';
 	import { invalidateAll } from '$app/navigation';
 	import { Button, Modal } from '@atmo-dev/kit';
-	import { backdropUrl } from '$lib/images';
 	import {
 		loadCoverBackdrops,
 		resetProfileCover,
 		setProfileCover
 	} from '$lib/profile-cover.remote';
-	import type { MediaSummary } from '$lib/types';
 	import { cn } from '$lib/utils';
 	import SearchCommand from './SearchCommand.svelte';
 

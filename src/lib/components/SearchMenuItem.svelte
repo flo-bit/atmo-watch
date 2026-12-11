@@ -1,10 +1,10 @@
 <script lang="ts">
+	import type { MediaSummary } from '@atmo-dev/kit/watch-data';
 	import { page } from '$app/state';
 	import { Modal, Icon } from '@atmo-dev/kit';
 	import { Search } from '@sketchyicons/svelte';
 	import { loginDialog } from '$lib/login.svelte';
 	import { reviewDialog } from '$lib/review.svelte';
-	import type { MediaSummary } from '$lib/types';
 	import MenuItem from './MenuItem.svelte';
 	import SearchCommand from './SearchCommand.svelte';
 

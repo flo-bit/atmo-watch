@@ -1,26 +1,19 @@
 import type { ActorIdentifier, Did, ResourceUri } from '@atcute/lexicons';
-import { accountHandle } from '$lib/handles';
+import {
+	accountHandle,
+	reviewFromRecord,
+	supportedCreativeWorkType,
+	type ReviewCardModel,
+	type SupportedCreativeWorkType,
+	type WatchActor
+} from '@atmo-dev/kit/watch-data';
 import { getAtprotoCdnImageUrl } from '$lib/atproto/images';
 import { cachePublicData, getPublicDataCache } from '$lib/cache.server';
 import { contrail } from '$lib/contrail-client.server';
 import { fillMissingPosters } from '$lib/tmdb-posters.server';
-import { yearOf } from '$lib/utils';
 import type * as CommentListRecords from '$lib/contrail/types/types/watch/atmo/comment/listRecords';
 import type * as ReviewListRecords from '$lib/contrail/types/types/watch/atmo/review/listRecords';
-import type {
-	ActorSummary,
-	MediaImage,
-	ReviewCardModel,
-	ReviewFeedPage,
-	ReviewCommentModel,
-	SupportedCreativeWorkType,
-	TopRatedMedia
-} from '$lib/types';
-
-type ReviewRecord = Pick<
-	ReviewListRecords.Record,
-	'uri' | 'did' | 'value' | 'likesCount' | 'commentsCount'
->;
+import type { ReviewFeedPage, ReviewCommentModel, TopRatedMedia } from '$lib/types';
 
 const REVIEW_LIST_METHOD = 'watch.atmo.review.listRecords' as const;
 const WRITTEN_REVIEW_LIST_METHOD = 'watch.atmo.review.listWrittenRecords' as const;
@@ -31,63 +24,10 @@ const VIEWER_LIKES_METHOD = 'watch.atmo.like.getViewerLikes' as const;
 const VIEWER_LIKES_BATCH = 100;
 const PUBLIC_REVIEW_TTL = 60;
 
-function getCreativeWorkType(value: string): SupportedCreativeWorkType | undefined {
-	if (value === 'movie' || value === 'tv_show') return value;
-	return undefined;
-}
-
-function getPoster(record: ReviewRecord): MediaImage | null {
-	if (record.value.poster) {
-		const url = getAtprotoCdnImageUrl({
-			did: record.did,
-			blob: record.value.poster,
-			preset: 'feed_thumbnail'
-		});
-		if (url) return { source: 'remote', url };
-	}
-
-	return record.value.posterUrl ? { source: 'remote', url: record.value.posterUrl } : null;
-}
-
-export function toReview(
-	record: ReviewRecord,
-	handle: string = record.did
-): ReviewCardModel | undefined {
-	const creativeWorkType = getCreativeWorkType(record.value.creativeWorkType);
-	const rawTmdbId = record.value.identifiers.tmdbId;
-	// Records popfeed writes may carry only the TMDB id; the title then comes from TMDB.
-	if (!creativeWorkType || !rawTmdbId) return undefined;
-
-	const tmdbId = Number(rawTmdbId);
-	if (!Number.isSafeInteger(tmdbId) || tmdbId <= 0) return undefined;
-
-	return {
-		uri: record.uri,
-		createdAt: record.value.createdAt,
-		author: {
-			did: record.did,
-			handle
-		},
-		media: {
-			creativeWorkType,
-			tmdbId,
-			title: record.value.title ?? '',
-			poster: getPoster(record),
-			year: yearOf(record.value.releaseDate)
-		},
-		rating: record.value.rating,
-		isRevisit: record.value.isRevisit === true,
-		text: record.value.text ?? '',
-		containsSpoilers: record.value.containsSpoilers ?? false,
-		likeCount: record.likesCount ?? 0,
-		commentCount: record.commentsCount ?? 0
-	};
-}
-
 export function getReviewAuthor(
 	did: string,
 	profiles: ReviewListRecords.ProfileEntry[]
-): ActorSummary {
+): WatchActor {
 	const bskyProfile = profiles.find(
 		(profile) => profile.did === did && profile.collection === 'app.bsky.actor.profile'
 	);
@@ -109,7 +49,7 @@ export function getReviewAuthor(
 function getCommentAuthor(
 	did: string,
 	profiles: Map<string, CommentListRecords.ProfileEntry>
-): ActorSummary {
+): WatchActor {
 	const profile = profiles.get(did);
 	const avatar = profile?.value && 'avatar' in profile.value ? profile.value.avatar : undefined;
 	return {
@@ -247,10 +187,10 @@ async function loadRecentReviewsPage(cursor: string | undefined, limit: number) 
 	const profiles = response.data.profiles ?? [];
 	const reviews = response.data.records.flatMap((record) => {
 		const author = getReviewAuthor(record.did, profiles);
-		const review = toReview(record, author.handle);
+		const review = reviewFromRecord(record, author);
 		if (!review?.text.trim()) return [];
 
-		return [{ ...review, author, viewerLikeUri: null }];
+		return [{ ...review, viewerLikeUri: null }];
 	});
 
 	await fillMissingPosters(reviews.map((review) => review.media));
@@ -291,7 +231,7 @@ export async function getTopRatedMedia(signal?: AbortSignal): Promise<TopRatedMe
 	}
 
 	return response.data.items.flatMap((item) => {
-		const creativeWorkType = getCreativeWorkType(item.creativeWorkType);
+		const creativeWorkType = supportedCreativeWorkType(item.creativeWorkType);
 		const score = Number(item.score);
 		const weightedScore = Number(item.weightedScore);
 		if (
@@ -391,8 +331,8 @@ export async function getProfileReviewsPage({
 	const profiles = response.data.profiles ?? [];
 	const reviews = response.data.records.flatMap((record) => {
 		const author = getReviewAuthor(record.did, profiles);
-		const review = toReview(record, author.handle);
-		return review ? [{ ...review, author, viewerLikeUri: null }] : [];
+		const review = reviewFromRecord(record, author);
+		return review ? [{ ...review, viewerLikeUri: null }] : [];
 	});
 
 	const [withLikes] = await Promise.all([
@@ -439,7 +379,7 @@ function toMediaReviews(
 ): ReviewCardModel[] {
 	return records.flatMap((record) => {
 		const author = getReviewAuthor(record.did, profiles);
-		const review = toReview(record, author.handle);
+		const review = reviewFromRecord(record, author);
 		if (
 			!review?.text.trim() ||
 			review.media.tmdbId !== media.tmdbId ||
@@ -448,7 +388,7 @@ function toMediaReviews(
 			return [];
 		}
 
-		return [{ ...review, author, viewerLikeUri: null }];
+		return [{ ...review, viewerLikeUri: null }];
 	});
 }
 
