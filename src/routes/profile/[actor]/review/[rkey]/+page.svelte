@@ -1,18 +1,17 @@
 <script lang="ts">
-	import { handleLabel } from '$lib/handles';
+	import { handleLabel, slugify, toMediaRouteKind } from '@atmo-dev/kit/watch-data';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import Avatar from '$lib/components/Avatar.svelte';
 	import CommentThread from '$lib/components/CommentThread.svelte';
 	import Container from '$lib/components/Container.svelte';
 	import MediaHero from '$lib/components/MediaHero.svelte';
-	import Rating from '$lib/components/Rating.svelte';
+	import { Rating } from '@atmo-dev/kit/watch';
 	import { createdAtToWatchedDate } from '$lib/diary';
 	import { formatCalendarDate } from '$lib/dates';
 	import { reviewDialog } from '$lib/review.svelte';
 	import { loginDialog } from '$lib/login.svelte';
 	import { likeReview, unlikeReview } from '$lib/review-interactions.remote';
-	import { slugify, toMediaRouteKind } from '$lib/utils';
 	import { Icon } from '@atmo-dev/kit';
 	import { Heart, MessageCircle, Repeat } from '@sketchyicons/svelte';
 	import type { PageData } from './$types';

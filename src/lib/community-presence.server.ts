@@ -1,6 +1,6 @@
+import type { SupportedCreativeWorkType } from '@atmo-dev/kit/watch-data';
 import { cachePublicData, getPublicDataCache } from '$lib/cache.server';
 import { contrail } from '$lib/contrail-client.server';
-import type { SupportedCreativeWorkType } from '$lib/types';
 
 export type CommunityPresence = {
 	hasReviews: boolean;

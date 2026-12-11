@@ -1,7 +1,7 @@
 import { json } from '@sveltejs/kit';
 import { getMediaReviewsPage } from '$lib/reviews.server';
 import { wroteRecently } from '$lib/server/fresh';
-import type { SupportedCreativeWorkType } from '$lib/types';
+import type { SupportedCreativeWorkType } from '@atmo-dev/kit/watch-data';
 import type { RequestHandler } from './$types';
 
 const PAGE_SIZE = 12;

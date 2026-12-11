@@ -1,9 +1,9 @@
 import { page, userEvent } from 'vitest/browser';
 import { expect, it } from 'vitest';
 import { render } from 'vitest-browser-svelte';
+import { Rating } from '@atmo-dev/kit/watch';
 import BackdropGallery from './BackdropGallery.svelte';
 import Footer from './Footer.svelte';
-import Rating from './Rating.svelte';
 import '../../routes/layout.css';
 
 const image = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="45"><rect width="80" height="45" fill="gray"/></svg>')}`;

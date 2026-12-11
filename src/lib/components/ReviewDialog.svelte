@@ -1,15 +1,15 @@
 <script lang="ts">
+	import { posterUrl } from '@atmo-dev/kit/watch-data';
 	import { invalidateAll } from '$app/navigation';
 	import { Modal, Button, Textarea, Checkbox, Input, Icon } from '@atmo-dev/kit';
 	import { Heart } from '@sketchyicons/svelte';
 	import { onDestroy, untrack } from 'svelte';
 	import { localToday, reviewTextLimit } from '$lib/diary';
-	import { posterUrl } from '$lib/images';
 	import { reviewDialog } from '$lib/review.svelte';
 	import { setLikedStatus } from '$lib/list-write.remote';
 	import { posterStates } from '$lib/poster-state.svelte';
 	import { deleteLog, loadLogDraft, saveLog } from '$lib/review-write.remote';
-	import RatingInput from './RatingInput.svelte';
+	import { RatingInput } from '@atmo-dev/kit/watch';
 
 	let watchedDate = $state(localToday());
 	let maxDate = $state(localToday());

@@ -1,9 +1,9 @@
 <script lang="ts">
+	import type { MediaSummary } from '@atmo-dev/kit/watch-data';
 	import type { Snippet } from 'svelte';
 	import { Icon } from '@atmo-dev/kit';
 	import { Clock, Ellipsis, Eye, Heart, type IconNode } from '@sketchyicons/svelte';
 	import { posterSheet, posterStates, type PosterToggle } from '$lib/poster-state.svelte';
-	import type { MediaSummary } from '$lib/types';
 	import { cn } from '$lib/utils';
 
 	const LONG_PRESS_MS = 450;

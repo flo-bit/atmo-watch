@@ -1,13 +1,13 @@
 <script lang="ts">
+	import { FAVORITE_SLOTS, mediaKey, type MediaSummary, posterUrl } from '@atmo-dev/kit/watch-data';
 	import { invalidateAll } from '$app/navigation';
 	import { Button, Icon } from '@atmo-dev/kit';
 	import { ChevronLeft, ChevronRight, X } from '@sketchyicons/svelte';
-	import { FAVORITE_SLOTS } from '$lib/favorites';
-	import { posterUrl } from '$lib/images';
 	import { saveFavorites } from '$lib/list-write.remote';
-	import type { MediaSummary } from '$lib/types';
-	import { cn, mediaKey } from '$lib/utils';
-	import ItemCard from './ItemCard.svelte';
+	import { cn } from '$lib/utils';
+	import { PosterCard } from '@atmo-dev/kit/watch';
+	import { links } from '$lib/watch-cards';
+	import PosterActions from './PosterActions.svelte';
 	import SearchCommand from './SearchCommand.svelte';
 
 	let {
@@ -180,7 +180,11 @@
 		</div>
 		<div class="mt-3 grid grid-cols-4 gap-3 sm:gap-4">
 			{#each favorites as item (mediaKey(item))}
-				<ItemCard {item} showTitle={false} />
+				<PosterCard {item} showTitle={false} {links}>
+					{#snippet actions(card, item)}
+						<PosterActions {item} overlayClass="aspect-2/3">{@render card()}</PosterActions>
+					{/snippet}
+				</PosterCard>
 			{/each}
 			{#if editable}
 				{#each Array(FAVORITE_SLOTS - favorites.length).keys() as index (index)}

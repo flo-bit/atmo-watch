@@ -1,3 +1,4 @@
+import type { ReviewCardModel } from '@atmo-dev/kit/watch-data';
 import { page } from 'vitest/browser';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
@@ -5,7 +6,6 @@ import { render } from 'vitest-browser-svelte';
 vi.mock('$lib/review-interactions.remote', () => ({ likeReview: vi.fn(), unlikeReview: vi.fn() }));
 
 import { loginDialog } from '$lib/login.svelte';
-import type { ReviewCardModel } from '$lib/types';
 import HomeSignedOut from './HomeSignedOut.svelte';
 import '../../../routes/layout.css';
 

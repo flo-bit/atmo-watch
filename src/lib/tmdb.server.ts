@@ -37,20 +37,22 @@ import {
 import { findTitle, type TitleSearch } from './letterboxd/match';
 import type { MixSource } from './mix';
 import type {
+	MediaIdentity,
+	MediaImage,
+	MediaSummary,
+	SupportedCreativeWorkType
+} from '@atmo-dev/kit/watch-data';
+import type {
 	CastMember,
 	CrewCredit,
 	ExternalRating,
 	MediaCredit,
 	MediaDetails,
 	MediaFeature,
-	MediaIdentity,
-	MediaImage,
 	MediaLogo,
-	MediaSummary,
 	MediaVideo,
 	PersonDetails,
 	StreamingAvailability,
-	SupportedCreativeWorkType,
 	TvEpisodeSummary,
 	TvSeasonSummary,
 	WatchProvider

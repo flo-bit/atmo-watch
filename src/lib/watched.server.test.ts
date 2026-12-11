@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ get: vi.fn() }));
 vi.mock('$lib/contrail-client.server', () => ({ contrail: { get: mocks.get } }));
 
+import { rankWatchlists } from './together';
 import { getActorLibrary } from './watched.server';
 
 const did = 'did:plc:viewer';
@@ -125,6 +126,26 @@ describe('watchlist and liked titles', () => {
 
 		const { watchlist } = await getActorLibrary(did);
 		expect(watchlist.map((media) => media.tmdbId)).toEqual([1, 2]);
+	});
+
+	it('counts a shared watchlist title even when its only poster URL is unsupported', async () => {
+		const shared = saved('2');
+		shared.value.posterUrl = 'https://example.com/poster.jpg';
+		mocks.get.mockImplementation((method: string) => {
+			if (method === 'watch.atmo.list.listRecords') {
+				return ok([{ uri: listUri('later'), value: { name: 'Later', listType: 'watchlist' } }]);
+			}
+			if (method === 'watch.atmo.listItem.listRecords') return ok([saved('1'), shared]);
+			return ok([]);
+		});
+
+		const { watchlist, watched } = await getActorLibrary(did);
+		expect(watchlist[1]).toMatchObject({ tmdbId: 2, title: 'Title 2', poster: null });
+		const other = [
+			{ creativeWorkType: 'movie', tmdbId: 2, title: 'Title 2', poster: null }
+		] as const;
+		const ranked = rankWatchlists([watchlist, other], watched);
+		expect(ranked.map((media) => media.tmdbId)).toEqual([2, 1]);
 	});
 
 	it('counts only well-rated titles as liked', async () => {

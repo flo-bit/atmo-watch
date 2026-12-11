@@ -1,17 +1,19 @@
+import {
+	defaultWatchedListName,
+	pickFavoritesList,
+	posterUrl,
+	type SupportedCreativeWorkType
+} from '@atmo-dev/kit/watch-data';
 import type { Client } from '@atcute/client';
 import { isCanonicalResourceUri, parseCanonicalResourceUri } from '@atcute/lexicons';
 import type { CanonicalResourceUri, Did, Nsid, ResourceUri } from '@atcute/lexicons';
 import { createTID } from '@svelte-atproto/oauth/helper';
 import { contrail } from '$lib/contrail-client.server';
-import { posterUrl } from '$lib/images';
-import { pickFavoritesList } from '$lib/favorites';
 import { LIKED_LIST_NAME, LIKED_LIST_TYPE } from '$lib/liked';
-import { defaultWatchedListName } from '$lib/list-kinds';
 import { findOrCreateList } from '$lib/server/find-or-create-list';
 import { LIST_COLLECTION, LIST_ITEM_COLLECTION, REVIEW_COLLECTION } from '$lib/server/log-records';
 import { defaultWatchlistName, watchlistType } from '$lib/server/media-state';
 import { findTitleByName, getReviewRecordMetadata } from '$lib/tmdb.server';
-import type { SupportedCreativeWorkType } from '$lib/types';
 import {
 	existingStateFrom,
 	ownLists,

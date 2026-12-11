@@ -1,11 +1,11 @@
 <script lang="ts">
+	import { posterUrl } from '@atmo-dev/kit/watch-data';
 	import { Dialog } from 'bits-ui';
 	import { untrack } from 'svelte';
 	import { Icon } from '@atmo-dev/kit';
 	import { Clock, Eye, Heart, Plus } from '@sketchyicons/svelte';
 	import ActionToggle from './ActionToggle.svelte';
 	import AddToListMenu from './AddToListMenu.svelte';
-	import { posterUrl } from '$lib/images';
 	import { createListDialog } from '$lib/list.svelte';
 	import { loadMediaListState, type MediaListState } from '$lib/list-write.remote';
 	import { posterSheet, posterStates } from '$lib/poster-state.svelte';

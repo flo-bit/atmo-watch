@@ -1,7 +1,7 @@
+import type { SupportedCreativeWorkType } from '@atmo-dev/kit/watch-data';
 import type { Did } from '@atcute/lexicons';
 import { getCommunityPresence, hasCommunityContent } from '$lib/community-presence.server';
 import { getMediaRatingSummary, getMediaReviewsPage } from '$lib/reviews.server';
-import type { SupportedCreativeWorkType } from '$lib/types';
 import { getMediaSubmittedVideos } from '$lib/videos.server';
 
 /**

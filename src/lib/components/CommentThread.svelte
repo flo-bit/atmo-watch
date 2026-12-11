@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { handleLabel } from '$lib/handles';
+	import { handleLabel } from '@atmo-dev/kit/watch-data';
 	import { resolve } from '$app/paths';
 	import { loginDialog } from '$lib/login.svelte';
 	import type { ReviewCommentModel } from '$lib/types';

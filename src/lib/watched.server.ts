@@ -1,16 +1,14 @@
 import type { Did } from '@atcute/lexicons';
 import { contrail } from '$lib/contrail-client.server';
+import { getActorLists, getListItems, listItemToMedia } from '$lib/lists.server';
+import { latestRatedPerMedia } from '$lib/diary';
 import {
-	getActorLists,
-	getListItems,
 	isWatchedList,
 	isWatchlist,
-	listItemToMedia
-} from '$lib/lists.server';
-import { latestRatedPerMedia } from '$lib/diary';
-import { toReview } from '$lib/reviews.server';
-import type { MediaSummary } from '$lib/types';
-import { mediaKey } from '$lib/utils';
+	mediaKey,
+	reviewFromRecord,
+	type MediaSummary
+} from '@atmo-dev/kit/watch-data';
 
 const MAX_REVIEW_PAGES = 25;
 /** Ratings are out of 10; from here up a title counts as one the person liked. */
@@ -60,7 +58,7 @@ async function getListMedia(did: Did) {
 		watchlist: unique(
 			watchlist.flatMap((item) => {
 				const media = listItemToMedia(item);
-				return media?.poster && media.title ? [media] : [];
+				return media?.title ? [media] : [];
 			})
 		)
 	};
@@ -77,7 +75,7 @@ async function getReviewedMedia(did: Did) {
 		});
 		if (!response.ok) throw new Error(`Could not load reviews from Contrail (${response.status})`);
 		for (const record of response.data.records) {
-			const review = toReview(record);
+			const review = reviewFromRecord(record);
 			if (review) {
 				rated.push({
 					uri: review.uri,

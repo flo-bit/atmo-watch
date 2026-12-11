@@ -1,12 +1,11 @@
 <script lang="ts">
+	import { type MediaSummary, posterUrl } from '@atmo-dev/kit/watch-data';
 	import { DropdownMenu } from 'bits-ui';
 	import { Icon } from '@atmo-dev/kit';
 	import { BookmarkPlus, LoaderCircle, Check, Plus } from '@sketchyicons/svelte';
-	import { posterUrl } from '$lib/images';
 	import { createListDialog } from '$lib/list.svelte';
 	import { toggleListMembership, type MediaListState } from '$lib/list-write.remote';
 	import { loginDialog } from '$lib/login.svelte';
-	import type { MediaSummary } from '$lib/types';
 
 	type ListOption = {
 		uri: string;

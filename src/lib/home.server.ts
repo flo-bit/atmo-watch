@@ -1,8 +1,9 @@
+import type { MediaSummary, ReviewCardModel } from '@atmo-dev/kit/watch-data';
 import type { Did } from '@atcute/lexicons';
 import { cachePublicData, getPublicDataCache } from '$lib/cache.server';
 import { getRecentReviewsPage, withViewerLikes } from '$lib/reviews.server';
 import { getTmdbJson } from '$lib/tmdb-request.server';
-import type { MediaSummary, ReviewCardModel, ReviewFeedPage } from '$lib/types';
+import type { ReviewFeedPage } from '$lib/types';
 
 const TRENDING_TTL = 6 * 60 * 60;
 const TRENDING_LIMIT = 10;

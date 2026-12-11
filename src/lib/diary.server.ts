@@ -1,11 +1,10 @@
+import { recordPoster, yearOf } from '@atmo-dev/kit/watch-data';
 import type { Did } from '@atcute/lexicons';
-import { getAtprotoCdnImageUrl } from '$lib/atproto/images';
 import { contrail } from '$lib/contrail-client.server';
 import type * as ListDiary from '$lib/contrail/types/types/watch/atmo/review/listDiary';
 import { createdAtToWatchedDate } from '$lib/diary';
 import { fillMissingPosters } from '$lib/tmdb-posters.server';
-import { yearOf } from '$lib/utils';
-import type { DiaryEntry, DiaryPage, MediaImage } from '$lib/types';
+import type { DiaryEntry, DiaryPage } from '$lib/types';
 
 export const DIARY_PAGE_SIZE = 50;
 
@@ -17,14 +16,6 @@ type Source = {
 	posterUrl?: string;
 	releaseDate?: string;
 };
-
-function getPoster(did: string, value: Source): MediaImage | null {
-	if (value.poster) {
-		const url = getAtprotoCdnImageUrl({ did, blob: value.poster, preset: 'feed_thumbnail' });
-		if (url) return { source: 'remote', url };
-	}
-	return value.posterUrl ? { source: 'remote', url: value.posterUrl } : null;
-}
 
 function toDiaryEntry(entry: ListDiary.Entry): DiaryEntry | undefined {
 	const value: Source | undefined = entry.kind === 'review' ? entry.review : entry.listItem;
@@ -46,7 +37,7 @@ function toDiaryEntry(entry: ListDiary.Entry): DiaryEntry | undefined {
 			creativeWorkType,
 			tmdbId,
 			title: value.title ?? '',
-			poster: getPoster(entry.did, value),
+			poster: recordPoster(entry.did, value),
 			year: yearOf(value.releaseDate)
 		},
 		rating: Number.isInteger(rating) && rating >= 1 && rating <= 10 ? rating : 0,

@@ -1,12 +1,16 @@
-import { getAtprotoCdnImageUrl } from '$lib/atproto/images';
 import { contrail } from '$lib/contrail-client.server';
 import { isLikedList } from '$lib/liked';
 import type * as ListRecords from '$lib/contrail/types/types/watch/atmo/list/listRecords';
 import type * as ListItemRecords from '$lib/contrail/types/types/watch/atmo/listItem/listRecords';
-import type { ActorSummary, MediaImage, MediaListModel, MediaSummary } from '$lib/types';
 import { uriOwner } from '$lib/server/contrail/list-owner';
+import {
+	recordPoster,
+	yearOf,
+	type MediaListModel,
+	type MediaSummary,
+	type WatchActor
+} from '@atmo-dev/kit/watch-data';
 import { fillMissingPosters } from '$lib/tmdb-posters.server';
-import { yearOf } from '$lib/utils';
 import type { ActorIdentifier, ResourceUri } from '@atcute/lexicons';
 
 type ListItemRecord = Pick<ListItemRecords.Record, 'uri' | 'did' | 'value'>;
@@ -14,21 +18,6 @@ type ListRecord = Pick<ListRecords.Record, 'uri' | 'did' | 'rkey' | 'value'> & {
 	items?: ListItemRecord[];
 	itemsCount?: number;
 };
-
-export { defaultWatchedListName, isWatchedList, isWatchlist } from '$lib/list-kinds';
-
-function getPoster(record: ListItemRecord): MediaImage | null {
-	if (record.value.poster) {
-		const url = getAtprotoCdnImageUrl({
-			did: record.did,
-			blob: record.value.poster,
-			preset: 'feed_thumbnail'
-		});
-		if (url) return { source: 'remote', url };
-	}
-
-	return record.value.posterUrl ? { source: 'remote', url: record.value.posterUrl } : null;
-}
 
 export function listItemToMedia(record: ListItemRecord): MediaSummary | undefined {
 	const creativeWorkType = record.value.creativeWorkType;
@@ -43,7 +32,7 @@ export function listItemToMedia(record: ListItemRecord): MediaSummary | undefine
 		creativeWorkType,
 		tmdbId,
 		title: record.value.title ?? '',
-		poster: getPoster(record),
+		poster: recordPoster(record.did, record.value),
 		year: yearOf(record.value.releaseDate)
 	};
 }
@@ -74,7 +63,7 @@ export function orderListItems<T extends ListItemRecord>(
 function buildList(
 	record: ListRecord,
 	records: ListItemRecord[],
-	author: ActorSummary,
+	author: WatchActor,
 	itemCount = records.length
 ): { list: MediaListModel; items: MediaSummary[] } {
 	const items = orderListItems(records, record.value.itemOrder).flatMap((item) => {
@@ -145,7 +134,7 @@ export async function getListItems(listUri: ResourceUri) {
 
 /** `posters`: look up missing preview posters (only needed where the previews show). */
 export async function getProfileMediaLists(
-	author: ActorSummary,
+	author: WatchActor,
 	records?: ListRecords.Record[],
 	{ posters = true }: { posters?: boolean } = {}
 ): Promise<MediaListModel[]> {
@@ -165,7 +154,7 @@ export async function getMediaListPage({
 	pageSize = 60
 }: {
 	uri: ResourceUri;
-	author: ActorSummary;
+	author: WatchActor;
 	page: number;
 	pageSize?: number;
 }) {

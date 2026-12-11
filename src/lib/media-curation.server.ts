@@ -1,7 +1,7 @@
 import { dev } from '$app/environment';
 import { env } from '$env/dynamic/private';
 import { cloudflareKV } from '@svelte-atproto/oauth/server/stores/cloudflare';
-import type { SupportedCreativeWorkType } from '$lib/types';
+import type { SupportedCreativeWorkType } from '@atmo-dev/kit/watch-data';
 import { withTimeout } from '$lib/upstream.server';
 
 const KV_BINDING = 'MEDIA_CACHE';

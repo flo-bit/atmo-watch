@@ -1,7 +1,10 @@
 import type { Main as ListItemRecord } from '$lib/contrail/types/types/social/popfeed/feed/listItem';
 import type { Main as ReviewRecord } from '$lib/contrail/types/types/social/popfeed/feed/review';
-import { backdropUrl } from '$lib/images';
-import type { MediaImage, SupportedCreativeWorkType } from '$lib/types';
+import {
+	backdropUrl,
+	type MediaImage,
+	type SupportedCreativeWorkType
+} from '@atmo-dev/kit/watch-data';
 
 export const REVIEW_COLLECTION = 'social.popfeed.feed.review';
 export const LIST_COLLECTION = 'social.popfeed.feed.list';

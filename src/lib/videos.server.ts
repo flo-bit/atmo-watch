@@ -1,5 +1,5 @@
 import type { ResourceUri } from '@atcute/lexicons';
-import { accountHandle } from '$lib/handles';
+import { accountHandle } from '@atmo-dev/kit/watch-data';
 import { cachePublicData, getPublicDataCache } from '$lib/cache.server';
 import { contrail } from '$lib/contrail-client.server';
 import { getCommunityPresence, type CommunityPresence } from '$lib/community-presence.server';

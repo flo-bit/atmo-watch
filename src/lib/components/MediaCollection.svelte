@@ -1,8 +1,9 @@
 <script lang="ts">
+	import type { MediaSummary } from '@atmo-dev/kit/watch-data';
 	import HorizontalScroller from './HorizontalScroller.svelte';
-	import ItemCard from './ItemCard.svelte';
-	import ItemsGrid from './ItemsGrid.svelte';
-	import type { MediaSummary } from '$lib/types';
+	import { PosterCard, PosterGrid } from '@atmo-dev/kit/watch';
+	import { links } from '$lib/watch-cards';
+	import PosterActions from './PosterActions.svelte';
 	import { Button, Icon, cn } from '@atmo-dev/kit';
 	import { ChevronDown } from '@sketchyicons/svelte';
 
@@ -26,12 +27,20 @@
 	<HorizontalScroller class="mt-4 gap-3 pb-3 lg:hidden" label={title}>
 		{#each items as item (`${item.creativeWorkType}:${item.tmdbId}`)}
 			<div class="w-32 shrink-0 snap-start sm:w-36">
-				<ItemCard {item} showTitle={false} />
+				<PosterCard {item} showTitle={false} {links}>
+					{#snippet actions(card, item)}
+						<PosterActions {item} overlayClass="aspect-2/3">{@render card()}</PosterActions>
+					{/snippet}
+				</PosterCard>
 			</div>
 		{/each}
 	</HorizontalScroller>
 	<div class="hidden lg:block">
-		<ItemsGrid items={desktopItems} class="mt-4" />
+		<PosterGrid items={desktopItems} {links}>
+			{#snippet actions(card, item)}
+				<PosterActions {item} overlayClass="aspect-2/3">{@render card()}</PosterActions>
+			{/snippet}
+		</PosterGrid>
 	</div>
 
 	{#if !expanded && items.length > 5}

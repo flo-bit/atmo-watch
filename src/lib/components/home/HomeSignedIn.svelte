@@ -1,16 +1,22 @@
 <script lang="ts">
+	import {
+		mediaKey,
+		type MediaSummary,
+		posterUrl,
+		slugify,
+		toMediaRouteKind
+	} from '@atmo-dev/kit/watch-data';
 	import { resolve } from '$app/paths';
 	import { Button, Icon } from '@atmo-dev/kit';
 	import { ChevronRight } from '@sketchyicons/svelte';
 	import Container from '$lib/components/Container.svelte';
 	import HorizontalScroller from '$lib/components/HorizontalScroller.svelte';
 	import MediaCollection from '$lib/components/MediaCollection.svelte';
-	import PosterPlaceholder from '$lib/components/PosterPlaceholder.svelte';
-	import Review from '$lib/components/Review.svelte';
+	import { PosterPlaceholder, ReviewCard } from '@atmo-dev/kit/watch';
+	import { links, likes } from '$lib/watch-cards';
+	import { loginDialog } from '$lib/login.svelte';
 	import type { FriendsHome, loadViewerHome } from '$lib/home-signed-in.server';
-	import type { MediaSummary, ReviewFeedPage } from '$lib/types';
-	import { posterUrl } from '$lib/images';
-	import { mediaKey, slugify, toMediaRouteKind } from '$lib/utils';
+	import type { ReviewFeedPage } from '$lib/types';
 	import FriendActivityCard from './FriendActivityCard.svelte';
 	import PosterActions from '$lib/components/PosterActions.svelte';
 
@@ -135,7 +141,18 @@
 							<h2 id="friends-reviews" class={headingClass}>Reviews from friends</h2>
 							<div class="mt-4 flex flex-col gap-4 text-sm">
 								{#each friends.reviews as review (review.uri)}
-									<Review {review} viewerDid={data.did} class="px-0 sm:px-0" />
+									<ReviewCard
+										{review}
+										viewerDid={data.did}
+										class="px-0 sm:px-0"
+										{links}
+										{likes}
+										onsignin={loginDialog.show}
+									>
+										{#snippet posterActions(poster, media)}
+											<PosterActions item={media} variant="more">{@render poster()}</PosterActions>
+										{/snippet}
+									</ReviewCard>
 								{/each}
 							</div>
 							{#if friends.moreReviews}
@@ -213,7 +230,18 @@
 				<h2 id="recent-reviews" class={headingClass}>Recent reviews</h2>
 				<div class="mt-4 flex flex-col gap-4">
 					{#each communityReviews as review (review.uri)}
-						<Review {review} viewerDid={data.did} class="px-0 sm:px-0" />
+						<ReviewCard
+							{review}
+							viewerDid={data.did}
+							class="px-0 sm:px-0"
+							{links}
+							{likes}
+							onsignin={loginDialog.show}
+						>
+							{#snippet posterActions(poster, media)}
+								<PosterActions item={media} variant="more">{@render poster()}</PosterActions>
+							{/snippet}
+						</ReviewCard>
 					{/each}
 				</div>
 				{#if cursor}

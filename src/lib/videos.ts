@@ -1,4 +1,4 @@
-import type { MediaImage } from './types';
+import type { MediaImage } from '@atmo-dev/kit/watch-data';
 
 export const VIDEO_TYPES = [
 	'trailer',

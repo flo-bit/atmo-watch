@@ -7,13 +7,18 @@
 	import Container from '$lib/components/Container.svelte';
 	import DefaultOpenGraphImage from '$lib/components/DefaultOpenGraphImage.svelte';
 	import HorizontalScroller from '$lib/components/HorizontalScroller.svelte';
-	import ItemsGrid from '$lib/components/ItemsGrid.svelte';
+	import { PosterGrid } from '@atmo-dev/kit/watch';
+	import { links } from '$lib/watch-cards';
+	import PosterActions from '$lib/components/PosterActions.svelte';
 	import SearchCommand from '$lib/components/SearchCommand.svelte';
 	import TabSelect from '$lib/components/TabSelect.svelte';
-	import { posterUrl } from '$lib/images';
+	import {
+		type MediaIdentity,
+		mediaKey,
+		type MediaSummary,
+		posterUrl
+	} from '@atmo-dev/kit/watch-data';
 	import { addTopRated, MIX_MAX_PICKS, mixSearch } from '$lib/mix';
-	import type { MediaIdentity, MediaSummary } from '$lib/types';
-	import { mediaKey } from '$lib/utils';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -176,7 +181,11 @@
 						]}
 					/>
 				{/if}
-				<ItemsGrid items={results} nofollow />
+				<PosterGrid items={results} nofollow {links}>
+					{#snippet actions(card, item)}
+						<PosterActions {item} overlayClass="aspect-2/3">{@render card()}</PosterActions>
+					{/snippet}
+				</PosterGrid>
 			{/if}
 		</section>
 	</Container>

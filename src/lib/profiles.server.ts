@@ -1,5 +1,5 @@
 import type { ActorIdentifier, Did } from '@atcute/lexicons';
-import { accountHandle } from '$lib/handles';
+import { accountHandle } from '@atmo-dev/kit/watch-data';
 import { getAtprotoCdnImageUrl } from '$lib/atproto/images';
 import { cachePublicData, getPublicDataCache } from '$lib/cache.server';
 import { contrail, resolveAccount } from '$lib/contrail-client.server';

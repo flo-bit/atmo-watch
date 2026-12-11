@@ -1,11 +1,12 @@
 import { page } from 'vitest/browser';
 import { expect, it } from 'vitest';
 import { render } from 'vitest-browser-svelte';
-import ItemCard from './ItemCard.svelte';
+import { PosterCard } from '@atmo-dev/kit/watch';
+import PosterCards from '$lib/testing/PosterCards.svelte';
 import '../../routes/layout.css';
 
 it('shows the title and year in a poster-shaped placeholder without a poster', async () => {
-	render(ItemCard, {
+	render(PosterCards, {
 		item: {
 			creativeWorkType: 'movie',
 			tmdbId: 1,
@@ -25,7 +26,7 @@ it('shows the title and year in a poster-shaped placeholder without a poster', a
 });
 
 it('keeps 2:3 when the card is narrow, as in the favourites row on a phone', async () => {
-	const { container } = render(ItemCard, {
+	const { container } = render(PosterCard, {
 		item: {
 			creativeWorkType: 'movie',
 			tmdbId: 2,
@@ -33,8 +34,7 @@ it('keeps 2:3 when the card is narrow, as in the favourites row on a phone', asy
 			poster: { source: 'tmdb', path: '/her.jpg' },
 			year: '2013'
 		},
-		showTitle: false,
-		actions: false
+		showTitle: false
 	});
 	(container as HTMLElement).style.width = '80px';
 	const box = page

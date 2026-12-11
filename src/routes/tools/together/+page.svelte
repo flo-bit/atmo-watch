@@ -8,10 +8,12 @@
 	import Avatar from '$lib/components/Avatar.svelte';
 	import Container from '$lib/components/Container.svelte';
 	import DefaultOpenGraphImage from '$lib/components/DefaultOpenGraphImage.svelte';
-	import ItemsGrid from '$lib/components/ItemsGrid.svelte';
+	import { PosterGrid } from '@atmo-dev/kit/watch';
+	import { links } from '$lib/watch-cards';
+	import PosterActions from '$lib/components/PosterActions.svelte';
 	import TabSelect from '$lib/components/TabSelect.svelte';
 	import { normalizeActor, TOGETHER_MAX_PEOPLE, togetherSearch } from '$lib/together';
-	import type { MediaSummary } from '$lib/types';
+	import type { MediaSummary } from '@atmo-dev/kit/watch-data';
 	import type { PageData } from './$types';
 
 	const searchActors = createActorSearch();
@@ -189,13 +191,21 @@
 				{#if shown(data.watchlist).length > 0}
 					<section class="mt-6">
 						<h2 class="text-sm font-medium text-base-400">From your watchlists</h2>
-						<ItemsGrid items={shown(data.watchlist)} nofollow />
+						<PosterGrid items={shown(data.watchlist)} nofollow {links}>
+							{#snippet actions(card, item)}
+								<PosterActions {item} overlayClass="aspect-2/3">{@render card()}</PosterActions>
+							{/snippet}
+						</PosterGrid>
 					</section>
 				{/if}
 				{#if shown(data.suggestions).length > 0}
 					<section class="mt-8">
 						<h2 class="text-sm font-medium text-base-400">Based on what you rated</h2>
-						<ItemsGrid items={shown(data.suggestions)} nofollow />
+						<PosterGrid items={shown(data.suggestions)} nofollow {links}>
+							{#snippet actions(card, item)}
+								<PosterActions {item} overlayClass="aspect-2/3">{@render card()}</PosterActions>
+							{/snippet}
+						</PosterGrid>
 					</section>
 				{/if}
 			{/if}

@@ -1,7 +1,7 @@
 <script lang="ts">
+	import { posterUrl } from '@atmo-dev/kit/watch-data';
 	import { invalidateAll } from '$app/navigation';
 	import { Modal, Button, Input, Select, Checkbox } from '@atmo-dev/kit';
-	import { posterUrl } from '$lib/images';
 	import { videoDialog } from '$lib/video.svelte';
 	import { submitVideo } from '$lib/video-write.remote';
 	import { VIDEO_TYPE_LABELS, VIDEO_TYPES, type VideoTarget, type VideoType } from '$lib/videos';

@@ -1,11 +1,14 @@
 <script lang="ts">
+	import type { MediaSummary } from '@atmo-dev/kit/watch-data';
 	import { resolve } from '$app/paths';
 	import { Button } from '@atmo-dev/kit';
 	import Container from '$lib/components/Container.svelte';
 	import MediaCollection from '$lib/components/MediaCollection.svelte';
-	import Review from '$lib/components/Review.svelte';
+	import { ReviewCard } from '@atmo-dev/kit/watch';
+	import { links, likes } from '$lib/watch-cards';
+	import PosterActions from '$lib/components/PosterActions.svelte';
 	import { loginDialog } from '$lib/login.svelte';
-	import type { MediaSummary, ReviewFeedPage } from '$lib/types';
+	import type { ReviewFeedPage } from '$lib/types';
 
 	let {
 		data
@@ -79,7 +82,11 @@
 			{#if reviews.length > 0}
 				<div class="mt-4 flex flex-col gap-4">
 					{#each reviews as review (review.uri)}
-						<Review {review} class="px-0 sm:px-0" />
+						<ReviewCard {review} class="px-0 sm:px-0" {links} {likes} onsignin={loginDialog.show}>
+							{#snippet posterActions(poster, media)}
+								<PosterActions item={media} variant="more">{@render poster()}</PosterActions>
+							{/snippet}
+						</ReviewCard>
 					{/each}
 				</div>
 

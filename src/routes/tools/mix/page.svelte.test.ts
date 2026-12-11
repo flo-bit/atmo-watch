@@ -1,7 +1,7 @@
 import { page } from 'vitest/browser';
 import { expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
-import type { MediaSummary } from '$lib/types';
+import type { MediaSummary } from '@atmo-dev/kit/watch-data';
 const mocks = vi.hoisted(() => ({ goto: vi.fn() }));
 vi.mock('$app/navigation', () => ({ goto: mocks.goto }));
 

@@ -1,16 +1,13 @@
 <script lang="ts">
-	import { handleLabel } from '$lib/handles';
+	import { handleLabel, posterUrl, slugify, toMediaRouteKind } from '@atmo-dev/kit/watch-data';
 	import { resolve } from '$app/paths';
 	import { isCanonicalResourceUri, parseCanonicalResourceUri } from '@atcute/lexicons';
 	import { Icon } from '@atmo-dev/kit';
 	import { TextAlignStart, Repeat } from '@sketchyicons/svelte';
 	import Avatar from '$lib/components/Avatar.svelte';
 	import PosterActions from '$lib/components/PosterActions.svelte';
-	import PosterPlaceholder from '$lib/components/PosterPlaceholder.svelte';
-	import Rating from '$lib/components/Rating.svelte';
-	import { posterUrl } from '$lib/images';
+	import { PosterPlaceholder, Rating } from '@atmo-dev/kit/watch';
 	import type { FriendActivity } from '$lib/home-signed-in.server';
-	import { slugify, toMediaRouteKind } from '$lib/utils';
 
 	let { entry }: { entry: FriendActivity } = $props();
 

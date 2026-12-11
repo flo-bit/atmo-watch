@@ -1,16 +1,14 @@
 <script lang="ts">
-	import { handleLabel } from '$lib/handles';
+	import { handleLabel, posterUrl, slugify, toMediaRouteKind } from '@atmo-dev/kit/watch-data';
 	import { resolve } from '$app/paths';
 	import { Icon } from '@atmo-dev/kit';
 	import { AlignLeft, Image as ImageIcon, Pencil, Repeat } from '@sketchyicons/svelte';
 	import Container from '$lib/components/Container.svelte';
 	import DefaultOpenGraphImage from '$lib/components/DefaultOpenGraphImage.svelte';
-	import Rating from '$lib/components/Rating.svelte';
+	import { Rating } from '@atmo-dev/kit/watch';
 	import { dayOfMonth, groupByMonth } from '$lib/diary';
-	import { posterUrl } from '$lib/images';
 	import { reviewDialog } from '$lib/review.svelte';
 	import type { DiaryEntry } from '$lib/types';
-	import { slugify, toMediaRouteKind } from '$lib/utils';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();

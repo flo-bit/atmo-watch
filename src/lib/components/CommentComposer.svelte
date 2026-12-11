@@ -1,11 +1,11 @@
 <script lang="ts">
-	import { handleLabel } from '$lib/handles';
+	import { handleLabel, type ReviewCardModel } from '@atmo-dev/kit/watch-data';
 	import { invalidateAll } from '$app/navigation';
 	import { Button, Textarea, Icon } from '@atmo-dev/kit';
 	import { Send } from '@sketchyicons/svelte';
 	import { isCanonicalResourceUri, parseCanonicalResourceUri } from '@atcute/lexicons';
 	import { createReviewComment } from '$lib/comment-write.remote';
-	import type { ReviewCardModel, ReviewCommentModel } from '$lib/types';
+	import type { ReviewCommentModel } from '$lib/types';
 	import Avatar from './Avatar.svelte';
 
 	let {

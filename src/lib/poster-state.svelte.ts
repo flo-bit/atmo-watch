@@ -1,7 +1,11 @@
 import { SvelteMap } from 'svelte/reactivity';
-import { posterUrl } from '$lib/images';
-import type { MediaIdentity, MediaSummary, PosterState } from '$lib/types';
-import { mediaKey } from '$lib/utils';
+import {
+	type MediaIdentity,
+	mediaKey,
+	type MediaSummary,
+	posterUrl
+} from '@atmo-dev/kit/watch-data';
+import type { PosterState } from '$lib/types';
 
 export type { PosterState };
 export type PosterToggle = 'watched' | 'liked' | 'watchlisted';

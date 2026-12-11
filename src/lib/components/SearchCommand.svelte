@@ -1,14 +1,19 @@
 <script lang="ts">
+	import {
+		mediaKey,
+		type MediaSummary,
+		posterUrl,
+		slugify,
+		toMediaRouteKind
+	} from '@atmo-dev/kit/watch-data';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { Command } from 'bits-ui';
 	import { Button, Icon } from '@atmo-dev/kit';
 	import { Search, LoaderCircle, Star } from '@sketchyicons/svelte';
-	import { posterUrl } from '$lib/images';
 	import { loginDialog } from '$lib/login.svelte';
 	import { reviewDialog } from '$lib/review.svelte';
-	import type { MediaSummary } from '$lib/types';
-	import { cn, mediaKey, slugify, toMediaRouteKind } from '$lib/utils';
+	import { cn } from '$lib/utils';
 
 	let {
 		did,

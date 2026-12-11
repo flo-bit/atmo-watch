@@ -35,8 +35,8 @@ importers:
         specifier: 0.28.0
         version: 0.28.0(patch_hash=19ae506e5d74564a8bbe7a379f80a4b9301e7c5838fac541103ebf75969a98de)(prettier@3.9.6)(typescript@6.0.3)(wrangler@4.123.0(@cloudflare/workers-types@5.20260815.1))
       '@atmo-dev/kit':
-        specifier: 0.39.0
-        version: 0.39.0(@atcute/cbor@2.3.6(@atcute/cid@2.5.0))(@sveltejs/kit@2.70.2(@opentelemetry/api@1.9.0)(@sveltejs/vite-plugin-svelte@7.3.0(svelte@5.56.9(@typescript-eslint/types@8.67.0))(vite@8.2.1(@types/node@24.13.3)(esbuild@0.28.1)(jiti@2.7.0)(yaml@2.9.0)))(svelte@5.56.9(@typescript-eslint/types@8.67.0))(typescript@6.0.3)(vite@8.2.1(@types/node@24.13.3)(esbuild@0.28.1)(jiti@2.7.0)(yaml@2.9.0)))(@tiptap/extensions@3.35.2(@tiptap/core@3.35.2(@tiptap/pm@3.35.2))(@tiptap/pm@3.35.2))(svelte@5.56.9(@typescript-eslint/types@8.67.0))(tailwindcss@4.3.3)(typescript@6.0.3)
+        specifier: 0.41.0
+        version: 0.41.0(@atcute/cbor@2.3.6(@atcute/cid@2.5.0))(@sveltejs/kit@2.70.2(@opentelemetry/api@1.9.0)(@sveltejs/vite-plugin-svelte@7.3.0(svelte@5.56.9(@typescript-eslint/types@8.67.0))(vite@8.2.1(@types/node@24.13.3)(esbuild@0.28.1)(jiti@2.7.0)(yaml@2.9.0)))(svelte@5.56.9(@typescript-eslint/types@8.67.0))(typescript@6.0.3)(vite@8.2.1(@types/node@24.13.3)(esbuild@0.28.1)(jiti@2.7.0)(yaml@2.9.0)))(@tiptap/extensions@3.35.2(@tiptap/core@3.35.2(@tiptap/pm@3.35.2))(@tiptap/pm@3.35.2))(svelte@5.56.9(@typescript-eslint/types@8.67.0))(tailwindcss@4.3.3)(typescript@6.0.3)
       '@earendil-works/pi-coding-agent':
         specifier: ^0.84.2
         version: 0.84.2(ws@8.21.3)(zod@3.25.76)
@@ -184,6 +184,11 @@ packages:
     peerDependencies:
       '@atcute/lexicons': ^2.0.0
 
+  '@atcute/atproto@5.0.0':
+    resolution: {integrity: sha512-uyn9jb9qRyY2RngXzedkmmlQ7nf86kljVxPffarOoCBKbt2qosoUdDZrhNIjA0BTdlTFcAhD94kiP04bL29ALw==}
+    peerDependencies:
+      '@atcute/lexicons': ^3.0.0
+
   '@atcute/bluesky-richtext-parser@2.1.3':
     resolution: {integrity: sha512-V/KYkbBDyVRJQC08na0Gr445yiYRpoMV5y+VUDHpfBa5VeiQ2KqVbk25nWz6cUK0I3b0t33hWCe73B8415xKUQ==}
 
@@ -191,6 +196,11 @@ packages:
     resolution: {integrity: sha512-cbwJWdu69arjoxdIFSQYcSVUGtkG1IDYdG/uK4Grk5epWv6mEe6XVkr9UNWB0PmYxvX1f0s1jLSFeSAagUxewA==}
     peerDependencies:
       '@atcute/lexicons': ^2.0.0
+
+  '@atcute/bluesky@5.0.1':
+    resolution: {integrity: sha512-3vhzvGGDIsXYU8hZYwM19CQlN43P4Mal0cTsr4clPeRFjXOZi5STkPYA8lf6HRz4i+n/wWeRnIsann7QhHSdGg==}
+    peerDependencies:
+      '@atcute/lexicons': ^3.0.0
 
   '@atcute/car@6.0.2':
     resolution: {integrity: sha512-6AaLjO0zrFD8R/aK7jwrqHEmLzfVilu/5pv4LAcUjxIYfBrw+nThV2FVLPtA4Jt59tIhjp5tQDP+9sx1eqQp+A==}
@@ -307,6 +317,11 @@ packages:
       '@atcute/cid': ^2.0.0
       '@atcute/lexicons': ^2.0.0
 
+  '@atcute/standard-site@3.0.0':
+    resolution: {integrity: sha512-nRe8WDi5WN18InOz1wp6WxcGt3xWly32vF+4MtR0knXa009eLqkCsr1GlAtPGWubpIN5l1BC8u/qgIGiruRv/w==}
+    peerDependencies:
+      '@atcute/lexicons': ^3.0.0
+
   '@atcute/tid@1.1.4':
     resolution: {integrity: sha512-RVjGAxu+WgcQjs7AkicZKOqLOncnuXh7a0xUHTfXTYZjXSszB7jBLgrcLWjpU0mBTko9dT+GajsXAcBGYmzYKQ==}
 
@@ -349,8 +364,8 @@ packages:
       wrangler:
         optional: true
 
-  '@atmo-dev/kit@0.39.0':
-    resolution: {integrity: sha512-zNx41+NlVSSXzA2yRz0ATK/4Zk0NZUepFEmquwNSKlX/KsC5uvuwnGncgGFaZJlxQ7HKuuG6LcFROS6txQek1w==}
+  '@atmo-dev/kit@0.41.0':
+    resolution: {integrity: sha512-lI9XX6Eg35zJX1Tq1ax9+xKSz6Zw4vugLUui5pNZ0M55HDDBVf6XVxAzdxwEy2ZH4W8nNIddwds1FeOOIvraBA==}
     peerDependencies:
       maplibre-gl: ^6.16.0
       svelte: '>=5.48.0 <6'
@@ -1335,6 +1350,10 @@ packages:
 
   '@noble/hashes@1.8.0':
     resolution: {integrity: sha512-jCs9ldd7NwzpgXDIf6P3+NrHh9/sD6CQdxHyjQI+h/6rDNo88ypBxxz45UDuZHz9r3tNz7N/VInSVoVdtXEI4A==}
+    engines: {node: ^14.21.3 || >=16}
+
+  '@noble/hashes@1.8.2':
+    resolution: {integrity: sha512-VikVyIydzTgljeRv24Tm3dC6OlUzV9maz6WNtXgNsXXqSWsLggZ5SiVRjnIOuPIscCxpV/8PszvRW2mpsVgKBA==}
     engines: {node: ^14.21.3 || >=16}
 
   '@noble/secp256k1@3.1.0':
@@ -2905,6 +2924,9 @@ packages:
   pathe@2.0.3:
     resolution: {integrity: sha512-WUjGcAqP1gQacoQe+OBJsFA7Ld4DyXuUIjZ5cc75cLHvJ7dtNsTugphxIADwspS+AraAUePCKrSVtPLFj/F88w==}
 
+  perfect-freehand@1.2.3:
+    resolution: {integrity: sha512-bHZSfqDHGNlPpgH2yxXgPHlQSPpEbo+qg7li0M78J9vNAi2yjwLeA4x79BEQhX44lEWpCLSFCeRZwpw0niiXPA==}
+
   picocolors@1.1.1:
     resolution: {integrity: sha512-xceH2snhtb5M9liqDsmEw56le376mTZkEX/jEb/RxNFyegNul7eNslCXP9FDj/Lcu0X8KEyMceP2ntpaHrDEVA==}
 
@@ -3632,12 +3654,21 @@ snapshots:
     dependencies:
       '@atcute/lexicons': 2.1.1
 
+  '@atcute/atproto@5.0.0(@atcute/lexicons@3.0.0)':
+    dependencies:
+      '@atcute/lexicons': 3.0.0
+
   '@atcute/bluesky-richtext-parser@2.1.3': {}
 
   '@atcute/bluesky@4.0.18(@atcute/lexicons@2.1.1)':
     dependencies:
       '@atcute/atproto': 4.0.4(@atcute/lexicons@2.1.1)
       '@atcute/lexicons': 2.1.1
+
+  '@atcute/bluesky@5.0.1(@atcute/lexicons@3.0.0)':
+    dependencies:
+      '@atcute/atproto': 5.0.0(@atcute/lexicons@3.0.0)
+      '@atcute/lexicons': 3.0.0
 
   '@atcute/car@6.0.2(@atcute/cbor@2.3.6(@atcute/cid@2.5.0))(@atcute/cid@2.5.0)':
     dependencies:
@@ -3844,6 +3875,11 @@ snapshots:
       '@atcute/mst': 1.0.3(@atcute/cbor@2.3.6(@atcute/cid@2.5.0))(@atcute/cid@2.5.0)
       '@atcute/uint8array': 1.1.5
 
+  '@atcute/standard-site@3.0.0(@atcute/lexicons@3.0.0)':
+    dependencies:
+      '@atcute/atproto': 5.0.0(@atcute/lexicons@3.0.0)
+      '@atcute/lexicons': 3.0.0
+
   '@atcute/tid@1.1.4':
     dependencies:
       '@atcute/time-ms': 1.3.3
@@ -3912,10 +3948,13 @@ snapshots:
       - typescript
       - utf-8-validate
 
-  '@atmo-dev/kit@0.39.0(@atcute/cbor@2.3.6(@atcute/cid@2.5.0))(@sveltejs/kit@2.70.2(@opentelemetry/api@1.9.0)(@sveltejs/vite-plugin-svelte@7.3.0(svelte@5.56.9(@typescript-eslint/types@8.67.0))(vite@8.2.1(@types/node@24.13.3)(esbuild@0.28.1)(jiti@2.7.0)(yaml@2.9.0)))(svelte@5.56.9(@typescript-eslint/types@8.67.0))(typescript@6.0.3)(vite@8.2.1(@types/node@24.13.3)(esbuild@0.28.1)(jiti@2.7.0)(yaml@2.9.0)))(@tiptap/extensions@3.35.2(@tiptap/core@3.35.2(@tiptap/pm@3.35.2))(@tiptap/pm@3.35.2))(svelte@5.56.9(@typescript-eslint/types@8.67.0))(tailwindcss@4.3.3)(typescript@6.0.3)':
+  '@atmo-dev/kit@0.41.0(@atcute/cbor@2.3.6(@atcute/cid@2.5.0))(@sveltejs/kit@2.70.2(@opentelemetry/api@1.9.0)(@sveltejs/vite-plugin-svelte@7.3.0(svelte@5.56.9(@typescript-eslint/types@8.67.0))(vite@8.2.1(@types/node@24.13.3)(esbuild@0.28.1)(jiti@2.7.0)(yaml@2.9.0)))(svelte@5.56.9(@typescript-eslint/types@8.67.0))(typescript@6.0.3)(vite@8.2.1(@types/node@24.13.3)(esbuild@0.28.1)(jiti@2.7.0)(yaml@2.9.0)))(@tiptap/extensions@3.35.2(@tiptap/core@3.35.2(@tiptap/pm@3.35.2))(@tiptap/pm@3.35.2))(svelte@5.56.9(@typescript-eslint/types@8.67.0))(tailwindcss@4.3.3)(typescript@6.0.3)':
     dependencies:
+      '@atcute/atproto': 5.0.0(@atcute/lexicons@3.0.0)
+      '@atcute/bluesky': 5.0.1(@atcute/lexicons@3.0.0)
       '@atcute/bluesky-richtext-parser': 2.1.3
       '@atcute/lexicons': 3.0.0
+      '@atcute/standard-site': 3.0.0(@atcute/lexicons@3.0.0)
       '@atcute/tid': 1.1.4
       '@dasl/tile-lexicon': 4.1.0
       '@dasl/tile-loader': 5.1.0(@atcute/cbor@2.3.6(@atcute/cid@2.5.0))
@@ -3926,6 +3965,7 @@ snapshots:
       '@fontsource-variable/nunito': 5.3.1
       '@fontsource-variable/source-serif-4': 5.3.2
       '@internationalized/date': 3.12.4
+      '@noble/hashes': 1.8.2
       '@number-flow/svelte': 0.4.2(svelte@5.56.9(@typescript-eslint/types@8.67.0))
       '@sketchyicons/svelte': 0.5.0(svelte@5.56.9(@typescript-eslint/types@8.67.0))
       '@tiptap/core': 3.35.2(@tiptap/pm@3.35.2)
@@ -3955,6 +3995,7 @@ snapshots:
       hls.js: 1.7.5
       i18n-iso-countries: 7.14.0
       lowlight: 3.3.0
+      perfect-freehand: 1.2.3
       svelte: 5.56.9(@typescript-eslint/types@8.67.0)
       svelte-boring-avatars: 1.2.6
       tailwind-merge: 3.7.3
@@ -4937,6 +4978,8 @@ snapshots:
       '@noble/hashes': 1.8.0
 
   '@noble/hashes@1.8.0': {}
+
+  '@noble/hashes@1.8.2': {}
 
   '@noble/secp256k1@3.1.0': {}
 
@@ -6377,6 +6420,8 @@ snapshots:
   path-to-regexp@6.3.0: {}
 
   pathe@2.0.3: {}
+
+  perfect-freehand@1.2.3: {}
 
   picocolors@1.1.1: {}
 

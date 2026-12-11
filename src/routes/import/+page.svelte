@@ -5,7 +5,7 @@
 	import { FileArchive, LoaderCircle } from '@sketchyicons/svelte';
 	import Container from '$lib/components/Container.svelte';
 	import SearchCommand from '$lib/components/SearchCommand.svelte';
-	import { posterUrl } from '$lib/images';
+	import { type MediaSummary, posterUrl } from '@atmo-dev/kit/watch-data';
 	import { loginDialog } from '$lib/login.svelte';
 	import {
 		filmKey,
@@ -32,7 +32,6 @@
 		type ImportItem,
 		type ImportPlan
 	} from '$lib/letterboxd/plan';
-	import type { MediaSummary } from '$lib/types';
 	import { cn } from '$lib/utils';
 	import PosterStrip from './PosterStrip.svelte';
 	import type { PageData } from './$types';

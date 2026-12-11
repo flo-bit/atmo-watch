@@ -1,12 +1,11 @@
 <script lang="ts">
+	import { posterUrl, slugify } from '@atmo-dev/kit/watch-data';
 	import { resolve } from '$app/paths';
 	import { Button, Icon } from '@atmo-dev/kit';
 	import { ChevronDown } from '@sketchyicons/svelte';
 	import HorizontalScroller from './HorizontalScroller.svelte';
 	import { calendarDayDifference, formatCalendarDate } from '$lib/dates';
-	import { posterUrl } from '$lib/images';
 	import type { MediaDetails, TvEpisodeSummary, TvSeasonSummary } from '$lib/types';
-	import { slugify } from '$lib/utils';
 
 	let {
 		item,

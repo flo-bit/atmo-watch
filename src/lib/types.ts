@@ -1,23 +1,15 @@
-export type SupportedCreativeWorkType = 'movie' | 'tv_show';
-
-export type MediaImage = { source: 'tmdb'; path: string } | { source: 'remote'; url: string };
-
-export type MediaIdentity = {
-	creativeWorkType: SupportedCreativeWorkType;
-	tmdbId: number;
-};
+import type {
+	MediaIdentity,
+	MediaImage,
+	MediaSummary,
+	ReviewCardModel,
+	WatchActor
+} from '@atmo-dev/kit/watch-data';
 
 export type TopRatedMedia = MediaIdentity & {
 	score: number;
 	weightedScore: number;
 	ratingCount: number;
-};
-
-export type MediaSummary = MediaIdentity & {
-	title: string;
-	poster: MediaImage | null;
-	/** Release year, when known; shown on a placeholder without a poster. */
-	year?: string | null;
 };
 
 export type MediaDetails = MediaSummary & {
@@ -102,29 +94,6 @@ export type MediaCredit = MediaSummary & {
 	voteCount: number;
 };
 
-export type ActorSummary = {
-	did: string;
-	handle: string;
-	displayName?: string;
-	avatarUrl?: string;
-};
-
-export type ReviewCardModel = {
-	uri: string;
-	/** When it was watched. */
-	createdAt: string;
-	author: ActorSummary;
-	media: MediaSummary;
-	/** 1–10, or 0 for a written review without a rating. */
-	rating: number;
-	isRevisit: boolean;
-	text: string;
-	containsSpoilers: boolean;
-	likeCount: number;
-	commentCount: number;
-	viewerLikeUri?: string | null;
-};
-
 export type ReviewFeedPage = {
 	reviews: ReviewCardModel[];
 	cursor: string | null;
@@ -132,24 +101,11 @@ export type ReviewFeedPage = {
 
 export type ReviewCommentModel = {
 	uri: string;
-	author: ActorSummary;
+	author: WatchActor;
 	text: string;
 	createdAt: string;
 	parentUri: string;
 	rootUri: string | null;
-};
-
-export type MediaListModel = {
-	uri: string;
-	rkey: string;
-	author: ActorSummary;
-	name: string;
-	description: string;
-	listType?: string;
-	ordered: boolean;
-	createdAt: string;
-	itemCount: number;
-	previewItems: MediaSummary[];
 };
 
 export type ExternalRating = {

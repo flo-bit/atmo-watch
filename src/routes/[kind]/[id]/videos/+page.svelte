@@ -3,8 +3,7 @@
 	import Container from '$lib/components/Container.svelte';
 	import DefaultOpenGraphImage from '$lib/components/DefaultOpenGraphImage.svelte';
 	import VideoGallery from '$lib/components/VideoGallery.svelte';
-	import { posterUrl } from '$lib/images';
-	import { slugify, toMediaRouteKind } from '$lib/utils';
+	import { posterUrl, slugify, toMediaRouteKind } from '@atmo-dev/kit/watch-data';
 	import { VIDEO_TYPE_LABELS, VIDEO_TYPES, type VideoType } from '$lib/videos';
 	import type { PageData } from './$types';
 

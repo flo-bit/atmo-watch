@@ -2,8 +2,7 @@
 	import { resolve } from '$app/paths';
 	import Container from '$lib/components/Container.svelte';
 	import DefaultOpenGraphImage from '$lib/components/DefaultOpenGraphImage.svelte';
-	import { backdropUrl, posterUrl } from '$lib/images';
-	import { slugify } from '$lib/utils';
+	import { backdropUrl, posterUrl, slugify } from '@atmo-dev/kit/watch-data';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();

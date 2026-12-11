@@ -2,7 +2,7 @@ import { error, fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { isMediaArtworkCurator, setMediaArtworkOverride } from '$lib/media-curation.server';
 import { getMediaArtworkEditor, TMDBError } from '$lib/tmdb.server';
-import { parseMediaRouteKind, parseTmdbId } from '$lib/utils';
+import { parseMediaRouteKind, parseTmdbId } from '@atmo-dev/kit/watch-data';
 
 function requireCurator(locals: App.Locals) {
 	if (!locals.did) error(401, 'Log in to edit media artwork');

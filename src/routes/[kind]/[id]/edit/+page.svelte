@@ -3,7 +3,7 @@
 	import { Check, ChevronDown, RotateCcw } from '@sketchyicons/svelte';
 	import DefaultOpenGraphImage from '$lib/components/DefaultOpenGraphImage.svelte';
 	import MediaHero from '$lib/components/MediaHero.svelte';
-	import { backdropUrl, logoUrl } from '$lib/images';
+	import { backdropUrl, logoUrl } from '@atmo-dev/kit/watch-data';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();

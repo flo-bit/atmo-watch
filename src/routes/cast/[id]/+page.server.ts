@@ -1,7 +1,7 @@
 import { error } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
 import { getPersonPage, TMDBError } from '$lib/tmdb.server';
-import { mediaKey, parseTmdbId } from '$lib/utils';
+import { mediaKey, parseTmdbId } from '@atmo-dev/kit/watch-data';
 import type { MediaCredit } from '$lib/types';
 
 function creditRelevanceScore(credit: MediaCredit) {

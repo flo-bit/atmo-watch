@@ -5,7 +5,7 @@ import { render } from 'vitest-browser-svelte';
 vi.mock('$lib/review-interactions.remote', () => ({ likeReview: vi.fn(), unlikeReview: vi.fn() }));
 
 import type { FriendReviewsPage } from '$lib/home-signed-in.server';
-import type { ReviewCardModel } from '$lib/types';
+import type { ReviewCardModel } from '@atmo-dev/kit/watch-data';
 import FriendReviews from './+page.svelte';
 import '../../layout.css';
 

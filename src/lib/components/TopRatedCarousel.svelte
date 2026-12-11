@@ -1,11 +1,10 @@
 <script lang="ts">
+	import { backdropUrl, logoUrl, slugify, toMediaRouteKind } from '@atmo-dev/kit/watch-data';
 	import { resolve } from '$app/paths';
 	import { Icon } from '@atmo-dev/kit';
 	import { ChevronLeft, ChevronRight } from '@sketchyicons/svelte';
 	import { fade } from 'svelte/transition';
-	import { backdropUrl, logoUrl } from '$lib/images';
 	import type { MediaFeature } from '$lib/types';
-	import { slugify, toMediaRouteKind } from '$lib/utils';
 	import ExternalRatings from './ExternalRatings.svelte';
 
 	let { items }: { items: readonly MediaFeature[] } = $props();

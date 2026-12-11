@@ -7,8 +7,7 @@ import {
 	TOGETHER_MIN_WATCHLIST
 } from '$lib/together';
 import { getMixSources } from '$lib/tmdb.server';
-import type { MediaSummary } from '$lib/types';
-import { mediaKey } from '$lib/utils';
+import { mediaKey, type MediaSummary } from '@atmo-dev/kit/watch-data';
 import { getActorLibrary } from '$lib/watched.server';
 import type { PageServerLoad } from './$types';
 

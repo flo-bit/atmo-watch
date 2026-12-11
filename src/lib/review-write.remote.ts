@@ -17,7 +17,7 @@ import {
 	reviewTextLimit,
 	watchedDateToCreatedAt
 } from '$lib/diary';
-import { isWatchedList } from '$lib/lists.server';
+import { isWatchedList } from '@atmo-dev/kit/watch-data';
 import {
 	buildReviewRecord,
 	buildListItemRecord,
