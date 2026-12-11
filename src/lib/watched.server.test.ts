@@ -6,6 +6,7 @@ vi.mock('$lib/contrail-client.server', () => ({ contrail: { get: mocks.get } }))
 import { getActorLibrary } from './watched.server';
 
 const did = 'did:plc:viewer';
+const listUri = (rkey: string) => `at://${did}/social.popfeed.feed.list/${rkey}`;
 const ok = (records: unknown[]) => ({ ok: true, data: { records } });
 const item = (creativeWorkType: string, tmdbId: string) => ({
 	value: { creativeWorkType, identifiers: { tmdbId } }
@@ -33,14 +34,14 @@ describe('library', () => {
 		mocks.get.mockImplementation((method: string, { params }: { params: { listUri?: string } }) => {
 			if (method === 'watch.atmo.list.listRecords') {
 				return ok([
-					{ uri: 'at://watched', value: { name: 'Seen', listType: 'watched' } },
-					{ uri: 'at://legacy', value: { name: 'Watched Shows' } },
-					{ uri: 'at://watchlist', value: { name: 'Later', listType: 'watchlist' } }
+					{ uri: listUri('watched'), value: { name: 'Seen', listType: 'watched' } },
+					{ uri: listUri('legacy'), value: { name: 'Watched Shows' } },
+					{ uri: listUri('watchlist'), value: { name: 'Later', listType: 'watchlist' } }
 				]);
 			}
 			if (method === 'watch.atmo.listItem.listRecords') {
-				if (params.listUri === 'at://watched') return ok([item('movie', '603')]);
-				if (params.listUri === 'at://legacy') return ok([item('tv_show', '1396')]);
+				if (params.listUri === listUri('watched')) return ok([item('movie', '603')]);
+				if (params.listUri === listUri('legacy')) return ok([item('tv_show', '1396')]);
 				return ok([item('movie', '999')]);
 			}
 			return ok([
@@ -104,16 +105,19 @@ describe('watchlist and liked titles', () => {
 		mocks.get.mockImplementation((method: string, { params }: { params: { listUri?: string } }) => {
 			if (method === 'watch.atmo.list.listRecords') {
 				return ok([
-					{ uri: 'at://movies', value: { name: 'Movie Watchlist', listType: 'movie_watchlist' } },
-					{ uri: 'at://untyped', value: { name: 'My watchlist' } },
-					{ uri: 'at://seen', value: { name: 'Watched Movies', listType: 'watched_movies' } },
-					{ uri: 'at://other', value: { name: 'Favourites', listType: 'default' } }
+					{
+						uri: listUri('movies'),
+						value: { name: 'Movie Watchlist', listType: 'movie_watchlist' }
+					},
+					{ uri: listUri('untyped'), value: { name: 'My watchlist' } },
+					{ uri: listUri('seen'), value: { name: 'Watched Movies', listType: 'watched_movies' } },
+					{ uri: listUri('other'), value: { name: 'Favourites', listType: 'default' } }
 				]);
 			}
 			if (method === 'watch.atmo.listItem.listRecords') {
-				if (params.listUri === 'at://movies') return ok([saved('1'), saved('2'), saved('3')]);
-				if (params.listUri === 'at://untyped') return ok([saved('2'), saved('4')]);
-				if (params.listUri === 'at://seen') return ok([item('movie', '3')]);
+				if (params.listUri === listUri('movies')) return ok([saved('1'), saved('2'), saved('3')]);
+				if (params.listUri === listUri('untyped')) return ok([saved('2'), saved('4')]);
+				if (params.listUri === listUri('seen')) return ok([item('movie', '3')]);
 				return ok([saved('9')]);
 			}
 			return ok([review('movie', '4', 5, '2026-01-01T00:00:00.000Z')]);
