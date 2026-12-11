@@ -187,12 +187,12 @@
 
 		<div
 			class={`mx-4 flex flex-col items-center gap-2 border-t border-white/10 pt-4 ${rating > 0 ? 'pb-3' : 'pb-4'}`}
-			aria-busy={ratingSaving}
 		>
 			<RatingInput
 				value={rating}
 				onchange={(value) => void rate(value)}
-				disabled={waiting || ratingSaving}
+				busy={ratingSaving}
+				disabled={waiting}
 				starClass="size-10 lg:size-8"
 			/>
 			{#if rating > 0}

@@ -121,6 +121,23 @@ it('rates with half stars, clears, and opens the log with the rating', async () 
 	expect(reviewDialog.rating).toBe(7);
 });
 
+it('keeps the stars focusable and ignores picks while a rating saves', async () => {
+	let finish = () => {};
+	reviews.rateMedia.mockReturnValue(new Promise<void>((resolve) => (finish = resolve)));
+	render(MediaActions, { item, did: 'did:plc:me', state: empty, onRefresh: vi.fn() });
+
+	const stars = page.getByRole('group', { name: 'Your rating' });
+	const pick = page.getByRole('radio', { name: '3.5 out of 5 stars' });
+	await pick.click();
+	await expect.element(stars).toHaveAttribute('aria-busy', 'true');
+	await expect.element(pick).toBeEnabled();
+	await page.getByRole('radio', { name: '5 out of 5 stars', exact: true }).click();
+	expect(reviews.rateMedia).toHaveBeenCalledTimes(1);
+
+	finish();
+	await expect.element(stars).not.toHaveAttribute('aria-busy');
+});
+
 it('opens login for every action when signed out', async () => {
 	render(MediaActions, { item, did: null });
 	for (const name of ['Mark as watched', 'Like', 'Watchlist', 'Log']) {
