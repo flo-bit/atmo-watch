@@ -314,6 +314,39 @@ describe('friends who logged a title', () => {
 		]);
 	});
 
+	it('takes watch, stars and text from independent events and breaks watch ties by DID', async () => {
+		const date = '2026-03-01T12:00:00.000Z';
+		const list = insert('list', ALICE, { listType: 'watched' });
+		watchedItem(ALICE, list, '1', { completedAt: date });
+		watchedItem(CAROL, list, '1'); // Not the list owner.
+		review(BOB, '1', date, 0);
+		review(ALICE, '1', '2026-02-01', 2, { text: '\t\u00a0' });
+		const written = review(ALICE, '1', '2026-01-01', 10, { text: 'First watch' });
+		review(ALICE, '1', '2025-01-01', 9, { text: 'Older import with a larger URI' });
+		review(ALICE, '1', '2026-02-03', 11);
+		review(ALICE, '1', '2026-02-04', 4.5);
+		review(ALICE, '1', '2026-02-05', 0, { rating: '8' });
+		const hidden = review(ALICE, '1', '2026-04-01', 7, { text: 'Hidden review' });
+		sqlite
+			.prepare('INSERT INTO moderation_hidden (subject, kind) VALUES (?, ?)')
+			.run(hidden, 'takedown');
+		expect(await friendsOf([CAROL, BOB, ALICE])).toEqual([
+			{ did: ALICE, watchedAt: date, rating: 2, reviewUri: written },
+			{ did: BOB, watchedAt: date }
+		]);
+	});
+
+	it('breaks equal watched times by index time then URI, even for undated logs', async () => {
+		const log = (rating: number) => review(ALICE, '1', 'invalid', rating, { text: 'Review' });
+		log(9);
+		const winner = log(1);
+		const older = log(6);
+		sqlite
+			.prepare('UPDATE records_review SET time_us = CASE WHEN uri = ? THEN 1 ELSE 2 END')
+			.run(older);
+		expect(await friendsOf([ALICE])).toEqual([{ did: ALICE, rating: 1, reviewUri: winner }]);
+	});
+
 	it('includes friends who only marked it watched', async () => {
 		const watched = insert('list', BOB, { name: 'Watched Movies', listType: 'watched_movies' });
 		const watchlist = insert('list', ALICE, { name: 'Watchlist', listType: 'movie_watchlist' });
@@ -350,6 +383,8 @@ describe('friends who logged a title', () => {
 			.prepare(`EXPLAIN QUERY PLAN ${sql}`)
 			.all(...(bindings as string[]))
 			.map((row) => String((row as { detail: string }).detail));
+		// Joining the ranked lanes used to scan each one again for every friend.
+		expect(plan.some((line) => /SCAN (rated|written) LEFT-JOIN/.test(line))).toBe(false);
 		// Per person and title, not each person's whole history.
 		expect(
 			plan.some((line) =>

@@ -353,19 +353,16 @@ export async function queryMediaFriends(
 	const result = await db
 		.prepare(
 			`WITH actors AS (SELECT value AS did FROM json_each(?)),
-			 reviews AS (
+			 events AS (
 			   SELECT r.uri, r.did, r.time_us, ${createdAt} AS watched_at,
 			          CASE WHEN TYPEOF(${rating}) = 'integer' AND ${rating} BETWEEN 1 AND 10
 			               THEN ${rating} END AS rating,
-			          CASE WHEN ${hasTextSql(field('r', 'text'))} THEN 1 ELSE 0 END AS has_text
+			          CASE WHEN ${hasTextSql(field('r', 'text'))} THEN r.uri END AS review_uri
 			     FROM ${recordsTableName('review')} r
 			    WHERE r.did IN (SELECT did FROM actors) AND ${mediaConditions(db, 'r')}
 			      AND ${sameTitle('r')}
-			 ),
-			 events AS (
-			   SELECT uri, did, time_us, watched_at FROM reviews
 			   UNION ALL
-			   SELECT li.uri, li.did, li.time_us, COALESCE(${completedAt}, ${addedAt}) AS watched_at
+			   SELECT li.uri, li.did, li.time_us, COALESCE(${completedAt}, ${addedAt}), NULL, NULL
 			     FROM ${recordsTableName('listItem')} li
 			     JOIN ${recordsTableName('list')} l
 			       ON l.uri = ${field('li', 'listUri')} AND l.did = li.did AND l.record IS NOT NULL
@@ -374,35 +371,26 @@ export async function queryMediaFriends(
 			      AND (${listType} IN (${placeholders(WATCHED_LIST_TYPES)})
 			           OR (${listType} IS NULL AND ${listName} IN (${placeholders(WATCHED_LIST_NAMES)})))
 			 ),
-			 latest AS (
-			   SELECT did, watched_at, ROW_NUMBER() OVER (
-			            PARTITION BY did ORDER BY ${latestFirst('e.watched_at', 'e')}
-			          ) AS rank
+			 ranked AS (
+			   -- Count non-null values newest first. Only the first qualifying row
+			   -- has both a count of one and a non-null value for that field.
+			   SELECT did, watched_at, rating, review_uri,
+			          COUNT(*) OVER recent AS watch_rank,
+			          COUNT(rating) OVER recent AS rating_rank,
+			          COUNT(review_uri) OVER recent AS written_rank
 			     FROM events e
-			 ),
-			 rated AS (
-			   SELECT did, rating, ROW_NUMBER() OVER (
-			            PARTITION BY did ORDER BY ${latestFirst('r.watched_at')}
-			          ) AS rank
-			     FROM reviews r
-			    WHERE rating IS NOT NULL
-			 ),
-			 written AS (
-			   SELECT did, uri, ROW_NUMBER() OVER (
-			            PARTITION BY did ORDER BY ${latestFirst('r.watched_at')}
-			          ) AS rank
-			     FROM reviews r
-			    WHERE has_text = 1
+			   WINDOW recent AS (
+			     PARTITION BY did ORDER BY ${latestFirst('e.watched_at', 'e')}
+			     ROWS UNBOUNDED PRECEDING
+			   )
 			 )
-			 SELECT l.did,
-			        strftime('%Y-%m-%dT%H:%M:%fZ', l.watched_at) AS watched_at,
-			        rated.rating,
-			        written.uri AS review_uri
-			   FROM latest l
-			   LEFT JOIN rated ON rated.did = l.did AND rated.rank = 1
-			   LEFT JOIN written ON written.did = l.did AND written.rank = 1
-			  WHERE l.rank = 1
-			  ORDER BY COALESCE(julianday(l.watched_at), 0) DESC, l.did ASC`
+			 SELECT did,
+			        strftime('%Y-%m-%dT%H:%M:%fZ', MAX(watched_at) FILTER (WHERE watch_rank = 1)) AS watched_at,
+			        MAX(rating) FILTER (WHERE rating_rank = 1) AS rating,
+			        MAX(review_uri) FILTER (WHERE written_rank = 1) AS review_uri
+			   FROM ranked
+			  GROUP BY did
+			  ORDER BY COALESCE(julianday(MAX(watched_at) FILTER (WHERE watch_rank = 1)), 0) DESC, did ASC`
 		)
 		.bind(
 			JSON.stringify(actors),
