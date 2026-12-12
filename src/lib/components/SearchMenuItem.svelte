@@ -47,6 +47,7 @@
 	<SearchCommand
 		{did}
 		autofocus={open}
+		onNavigate={() => (open = false)}
 		onReview={reviewFromSearch}
 		onLoginRequired={loginFromSearch}
 	/>

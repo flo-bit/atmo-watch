@@ -31,6 +31,24 @@ beforeEach(async () => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+it('dismisses the results on selection before the keyboard resizes the viewport', async () => {
+	const pending = Promise.withResolvers<void>();
+	navigation.goto.mockReturnValueOnce(pending.promise);
+	const onNavigate = vi.fn();
+	render(SearchCommand, { did: null, onNavigate });
+	await input().fill('Fight');
+	const result = page.getByRole('option');
+	await result.click();
+	try {
+		expect(navigation.goto).toHaveBeenCalledWith('/movie/550-fight-club');
+		expect(onNavigate).toHaveBeenCalledOnce();
+		window.visualViewport?.dispatchEvent(new Event('resize'));
+		await expect.element(result).not.toBeInTheDocument();
+	} finally {
+		pending.resolve();
+	}
+});
+
 it('never preloads for a picker, even on an exact match', async () => {
 	const onSelect = vi.fn();
 	render(SearchCommand, { did: null, onSelect });

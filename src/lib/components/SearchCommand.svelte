@@ -44,6 +44,7 @@
 		initialQuery = '',
 		mediaTypes,
 		onSelect,
+		onNavigate,
 		onReview = (item: MediaSummary) => reviewDialog.show(item),
 		onLoginRequired = () => loginDialog.show()
 	}: {
@@ -59,6 +60,7 @@
 		mediaTypes?: MediaSummary['creativeWorkType'][];
 		/** Pick a title instead of opening its page; hides the review shortcut. */
 		onSelect?: (item: MediaSummary) => void;
+		onNavigate?: () => void;
 		onReview?: (item: MediaSummary) => void;
 		onLoginRequired?: () => void;
 	} = $props();
@@ -86,6 +88,9 @@
 
 	function selectItem(item: MediaSummary) {
 		if (!onSelect) {
+			// Dismiss before the mobile keyboard resizes the viewport during navigation.
+			resultsOpen = false;
+			onNavigate?.();
 			void goto(itemUrl(item));
 			return;
 		}
