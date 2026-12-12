@@ -1,10 +1,9 @@
 import {
-	formatRecord,
+	extractSelfLabels,
 	getDialect,
 	recordsTableName,
 	visibleRecordSql,
 	type Database,
-	type FormattedRecord,
 	type RecordRow
 } from '@atmo-dev/contrail';
 
@@ -58,6 +57,45 @@ export function uriOwner(uri: string) {
 
 const LIST_ITEM_COLLECTION = 'social.popfeed.feed.listItem';
 const MAX_HYDRATE = 50;
+
+// Contrail's record formatter is internal. Keep the public envelope (including
+// author-declared labels), not the raw SQL columns or the index timestamp.
+export type FormattedRecord = Pick<
+	RecordRow,
+	'uri' | 'did' | 'rkey' | 'cid' | 'time_us' | 'collection'
+> & {
+	value: unknown;
+	[key: string]: unknown;
+};
+
+function formatItem({
+	uri,
+	did,
+	rkey,
+	cid,
+	time_us,
+	record
+}: Omit<RecordRow, 'collection'>): FormattedRecord {
+	let value: unknown = null;
+	if (record) {
+		try {
+			value = JSON.parse(record);
+		} catch {
+			value = record;
+		}
+	}
+	const selfLabels = extractSelfLabels(value);
+	return {
+		uri,
+		did,
+		rkey,
+		cid,
+		time_us,
+		collection: LIST_ITEM_COLLECTION,
+		value,
+		...(selfLabels.length ? { selfLabels } : {})
+	};
+}
 
 type Shape = 'page' | 'record';
 type Body = { records?: FormattedRecord[] };
@@ -187,7 +225,7 @@ async function ownItems(db: Database, lists: FormattedRecord[], hydrate: number)
 		let entry = result.get(list_uri);
 		if (!entry) result.set(list_uri, (entry = { total, items: [] }));
 		if (row.uri !== null) {
-			entry.items.push(formatRecord({ ...row, uri: row.uri, collection: LIST_ITEM_COLLECTION }));
+			entry.items.push(formatItem({ ...row, uri: row.uri }));
 		}
 	}
 	return result;

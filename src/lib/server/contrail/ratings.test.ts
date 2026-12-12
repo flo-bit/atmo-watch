@@ -21,6 +21,9 @@ beforeEach(() => {
 		first: async () => sqlite.prepare(sql).get(...(bindings as (string | number)[]))
 	});
 	db = { prepare: (sql: string) => statement(sql) } as unknown as Database;
+	sqlite.exec(
+		`CREATE TABLE moderation_hidden (subject TEXT NOT NULL, kind TEXT NOT NULL, cid TEXT NOT NULL DEFAULT '', starts_at INTEGER, exp INTEGER)`
+	);
 	for (const collection of ['review', 'list', 'listItem']) {
 		sqlite.exec(
 			`CREATE TABLE ${recordsTableName(collection)} (uri TEXT PRIMARY KEY, did TEXT, rkey TEXT, cid TEXT, record TEXT, time_us INTEGER)`
@@ -182,6 +185,22 @@ describe('diary', () => {
 			cursor?: string;
 		}>;
 	}
+
+	it('ignores hidden lists, items and reviews, including when inferring rewatches', async () => {
+		const list = watchedList();
+		const parent = watchedList();
+		watchedItem(parent, '2', '2026-03-01T12:00:00.000Z');
+		const hidden = watchedItem(list, '1', '2026-01-01T12:00:00.000Z');
+		const log = review(did, '1', 9, '2026-02-01T12:00:00.000Z');
+		const shown = watchedItem(list, '1', '2026-03-01T12:00:00.000Z');
+		for (const subject of [parent, hidden, log])
+			sqlite
+				.prepare("INSERT INTO moderation_hidden (subject, kind) VALUES (?, 'takedown')")
+				.run(subject);
+		expect((await page()).entries).toEqual([
+			expect.objectContaining({ uri: shown, rewatch: false })
+		]);
+	});
 
 	it('merges reviews and unrated watched items newest first', async () => {
 		const list = watchedList();

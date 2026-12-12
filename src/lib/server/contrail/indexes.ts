@@ -1,9 +1,7 @@
 import {
 	getDialect,
-	getMeta,
 	optimizeDatabase,
 	recordsTableName,
-	setMeta,
 	type Database,
 	type SchemaModule
 } from '@atmo-dev/contrail';
@@ -110,7 +108,11 @@ async function existingWatchIndexes(db: Database) {
 }
 
 export const applyWatchIndexes: SchemaModule = async (db) => {
-	if ((await getMeta(db, INDEX_META_KEY)) === INDEX_VERSION) return;
+	const current = await db
+		.prepare('SELECT value FROM _contrail_meta WHERE key = ?')
+		.bind(INDEX_META_KEY)
+		.first<{ value: string }>();
+	if (current?.value === INDEX_VERSION) return;
 	const statements = watchIndexStatements(db);
 	const wanted = new Set(statements.map(indexName));
 	for (const name of await existingWatchIndexes(db)) {
@@ -120,7 +122,13 @@ export const applyWatchIndexes: SchemaModule = async (db) => {
 	// New indexes have no planner statistics until the next scheduled
 	// `PRAGMA optimize`; without them SQLite may pick a worse index.
 	await optimizeDatabase(db);
-	await setMeta(db, INDEX_META_KEY, INDEX_VERSION);
+	await db
+		.prepare(
+			`INSERT INTO _contrail_meta (key, value) VALUES (?, ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+		)
+		.bind(INDEX_META_KEY, INDEX_VERSION)
+		.run();
 };
 
 /** Removes Watch's indexes (benchmark baselines and tests). */

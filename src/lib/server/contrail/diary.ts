@@ -1,4 +1,4 @@
-import { getDialect, recordsTableName, type Database } from '@atmo-dev/contrail';
+import { getDialect, recordsTableName, visibleRecordSql, type Database } from '@atmo-dev/contrail';
 
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 100;
@@ -96,7 +96,7 @@ export async function diaryResponse(db: Database, params: URLSearchParams) {
 			     FROM ${recordsTableName('review')} r
 			    WHERE r.did = ?
 			      AND r.cid IS NOT NULL
-			      AND r.record IS NOT NULL
+			      AND r.record IS NOT NULL AND ${visibleRecordSql('r')}
 			      AND julianday(${reviewCreatedAt}) IS NOT NULL
 			   UNION ALL
 			   SELECT i.uri,
@@ -110,7 +110,7 @@ export async function diaryResponse(db: Database, params: URLSearchParams) {
 			              FROM ${recordsTableName('review')} r
 			             WHERE r.did = i.did
 			               AND r.cid IS NOT NULL
-			               AND r.record IS NOT NULL
+			               AND r.record IS NOT NULL AND ${visibleRecordSql('r')}
 			               AND ${reviewWorkType} = ${itemWorkType}
 			               AND ${reviewTmdbId} = ${itemTmdbId}
 			               AND date(${reviewCreatedAt}) < date(${itemWatchedAt})
@@ -119,7 +119,7 @@ export async function diaryResponse(db: Database, params: URLSearchParams) {
 			              FROM ${recordsTableName('listItem')} p
 			             WHERE p.did = i.did
 			               AND p.cid IS NOT NULL
-			               AND p.record IS NOT NULL
+			               AND p.record IS NOT NULL AND ${visibleRecordSql('p')}
 			               AND ${previousListUri} = ${itemListUri}
 			               AND ${previousWorkType} = ${itemWorkType}
 			               AND ${previousTmdbId} = ${itemTmdbId}
@@ -129,10 +129,10 @@ export async function diaryResponse(db: Database, params: URLSearchParams) {
 			     JOIN ${recordsTableName('list')} l
 			       ON l.uri = ${itemListUri}
 			      AND l.did = i.did
-			      AND l.record IS NOT NULL
+			      AND l.record IS NOT NULL AND ${visibleRecordSql('l')}
 			    WHERE i.did = ?
 			      AND i.cid IS NOT NULL
-			      AND i.record IS NOT NULL
+			      AND i.record IS NOT NULL AND ${visibleRecordSql('i')}
 			      AND julianday(${itemWatchedAt}) IS NOT NULL
 			      AND (${listType} IN ${WATCHED_LIST_TYPES} OR TRIM(${listName}) IN ${WATCHED_LIST_NAMES})
 			      AND NOT EXISTS (
@@ -140,7 +140,7 @@ export async function diaryResponse(db: Database, params: URLSearchParams) {
 			          FROM ${recordsTableName('review')} r
 			         WHERE r.did = i.did
 			           AND r.cid IS NOT NULL
-			           AND r.record IS NOT NULL
+			           AND r.record IS NOT NULL AND ${visibleRecordSql('r')}
 			           AND ${reviewWorkType} = ${itemWorkType}
 			           AND ${reviewTmdbId} = ${itemTmdbId}
 			           AND (

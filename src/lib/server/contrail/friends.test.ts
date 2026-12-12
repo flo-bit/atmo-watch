@@ -149,6 +149,20 @@ describe('friends activity', () => {
 		]);
 	});
 
+	it.each(['', 'cid', 'old'])(
+		'checks parent-list visibility for activity and title logs (hidden CID %j)',
+		async (cid) => {
+			const list = insert('list', ALICE, { listType: 'watched_movies' });
+			watchedItem(ALICE, list, '1');
+			sqlite
+				.prepare("INSERT INTO moderation_hidden (subject, kind, cid) VALUES (?, 'takedown', ?)")
+				.run(list, cid);
+			const expected = cid === 'old' ? 1 : 0;
+			expect(await queryActivity(db, [ALICE], 10)).toHaveLength(expected);
+			expect(await queryMediaFriends(db, [ALICE], 'movie', 1)).toHaveLength(expected);
+		}
+	);
+
 	it('includes liked and watchlist items, dated when they were added', async () => {
 		const liked = insert('list', ALICE, { name: 'Liked', listType: 'liked' });
 		const watchlist = insert('list', BOB, { name: 'Watchlist', listType: 'watchlist' });

@@ -2,6 +2,7 @@ import {
 	getDialect,
 	recordsTableName,
 	resolveProfiles,
+	visibleRecordSql,
 	type ContrailConfig,
 	type Database
 } from '@atmo-dev/contrail';
@@ -187,6 +188,7 @@ async function activityRows(db: Database, actors: string[], limit: number, since
 			     FROM ${recordsTableName('listItem')} li ${itemIndex}
 			     JOIN ${recordsTableName('list')} l
 			       ON l.uri = ${field('li', 'listUri')} AND l.did = li.did AND l.record IS NOT NULL
+			      AND ${visibleRecordSql('l')}
 			    WHERE li.did IN (SELECT did FROM actors) AND ${mediaConditions(db, 'li')}
 			      ${itemWindow}
 			      AND (${listType} IN (${placeholders(LIKED_LIST_TYPES)})
@@ -292,7 +294,7 @@ export async function writtenByActorsSource(db: Database, params: URLSearchParam
 
 type MediaFriendRow = {
 	did: string;
-	watched_at: string;
+	watched_at: string | null;
 	rating: number | null;
 	review_uri: string | null;
 };
@@ -366,6 +368,7 @@ export async function queryMediaFriends(
 			     FROM ${recordsTableName('listItem')} li
 			     JOIN ${recordsTableName('list')} l
 			       ON l.uri = ${field('li', 'listUri')} AND l.did = li.did AND l.record IS NOT NULL
+			      AND ${visibleRecordSql('l')}
 			    WHERE li.did IN (SELECT did FROM actors) AND ${mediaConditions(db, 'li')}
 			      AND ${sameTitle('li')}
 			      AND (${listType} IN (${placeholders(WATCHED_LIST_TYPES)})

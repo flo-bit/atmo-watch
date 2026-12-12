@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Contrail } from '@atmo-dev/contrail';
+import { Contrail, recordsTableName } from '@atmo-dev/contrail';
+import { createSqliteDatabase } from '@atmo-dev/contrail/sqlite';
 import { applyWatchIndexes } from './indexes';
 import { ensureInit, handleContrailRequest } from './runtime';
 
@@ -32,7 +33,7 @@ describe('embedded Contrail lifecycle', () => {
 		expect(init).toHaveBeenCalledTimes(2);
 		finish[1]();
 		const contrail = await second;
-		expect(init).toHaveBeenCalledWith(db, { deferModerationPolicyJob: true });
+		expect(init).toHaveBeenCalledWith(db);
 		expect(applyWatchIndexes).toHaveBeenCalledWith(db);
 
 		expect(await ensureInit(db)).toBe(contrail);
@@ -77,17 +78,23 @@ describe('embedded Contrail lifecycle', () => {
 		expect(init).toHaveBeenCalledTimes(2);
 	});
 
-	it('passes the current request binding and bundled lexicons to the handler', async () => {
-		vi.spyOn(Contrail.prototype, 'init').mockResolvedValue(undefined);
-		const response = Response.json({ records: [] });
-		const delegate = vi.fn().mockResolvedValue(response);
-		const handler = vi.spyOn(Contrail.prototype, 'handler').mockReturnValue(delegate);
-		const request = new Request('https://atmo.watch/xrpc/watch.atmo.video.listRecords');
-		const db = {} as D1Database;
-		expect(await handleContrailRequest(request, db)).toBe(response);
-		expect(handler).toHaveBeenCalledWith(
-			expect.objectContaining({ db, lexicons: expect.any(Array) })
-		);
-		expect(delegate).toHaveBeenCalledWith(request);
+	it('serves the current request binding through the real embedded router', async () => {
+		const a = createSqliteDatabase(':memory:') as unknown as D1Database;
+		const b = createSqliteDatabase(':memory:') as unknown as D1Database;
+		await ensureInit(a);
+		await a
+			.prepare(
+				`INSERT INTO ${recordsTableName('video')} (uri, did, rkey, cid, record, time_us, indexed_at)
+			VALUES ('at://did:plc:a/watch.atmo.alpha.video/x', 'did:plc:a', 'x', 'cid', '{}', 1, 0)`
+			)
+			.run();
+		for (const db of [a, b, a]) {
+			const request = new Request('https://atmo.watch/xrpc/watch.atmo.video.listRecords');
+			const response = await handleContrailRequest(request, db);
+			expect(response.status).toBe(200);
+			expect(((await response.json()) as { records: unknown[] }).records).toHaveLength(
+				db === a ? 1 : 0
+			);
+		}
 	});
 });

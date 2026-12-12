@@ -2,7 +2,7 @@
 
 ## Local development
 
-Contrail 0.28.0 runs inside the SvelteKit Worker, just like RSVP. Server reads go directly to the request's D1 binding; authenticated writes go to the user's PDS and notify the embedded AppView before returning. No separate API, service-auth scope, or `CONTRAIL_URL` is needed.
+Contrail 0.41.0 runs inside the SvelteKit Worker, just like RSVP. Server reads go directly to the request's D1 binding; authenticated writes go to the user's PDS and notify the embedded AppView before returning. No separate API, service-auth scope, or `CONTRAIL_URL` is needed.
 
 ```sh
 pnpm dev                 # web app + embedded local D1
@@ -87,7 +87,9 @@ A list's items are the ones its owner wrote. A Popfeed list item names its list 
 
 `patches/@svelte-atproto__oauth@0.3.0.patch` makes the requests of an isolate share the OAuth client's caches of authorization server metadata and DPoP nonces. The library builds a new OAuth client per request, so without it every signed-in request fetched the server's metadata again (0.1–0.5 s) and the first PDS call of each request was refused once for a nonce. Drop it once the library keeps these caches itself; `src/lib/atproto/session-restore.test.ts` fails without it.
 
-The `patches/@atmo-dev__contrail@0.28.0.patch` retains Watch's fail-closed `FutureCursor` guard. Do not remove it until upstream rejects ahead-of-source cursors; `src/lib/server/contrail/jetstream-cursor.test.ts` covers that regression. The older Worker fetch/CPU fixes are already upstream, and cron error propagation is now app-owned.
+`patches/@atmo-dev__contrail@0.41.0.patch` keeps `FutureCursor` fatal via Contrail's history-error path. Do not remove it until upstream rejects ahead-of-source cursors; `src/lib/server/contrail/jetstream-cursor.test.ts` exercises the installed transport against a loopback WebSocket server (`ws` is test-only). Contrail no longer uses PartySocket. Watch still propagates cron failures after attempting bounded retries.
+
+Watch's OAuth, password sessions and generated types still use Atcute client 5 / lexicons 2. Keep the root identity 2 peer; Contrail resolves its own client 6 / lexicons 3 / identity 3. `src/lib/server/contrail/client.ts` bridges only string-NSID `get`/`post`, not schema calls. Recheck serialization, PDS routing and notify tests on changes to either family. Don't force one major across both dependency trees. Watch's social queries remain public actor-based methods with their existing SQL, cursors and hydration.
 
 ### Validation
 
@@ -148,7 +150,16 @@ pnpm deploy
 
 `pnpm deploy` builds the app before deploying it. `pnpm build` also runs `contrail append-scheduled`, which adds a one-minute scheduled handler forwarding to the secret-protected `/api/cron` endpoint. Forwarding uses JSON content type to pass SvelteKit's production CSRF guard and reports non-2xx responses as scheduled failures. Ingestion is bounded to 20 seconds / 250 candidates and runs bounded backfill retries even if ingestion fails.
 
-### Cutover from the standalone API
+### Upgrading from Contrail 0.28 to 0.41
+
+**Review before merging: merging deploys.** The checked-in binding, Jetstream service and epoch are unchanged. Initialization can upgrade a populated database, including refreshing moderation views and creating `idx_backfills_pending`. Do not make a public request the migration job, or run mixed versions against one database. A local synthetic rehearsal is not production approval.
+
+1. Independently review the dependency patch, client boundary, moderation history and D1 limits. Verify there is no unfinished legacy bootstrap, changed moderation trust, active legacy override or delayed action requiring a rebuild. Back up the entire database and rehearse recovery, including the Letterboxd import ledger and OG budgets. Record the prior Worker, bindings, service, epoch, cursor, health, counts and pending retries.
+2. Prefer an isolated candidate copy during a controlled write/cron pause. Keep the exact service and epoch for a continuous copy; verify cursor retention before and after the pause. For a fresh generation use a new epoch, authoritative backfill and verified snapshot-to-live continuity instead. Preserve app-owned state separately: repository backfill cannot restore `letterboxd_import_keys` or OG budgets; `watch_follows` is a cache.
+3. Initialize the candidate privately before admitting traffic. Verify all eight `idx_watch_*` indexes and the pending index, unchanged source position on a copy, fresh checkpoints after ingestion, bounded retries, owner-only hydration, hidden records, Social paging and a guarded write/notify. Check `/status`, `/health/ingestion` and scheduled failure logs: a recent checkpoint can still look healthy immediately after a failed tick. Switch only after review, with one active scheduler.
+4. Stop the new scheduler before rollback. Restore the prior Worker **and** untouched prior database or a pre-upgrade restore, replay from its own valid cursor, and reconcile intervening writes and app-owned data. Never point 0.28 at the upgraded schema or reset a cursor to bypass a continuity failure.
+
+### Historical cutover from the standalone API
 
 The root `wrangler.jsonc` retains `atmo-watch-contrail-g20261026` (`93dbdac8-57a5-4485-b884-f12899122a69`) and the config retains its ordered-source epoch. Contrail's schema/index upgrades run in place on first initialization; no data/cursor reset or backfill is normally necessary.
 

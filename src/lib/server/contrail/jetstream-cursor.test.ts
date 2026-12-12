@@ -6,10 +6,9 @@ import {
 	type ContrailConfig
 } from '@atmo-dev/contrail';
 
-// Use the same ws dependency as Contrail, with a loopback server. This exercises
+// Use a loopback ws test server and Contrail's native WebSocket client. This exercises
 // the installed patch, real WebSocket transport, decoder, and dedup pipeline.
-const contrailRequire = createRequire(import.meta.resolve('@atmo-dev/contrail'));
-const { WebSocketServer } = contrailRequire('ws');
+const { WebSocketServer } = createRequire(import.meta.url)('ws');
 let closeServer: (() => Promise<void>) | undefined;
 
 const config: ContrailConfig = {

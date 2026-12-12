@@ -55,9 +55,7 @@ export async function ensureInit(db: D1Database): Promise<Contrail> {
 	const request = currentRequest();
 	let init = request && state.pending.get(request.locals);
 	if (!init) {
-		init = state.contrail
-			.init(db, { deferModerationPolicyJob: true })
-			.then(() => applyWatchIndexes(db as unknown as Database));
+		init = state.contrail.init(db).then(() => applyWatchIndexes(db as unknown as Database));
 		if (request) {
 			state.pending.set(request.locals, init);
 			// Contrail keeps the init promise for its own entry points (ingest,

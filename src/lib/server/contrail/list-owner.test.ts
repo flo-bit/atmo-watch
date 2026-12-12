@@ -2,19 +2,13 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import {
-	Contrail,
-	createIngestEvent,
-	ingestRecords,
-	type Database,
-	type FormattedRecord
-} from '@atmo-dev/contrail';
+import { Contrail, createIngestEvent, ingestRecords, type Database } from '@atmo-dev/contrail';
 import { createHandler } from '@atmo-dev/contrail/server';
 import { createSqliteDatabase } from '@atmo-dev/contrail/sqlite';
 import { config } from '$lib/contrail.config';
 import { lexicons } from '../../../../lexicons/generated';
 import { applyWatchIndexes } from './indexes';
-import { uriOwner, withOwnListItems } from './list-owner';
+import { uriOwner, withOwnListItems, type FormattedRecord } from './list-owner';
 
 const ALICE = 'did:plc:alice';
 const BOB = 'did:plc:bob';
@@ -99,7 +93,11 @@ beforeAll(async () => {
 			list(BOB, 'favs', 'Favorites', 'favorites'),
 			list(BOB, 'backfilled', 'Seen'),
 			list(CAROL, 'seen', 'Seen'),
-			...Array.from({ length: 12 }, (_, n) => item(CAROL, `c${n}`, CAROL_LIST, 100 + n)),
+			...Array.from({ length: 12 }, (_, n) =>
+				item(CAROL, `c${n}`, CAROL_LIST, 100 + n, {
+					labels: { $type: 'com.atproto.label.defs#selfLabels', values: [{ val: 'spoiler' }] }
+				})
+			),
 			// Out of key order, with one time: only their keys can order them.
 			...['3maaaaaaaaaa2', '3mcccccccccc2', '3mbbbbbbbbbb2'].map((rkey, n) =>
 				event(
@@ -190,6 +188,9 @@ describe('a list read through Contrail', () => {
 		const { body } = await get('watch.atmo.list.listRecords', Object.fromEntries(params));
 		expect(body.records[0].itemsCount).toBe(12);
 		expect(body.records[0].items).toHaveLength(10);
+		expect((body.records[0].items as FormattedRecord[])[0].selfLabels).toEqual([
+			{ val: 'spoiler' }
+		]);
 		expect(body).toEqual(direct);
 	});
 

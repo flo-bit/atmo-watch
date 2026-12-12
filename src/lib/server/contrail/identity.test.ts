@@ -151,6 +151,35 @@ describe('resolveAccount', () => {
 		expect(fetchMock).toHaveBeenCalledTimes(1);
 	});
 
+	it.each(['app.bsky.actor.profile', 'social.popfeed.actor.profile'])(
+		'does not expose a hidden %s via the identity fallback',
+		async (collection) => {
+			const profiles = [{ collection, shortName: 'profile' }];
+			const uri = `at://${DID}/${collection}/self`;
+			const resolve = () => resolveAccount(db, { ...config, profiles }, DID);
+			sqlite
+				.prepare("INSERT INTO moderation_hidden (subject, kind) VALUES (?, 'takedown')")
+				.run(uri);
+			expect(await resolve()).toBeNull();
+			sqlite
+				.prepare(
+					`INSERT INTO ${recordsTableName('profile')} (uri, did, cid) VALUES (?, ?, 'current')`
+				)
+				.run(uri, DID);
+			sqlite.exec("UPDATE moderation_hidden SET cid = 'current'");
+			expect(await resolve()).toBeNull();
+			expect(mocks.resolvePDS).not.toHaveBeenCalled();
+			expect(fetchMock).not.toHaveBeenCalled();
+			sqlite.exec("UPDATE moderation_hidden SET cid = 'old'");
+			mocks.resolvePDS.mockResolvedValue({
+				did: DID,
+				handle: 'alice.test',
+				pds: 'https://pds.test'
+			});
+			expect(await resolve()).toMatchObject({ did: DID });
+		}
+	);
+
 	it('returns null for a hidden account', async () => {
 		sqlite
 			.prepare('INSERT INTO identities VALUES (?, ?, ?, ?)')

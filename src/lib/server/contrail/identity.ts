@@ -1,6 +1,8 @@
 import {
-	hiddenProfileUris,
-	isAccountHidden,
+	hiddenSubjects,
+	normalizeProfileConfig,
+	recordsTableName,
+	visibleRecordSql,
 	resolveActor,
 	resolvePDS,
 	type ContrailConfig,
@@ -105,8 +107,21 @@ export async function resolveAccount(db: Database, config: ContrailConfig, actor
 		rememberMissing(actor);
 		return null;
 	}
-	if (await isAccountHidden(db, did)) return null;
-	if ((await hiddenProfileUris(db, config, [did])).size > 0) return null;
+	// A URI takedown applies even if the profile isn't indexed. CID-specific
+	// actions apply only to the current revision, in either profile collection.
+	const profiles = (config.profiles ?? []).map(normalizeProfileConfig).map((profile) => ({
+		uri: `at://${did}/${profile.collection}/${profile.rkey ?? 'self'}`,
+		table: recordsTableName(profile.shortName ?? profile.collection)
+	}));
+	const hidden = await hiddenSubjects(db, [did, ...profiles.map(({ uri }) => uri)]);
+	if (hidden.size) return null;
+	for (const { uri, table } of profiles) {
+		const hiddenRevision = await db
+			.prepare(`SELECT uri FROM ${table} p WHERE uri = ? AND NOT (${visibleRecordSql('p')})`)
+			.bind(uri)
+			.first();
+		if (hiddenRevision) return null;
+	}
 	if (did !== actor && isKnownMissing(did)) return null;
 
 	const cached = await db

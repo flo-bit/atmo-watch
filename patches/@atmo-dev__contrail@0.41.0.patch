@@ -1,0 +1,19 @@
+diff --git a/dist/chunk-FHXWLJFX.js b/dist/chunk-FHXWLJFX.js
+index 646a819c50931491924630d46c25a207dd153f12..a18591d2058a91aac15d42906d04bb35663850a1 100644
+--- a/dist/chunk-FHXWLJFX.js
++++ b/dist/chunk-FHXWLJFX.js
+@@ -1865,6 +1865,14 @@ var JetstreamLiveSubscription = class {
+             `Jetstream timestamp cursor is older than the live retention window${info.message ? `: ${info.message}` : ""}`
+           );
+         }
++        if (info.name === "FutureCursor") {
++          // Both scheduled and persistent ingestion treat history errors as fatal.
++          const error = new JetstreamLiveHistoryExpiredError(
++            `Jetstream cursor is ahead of the source; history continuity cannot be assumed. Rebuild or resync before replacing the cursor${info.message ? `: ${info.message}` : ""}`
++          );
++          error.name = "JetstreamFutureCursorError";
++          throw error;
++        }
+         options.onInfo?.(info);
+       }
+     };

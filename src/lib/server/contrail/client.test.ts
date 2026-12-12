@@ -36,6 +36,27 @@ describe('embedded client transport', () => {
 		}
 	});
 
+	it('keeps generated Social methods, repeated actors and opaque cursors on the embedded transport', async () => {
+		const pds = vi.fn().mockRejectedValue(new Error('Unexpected PDS request'));
+		const client = createEmbeddedClient(() => ({}) as D1Database).authenticated(
+			new Client({ handler: pds })
+		);
+		handle.mockImplementation(async () => Response.json({ records: [], cursor: 'next' }));
+		const actors = ['did:plc:a', 'did:plc:b'] as const;
+		const cursor = 'a+b/c==';
+		const response = await client.get('watch.atmo.review.listWrittenByActors', {
+			params: { actors: [...actors], cursor, profiles: true, limit: 4 }
+		});
+		expect(response.ok && response.data.cursor).toBe('next');
+		const url = new URL((handle.mock.calls[0][0] as Request).url);
+		expect(url.pathname).toBe('/xrpc/watch.atmo.review.listWrittenByActors');
+		expect(url.searchParams.getAll('actors')).toEqual(actors);
+		expect(url.searchParams.get('cursor')).toBe(cursor);
+		expect(url.searchParams.get('profiles')).toBe('true');
+		expect(pds).not.toHaveBeenCalled();
+		expect(markViewerWrote).not.toHaveBeenCalled();
+	});
+
 	it('sends writes to the PDS and notifies the embedded AppView without minting a service token', async () => {
 		const uri = 'at://did:plc:abc/social.popfeed.feed.review/test';
 		const pds = vi.fn().mockImplementation(async () => Response.json({ uri, cid: 'cid' }));
