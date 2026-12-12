@@ -46,6 +46,14 @@ Restart the dev server after switching. A frozen install also restores published
 
 Run `corepack pnpm test:kit-dev` for offline dependency-switching tests and `corepack pnpm exec vitest run --project client` for browser regressions covering avatar/poster sizing, view selection, filled half-star ratings, navigation, backdrops, the footer, and portaled dark-theme/focus behavior.
 
+### Rating and watchlist writes
+
+`rateMedia` and `setWatchlistStatus` use Kit's `watch-data` plans and record builders. `src/lib/server/watch-writes.ts` pages through the signed-in person's PDS collections and validates the original values against the generated Popfeed schemas. This costs more reads for large libraries, but an incomplete index or a projection missing another client's fields is not safe for deciding what to replace or delete. A failed page, missing CID, malformed record or conflicting conversion stops the operation.
+
+The commands reject overlapping submissions for a title in the same isolate. This is not a distributed lock: multi-record changes can partially land. Updates and deletes use the original CIDs. On uncertain writes, Watch asks the embedded index to refetch the attempted URIs and reports the failure instead of retrying. Check the diary or lists before repeating a change, especially a clear that could now affect an older rating.
+
+Favorites are ordered before `planFavorites` sees them. Pass all owned film and show records, not just the four distinct titles displayed on the profile. Ordinary lists keep duplicates.
+
 ### App icons
 
 The app icon uses Sketchyicons' hand-drawn camera on fuchsia, matching Watch's accent. Regenerate the SVG favicon, multi-size ICO, PNG favicon, Apple touch icon, regular app icons, maskable icon, and web manifest with:

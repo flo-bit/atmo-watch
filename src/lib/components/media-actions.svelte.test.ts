@@ -121,6 +121,21 @@ it('rates with half stars, clears, and opens the log with the rating', async () 
 	expect(reviewDialog.rating).toBe(7);
 });
 
+it('refreshes after a partial clear without repeating it and shows the conflict', async () => {
+	reviews.rateMedia.mockRejectedValue({ status: 409, body: { message: 'Check the diary.' } });
+	const onRefresh = vi.fn().mockResolvedValue(undefined);
+	render(MediaActions, {
+		item,
+		did: 'did:plc:me',
+		state: { ...empty, watched: true, rating: 7, diaryEntries: 1 },
+		onRefresh
+	});
+	await page.getByRole('button', { name: 'Clear rating' }).click();
+	await expect.element(page.getByRole('alert')).toHaveTextContent('Check the diary.');
+	expect(reviews.rateMedia).toHaveBeenCalledTimes(1);
+	expect(onRefresh).toHaveBeenCalledTimes(1);
+});
+
 it('keeps the stars focusable and ignores picks while a rating saves', async () => {
 	let finish = () => {};
 	reviews.rateMedia.mockReturnValue(new Promise<void>((resolve) => (finish = resolve)));

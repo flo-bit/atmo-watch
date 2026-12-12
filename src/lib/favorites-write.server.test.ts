@@ -41,21 +41,22 @@ function setup(lists: unknown[], items: unknown[]) {
 	mocks.locals = {
 		did: DID,
 		client: {
-			get: vi.fn(async (method: string, { params }: { params: { rkey?: string } }) => {
-				if (method === 'com.atproto.repo.listRecords') {
-					return { ok: true, data: { records: lists } };
-				}
-				return {
-					ok: true,
-					data: {
-						cid: 'new-list-cid',
-						value: created.find((call) => call.rkey === params.rkey)?.record
+			get: vi.fn(
+				async (method: string, { params }: { params: { rkey?: string; collection: string } }) => {
+					if (method === 'com.atproto.repo.listRecords') {
+						return { ok: true, data: { records: params.collection === ITEM ? items : lists } };
 					}
-				};
-			})
+					return {
+						ok: true,
+						data: {
+							cid: 'new-list-cid',
+							value: created.find((call) => call.rkey === params.rkey)?.record
+						}
+					};
+				}
+			)
 		}
 	};
-	mocks.contrailGet.mockResolvedValue({ ok: true, data: { records: items } });
 	mocks.authenticatedPost.mockImplementation(
 		async (method: string, { input }: { input: Call & { repo: string } }) => {
 			if (method === 'com.atproto.repo.createRecord') created.push(input);
@@ -162,6 +163,72 @@ describe('saveFavorites', () => {
 		]);
 		expect(deleted).toEqual([expect.objectContaining({ rkey: 'i3', swapRecord: 'cid-i3' })]);
 		expect(mocks.metadata).toHaveBeenCalledTimes(1);
+	});
+
+	it.each([false, true])(
+		'edits the fourth distinct favorite with duplicates (replace: %s)',
+		async (replace) => {
+			const current = [1, 2, 2, 3, 4, 5].map((id, i) => listItem(`i${i}`, id));
+			const ordinary = `at://${DID}/${LIST}/ordinary`;
+			const other = [listItem('a', 2), listItem('b', 2)].map((item) => ({
+				...item,
+				value: { ...item.value, listUri: ordinary }
+			}));
+			const { created, put, deleted } = setup(
+				[
+					{
+						uri: ordinary,
+						cid: 'other',
+						value: { $type: LIST, name: 'Favorites', itemOrder: other.map((i) => i.uri) }
+					},
+					{
+						uri: current[0].value.listUri,
+						cid: 'fav',
+						value: {
+							$type: LIST,
+							name: 'Favorites',
+							listType: 'favorites',
+							itemOrder: current.map((i) => i.uri)
+						}
+					}
+				],
+				[...current].reverse().concat(other)
+			);
+			await save({ items: (replace ? [1, 2, 3, 9] : [1, 2, 3]).map(movie) });
+			expect(created).toHaveLength(replace ? 1 : 0);
+			expect(put).toHaveLength(1);
+			expect(put[0].rkey).toBe('fav');
+			expect(put[0].record?.itemOrder).toEqual([
+				current[0].uri,
+				current[1].uri,
+				current[3].uri,
+				...(replace ? [`at://${DID}/${ITEM}/${created[0].rkey}`] : []),
+				current[5].uri
+			]);
+			expect(deleted.map((call) => call.rkey).sort()).toEqual(['i2', 'i4']);
+		}
+	);
+
+	it('does not silently discard a note on a duplicate favorite', async () => {
+		const first = listItem('a', 1);
+		const second = listItem('b', 1);
+		const { created, put, deleted } = setup(
+			[
+				{
+					uri: first.value.listUri,
+					cid: 'fav',
+					value: {
+						$type: LIST,
+						name: 'Favorites',
+						listType: 'favorites',
+						itemOrder: [first.uri, second.uri]
+					}
+				}
+			],
+			[first, { ...second, value: { ...second.value, description: 'keep' } }]
+		);
+		await expect(save({ items: [movie(1)] })).rejects.toMatchObject({ status: 409 });
+		expect([...created, ...put, ...deleted]).toEqual([]);
 	});
 
 	it('edits the newest of several favorites lists', async () => {

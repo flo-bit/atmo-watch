@@ -109,6 +109,7 @@
 		} catch (cause) {
 			update({ [key]: previous });
 			actionError = errorMessage(cause, 'Could not save. Try again.');
+			if (key === 'watchlisted') await onRefresh();
 		} finally {
 			pending = pending.filter((entry) => entry !== key);
 		}
@@ -128,11 +129,13 @@
 		ratingSaving = true;
 		try {
 			await rateMedia({ media: media(), rating: next, today: localToday() });
-			// The diary entry count may have changed; reload quietly.
-			await onRefresh();
 		} catch (cause) {
 			onStateChange(previous);
 			actionError = errorMessage(cause, 'Could not save the rating.');
+		}
+		// Even a failed conversion may have changed the diary. Never repeat the clear.
+		try {
+			await onRefresh();
 		} finally {
 			ratingSaving = false;
 		}

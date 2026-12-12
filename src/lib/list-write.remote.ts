@@ -1,5 +1,8 @@
 import {
 	backdropUrl,
+	buildListItemRecord,
+	planWatchlist,
+	resolveWatchlist,
 	defaultWatchedListName,
 	isWatchedList,
 	FAVORITE_SLOTS,
@@ -19,19 +22,15 @@ import * as v from 'valibot';
 import { contrail } from '$lib/contrail-client.server';
 import type { Main as ListRecord } from '$lib/contrail/types/types/social/popfeed/feed/list';
 import type { Main as ListItemRecord } from '$lib/contrail/types/types/social/popfeed/feed/listItem';
-import type * as ListItemRecords from '$lib/contrail/types/types/watch/atmo/listItem/listRecords';
 import { isLikedList, LIKED_LIST_NAME, LIKED_LIST_TYPE } from '$lib/liked';
 import { orderListItems } from '$lib/lists.server';
 import {
 	diaryEntries,
-	pickWatchlist,
 	toMediaListState,
-	watchlistsFor,
-	watchlistType,
-	defaultWatchlistName,
 	type MediaListState,
 	type StateReview
 } from '$lib/server/media-state';
+import { readFavoriteItems, readMemberships, withWatchWriter } from '$lib/server/watch-writes';
 import { findOrCreateList, oldestFirst } from '$lib/server/find-or-create-list';
 import { getReviewRecordMetadata } from '$lib/tmdb.server';
 
@@ -572,55 +571,35 @@ export const setWatchedStatus = command(setWatchedSchema, async ({ media, watche
 	return { watched };
 });
 
-/**
- * Adds a title to or removes it from one of the lists with their own toggle,
- * creating the list on first use.
- */
-async function setSpecialListStatus(
-	media: v.InferOutput<typeof mediaSchema>,
-	selected: boolean,
-	matches: (lists: StoredList[]) => StoredList[],
-	pick: (lists: StoredList[]) => StoredList | undefined,
-	create: { name: string; listType: string }
-) {
-	const { client, did } = requireSession();
-	const [listRecords, items] = await Promise.all([
-		loadRepoRecords(client, did, LIST_COLLECTION),
-		loadMediaListItems(did, media)
-	]);
-	const lists = toStoredLists(listRecords, did);
-	const uris = new Set(matches(lists).map((list) => list.uri as string));
-	const matchingItems = items.filter((item) => uris.has(item.value.listUri as string));
-
-	if (selected && matchingItems.length === 0) {
-		const prepared = await prepareListItem(client, media);
-		const list = await findOrCreateList({
-			known: lists,
-			load: () => loadOwnLists(client, did),
-			pick: (candidates) => pick(oldestFirst(candidates)),
-			create: () => createList(client, did, create.name, '', create.listType)
-		});
-		await createListItem(client, did, list, media, prepared);
-	} else if (!selected && matchingItems.length > 0) {
-		await deleteListItems(client, did, matchingItems);
-	}
-
-	return { selected };
-}
-
 /** The person's watchlist (popfeed's `movie_watchlist`/`tv_show_watchlist`). */
-export const setWatchlistStatus = command(setStatusSchema, ({ media, selected }) =>
-	setSpecialListStatus(
-		media,
-		selected,
-		(lists) => watchlistsFor(lists, media.creativeWorkType),
-		(lists) => pickWatchlist(lists, media.creativeWorkType),
-		{
-			name: defaultWatchlistName(media.creativeWorkType),
-			listType: watchlistType(media.creativeWorkType)
+export const setWatchlistStatus = command(setStatusSchema, async ({ media, selected }) => {
+	const { client, did } = requireSession();
+	return withWatchWriter(client, did, media, async ({ save, remove }) => {
+		const load = () => readMemberships(client, did, media);
+		const context = { did, media, now: Date.now(), ...(await load()) };
+		const plan = planWatchlist({ ...context, selected });
+		if (plan.kind === 'conflict')
+			error(409, 'This watchlist entry has extra details. Remove it from the list directly.');
+		if (plan.kind === 'remove') await remove(plan.items);
+		if (plan.kind === 'add' || plan.kind === 'create') {
+			const prepared = await prepareListItem(client, media);
+			const result = await resolveWatchlist({ ...context, load, create: save });
+			if (result.kind === 'conflict') error(409, 'Your watchlist changed. Refresh to check it.');
+			if (result.kind === 'add') {
+				await save(
+					buildListItemRecord({
+						media,
+						...prepared,
+						listUri: result.list.uri,
+						listType: result.list.value.listType,
+						addedAt: new Date().toISOString()
+					})
+				);
+			}
 		}
-	)
-);
+		return { selected };
+	});
+});
 
 /**
  * The person's Liked list (`listType: "liked"`), created on first use. With
@@ -657,23 +636,6 @@ export const setLikedStatus = command(setLikedSchema, async ({ media, liked }) =
 
 	return { liked };
 });
-
-async function loadListItems(did: Did, listUri: CanonicalResourceUri) {
-	const records: ListItemRecords.Record[] = [];
-	let cursor: string | undefined;
-
-	do {
-		const response = await contrail.get('watch.atmo.listItem.listRecords', {
-			params: { actor: did, listUri, cursor, limit: 200 }
-		});
-		if (!response.ok) error(response.status, 'Could not load your favorites');
-
-		records.push(...response.data.records);
-		cursor = response.data.cursor;
-	} while (cursor);
-
-	return records;
-}
 
 /**
  * Sets the first four items of the person's ordered favorites list
@@ -721,7 +683,13 @@ export const saveFavorites = command(saveFavoritesSchema, async ({ items }) => {
 	const previousOrder = Array.isArray(listValue.itemOrder)
 		? (listValue.itemOrder as string[])
 		: undefined;
-	const currentRecords = orderListItems(await loadListItems(did, list.uri), previousOrder);
+	if (!listCid || listValue.listType !== FAVORITES_LIST_TYPE)
+		error(409, 'Your favorites changed. Refresh to check them.');
+	// The profile displays distinct works, but the planner needs every ordered record.
+	const currentRecords = orderListItems(
+		await readFavoriteItems(client, did, list.uri),
+		previousOrder
+	);
 	const current = currentRecords.flatMap((record) => {
 		const tmdbId = Number(record.value.identifiers?.tmdbId);
 		const type = record.value.creativeWorkType;
@@ -730,6 +698,20 @@ export const saveFavorites = command(saveFavoritesSchema, async ({ items }) => {
 			: [];
 	});
 	const plan = planFavorites(current, items);
+	const removed = new Set(plan.remove);
+	const removals = currentRecords.filter((record) => removed.has(record.uri));
+	if (
+		removals.some(
+			({ value }) =>
+				value.description ||
+				value.watchedEpisodes?.length ||
+				value.status ||
+				value.startedAt ||
+				value.completedAt
+		)
+	) {
+		error(409, 'A favorite has notes or progress. Edit the list directly to keep those details.');
+	}
 
 	// Only new titles need metadata and a poster upload.
 	const additions = plan.create.map((media) =>
@@ -740,7 +722,10 @@ export const saveFavorites = command(saveFavoritesSchema, async ({ items }) => {
 	const prepared = await Promise.all(additions.map((media) => prepareListItem(client, media)));
 	const created: string[] = [];
 	for (const [index, media] of additions.entries()) {
-		created.push(await createListItem(client, did, list, media, prepared[index]));
+		const uri = await createListItem(client, did, list, media, prepared[index]);
+		if (!isOwnedRecordUri(uri, did, LIST_ITEM_COLLECTION))
+			error(502, 'Could not verify the new favorite');
+		created.push(uri);
 	}
 	// Items this code doesn't manage (books, games, ...) keep their order after the films.
 	const itemOrder = mergeItemOrder(
@@ -755,24 +740,23 @@ export const saveFavorites = command(saveFavoritesSchema, async ({ items }) => {
 			collection: LIST_COLLECTION,
 			rkey: parseCanonicalResourceUri(list.uri).rkey,
 			record: { ...listValue, $type: LIST_COLLECTION, ordered: true, itemOrder } as ListRecord,
-			...(listCid ? { swapRecord: listCid } : {})
+			swapRecord: listCid
 		}
 	});
 	if (!putResponse.ok) {
 		error(putResponse.status, responseMessage(putResponse.data, 'Could not save your favorites'));
 	}
 
-	const removed = new Set(plan.remove);
+	if (putResponse.data.uri !== list.uri || !putResponse.data.cid)
+		error(502, 'Could not verify your favorites');
 	await deleteListItems(
 		client,
 		did,
-		currentRecords
-			.filter((record) => removed.has(record.uri))
-			.map((record) => ({
-				cid: record.cid,
-				rkey: parseCanonicalResourceUri(record.uri as CanonicalResourceUri).rkey,
-				value: record.value as StoredListItemValue
-			}))
+		removals.map((record) => ({
+			cid: record.cid,
+			rkey: parseCanonicalResourceUri(record.uri as CanonicalResourceUri).rkey,
+			value: record.value as StoredListItemValue
+		}))
 	);
 
 	return { uri: list.uri };

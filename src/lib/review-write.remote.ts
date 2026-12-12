@@ -17,7 +17,12 @@ import {
 	reviewTextLimit,
 	watchedDateToCreatedAt
 } from '$lib/diary';
-import { isWatchedList } from '@atmo-dev/kit/watch-data';
+import {
+	isWatchedList,
+	planRating,
+	buildReviewRecord as ratingReview,
+	buildListItemRecord as ratingItem
+} from '@atmo-dev/kit/watch-data';
 import {
 	buildReviewRecord,
 	buildListItemRecord,
@@ -29,7 +34,7 @@ import {
 	REVIEW_COLLECTION
 } from '$lib/server/log-records';
 import { isLikedList } from '$lib/liked';
-import { diaryEntries, latestRated } from '$lib/server/media-state';
+import { readMemberships, readReviews, withWatchWriter } from '$lib/server/watch-writes';
 import { getReviewRecordMetadata } from '$lib/tmdb.server';
 
 const MAX_POSTER_SIZE = 2_000_000;
@@ -660,33 +665,6 @@ async function loadOwnLists(client: Client, did: Did) {
 	return lists;
 }
 
-/** The person's diary entries for one title (reviews and unrated logs), newest first. */
-async function loadDiaryEntries(
-	client: Client,
-	did: Did,
-	media: v.InferOutput<typeof mediaIdentitySchema>
-) {
-	const params = {
-		actor: did,
-		creativeWorkType: media.creativeWorkType,
-		identifiersTmdbId: String(media.tmdbId),
-		limit: 100
-	};
-	const [lists, reviews, items] = await Promise.all([
-		loadOwnLists(client, did),
-		contrail.get('watch.atmo.review.listRecords', { params }),
-		contrail.get('watch.atmo.listItem.listRecords', { params })
-	]);
-	if (!reviews.ok || !items.ok) error(502, 'Could not load your diary entries');
-
-	return diaryEntries(
-		lists,
-		items.data.records.filter((item) => item.did === did),
-		reviews.data.records.filter((review) => review.did === did),
-		media.creativeWorkType
-	);
-}
-
 /**
  * The stars on the title page. A rating goes on the latest diary entry, or a
  * new log dated today when there is none. Clearing removes the current rating:
@@ -702,48 +680,49 @@ export const rateMedia = command(
 	}),
 	async ({ media, rating, today }) => {
 		const { client, did } = requireSession();
-		const entries = await loadDiaryEntries(client, did, media);
-		const target = rating > 0 ? entries[0] : latestRated(entries);
-
-		if (!target) {
-			if (rating === 0) return { rating: 0 };
-			await writeLog(client, did, media, undefined, {
-				watchedDate: today,
-				rating,
-				text: '',
-				containsSpoilers: false,
-				isRevisit: false
-			});
+		const now = Date.now();
+		if (!isAllowedWatchedDate(today, now)) error(400, 'Pick a date that is not in the future');
+		return withWatchWriter(client, did, media, async ({ save, remove }) => {
+			const [memberships, reviews] = await Promise.all([
+				readMemberships(client, did, media),
+				readReviews(client, did, media)
+			]);
+			const plan = planRating({ did, media, now, today, rating, ...memberships, reviews });
+			if (plan.conflict === 'list-type')
+				error(409, 'Another list uses the watched list name. Rename it first.');
+			if (plan.conflict)
+				error(409, 'Changing this rating would discard details. Edit the diary entry instead.');
+			if (!plan.review && !plan.watched) return { rating };
+			if (plan.review) {
+				const day = createdAtToWatchedDate(plan.review.createdAt);
+				if (!day || !isAllowedWatchedDate(day, now))
+					error(400, 'Pick a date that is not in the future');
+			}
+			const metadata = await loadMetadata(media);
+			const poster = plan.uploadPosterUrl
+				? await uploadPoster(client, plan.uploadPosterUrl)
+				: plan.poster;
+			const existing = plan.target?.value;
+			const prepared = { media, metadata, poster, existing };
+			if (plan.review) {
+				const record = ratingReview({ ...prepared, log: plan.review });
+				await save(record, existing?.$type === REVIEW_COLLECTION ? plan.target : undefined);
+			}
+			if (plan.watched) {
+				const { list, addedAt, completedAt } = plan.watched;
+				const destination = 'uri' in list ? list : await save(list);
+				await save(
+					ratingItem({
+						...prepared,
+						addedAt,
+						completedAt,
+						listUri: destination.uri,
+						listType: destination.value.listType
+					})
+				);
+			}
+			await remove(plan.remove);
 			return { rating };
-		}
-
-		const entry = await getOwnedEntry(client, did, target.uri);
-		if (!entryMatchesMedia(entry, media)) error(404, 'Entry not found');
-		const draft = toDraft(entry);
-		if (entry.kind === 'review' && rating === 0 && !draft.text.trim()) {
-			// popfeed has no rating-0 log: the watch stays in the diary as an unrated entry.
-			const watchedAt = typeof entry.value.createdAt === 'string' ? entry.value.createdAt : null;
-			if (!watchedAt) error(400, 'This entry has no date');
-			await addToWatchedList({
-				client,
-				did,
-				media,
-				metadata: await loadMetadata(media),
-				poster: entry.value.poster,
-				watchedAt,
-				always: true
-			});
-			await deleteEntry(client, did, entry, 'Could not clear the rating');
-			return { rating: 0 };
-		}
-
-		await writeLog(client, did, media, target.uri, {
-			watchedDate: draft.watchedDate ?? today,
-			rating,
-			text: draft.text,
-			containsSpoilers: draft.containsSpoilers,
-			isRevisit: draft.isRevisit
 		});
-		return { rating };
 	}
 );
