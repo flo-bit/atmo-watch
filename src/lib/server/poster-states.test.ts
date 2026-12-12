@@ -85,7 +85,13 @@ describe('loadPosterStates', () => {
 		const states = await loadPosterStates(db, ME, [1, 2, 3, 4, 5, 6].map(movie));
 		expect(states).toEqual({
 			'movie:1': { watched: true, liked: true, watchlisted: false, diaryEntries: 0 },
-			'movie:2': { watched: false, liked: false, watchlisted: true, diaryEntries: 0 },
+			'movie:2': {
+				watched: false,
+				liked: false,
+				watchlisted: true,
+				watchlistTargets: [{ uri: `at://${ME}/social.popfeed.feed.listItem/k8`, cid: 'cid' }],
+				diaryEntries: 0
+			},
 			'movie:3': { watched: true, liked: false, watchlisted: false, diaryEntries: 1 },
 			'movie:4': { watched: false, liked: false, watchlisted: false, diaryEntries: 0 },
 			'movie:5': { watched: true, liked: false, watchlisted: false, diaryEntries: 1 },
@@ -102,6 +108,7 @@ describe('loadPosterStates', () => {
 			watched: false,
 			liked: false,
 			watchlisted: true,
+			watchlistTargets: [{ uri: `at://${ME}/social.popfeed.feed.listItem/k12`, cid: 'cid' }],
 			diaryEntries: 0
 		});
 		expect(states['movie:1'].watchlisted).toBe(false);

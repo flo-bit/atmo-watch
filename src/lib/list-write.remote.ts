@@ -2,7 +2,9 @@ import {
 	backdropUrl,
 	buildListItemRecord,
 	planWatchlist,
-	resolveWatchlist,
+	mediaIdentityOf,
+	mediaKey,
+	recordPoster,
 	defaultWatchedListName,
 	isWatchedList,
 	FAVORITE_SLOTS,
@@ -30,41 +32,19 @@ import {
 	type MediaListState,
 	type StateReview
 } from '$lib/server/media-state';
-import { readFavoriteItems, readMemberships, withWatchWriter } from '$lib/server/watch-writes';
+import { assertTarget, disposableItem, readWatch, withWatchWriter } from '$lib/server/watch-writes';
+import {
+	identitySchema as mediaIdentitySchema,
+	mediaSchema,
+	refSchema,
+	uploadPoster
+} from '$lib/server/watch-media';
 import { findOrCreateList, oldestFirst } from '$lib/server/find-or-create-list';
 import { getReviewRecordMetadata } from '$lib/tmdb.server';
 
 const LIST_COLLECTION = 'social.popfeed.feed.list';
 const LIST_ITEM_COLLECTION = 'social.popfeed.feed.listItem';
 const REVIEW_COLLECTION = 'social.popfeed.feed.review';
-const MAX_POSTER_SIZE = 2_000_000;
-
-function isAllowedPosterUrl(value: string) {
-	const url = new URL(value);
-	return (
-		url.protocol === 'https:' &&
-		url.hostname === 'image.tmdb.org' &&
-		url.pathname.startsWith('/t/p/')
-	);
-}
-
-const mediaIdentitySchema = v.object({
-	creativeWorkType: v.picklist(['movie', 'tv_show']),
-	tmdbId: v.pipe(v.number(), v.integer(), v.minValue(1))
-});
-
-const mediaSchema = v.object({
-	...mediaIdentitySchema.entries,
-	title: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(1000)),
-	posterUrl: v.optional(
-		v.pipe(
-			v.string(),
-			v.url(),
-			v.maxLength(2048),
-			v.check(isAllowedPosterUrl, 'Poster must use the TMDB image service')
-		)
-	)
-});
 
 const listUriSchema = v.pipe(
 	v.string(),
@@ -88,6 +68,13 @@ const createListWithItemSchema = v.object({
 });
 
 const saveFavoritesSchema = v.object({
+	expected: v.object({
+		list: v.nullable(refSchema),
+		visible: v.pipe(
+			v.array(v.object({ ...refSchema.entries, ...mediaIdentitySchema.entries })),
+			v.maxLength(FAVORITE_SLOTS)
+		)
+	}),
 	items: v.pipe(v.array(mediaSchema), v.maxLength(FAVORITE_SLOTS))
 });
 
@@ -103,6 +90,7 @@ const setLikedSchema = v.object({
 
 const setStatusSchema = v.object({
 	media: mediaSchema,
+	expected: v.pipe(v.array(refSchema), v.maxLength(100)),
 	selected: v.boolean()
 });
 
@@ -294,7 +282,7 @@ async function loadMediaReviews(did: Did, media: v.InferOutput<typeof mediaIdent
 		reviews.push(
 			...response.data.records.flatMap((record) =>
 				isOwnedRecordUri(record.uri, did, REVIEW_COLLECTION)
-					? [{ uri: record.uri, value: record.value as StateReview['value'] }]
+					? [{ uri: record.uri, cid: record.cid, value: record.value as StateReview['value'] }]
 					: []
 			)
 		);
@@ -307,6 +295,7 @@ async function loadMediaReviews(did: Did, media: v.InferOutput<typeof mediaIdent
 function stateItems(did: Did, items: StoredListItem[]) {
 	return items.map((item) => ({
 		uri: `at://${did}/${LIST_ITEM_COLLECTION}/${item.rkey}`,
+		cid: item.cid,
 		value: item.value
 	}));
 }
@@ -337,44 +326,10 @@ function isMediaItem(item: StoredListItem, media: v.InferOutput<typeof mediaIden
 	);
 }
 
-async function uploadPoster(client: Client, posterUrl: string) {
-	let response: Response;
-	try {
-		response = await fetch(posterUrl, {
-			headers: { accept: 'image/avif,image/webp,image/png,image/jpeg' },
-			signal: AbortSignal.timeout(15_000)
-		});
-	} catch {
-		error(502, 'Could not download the poster image');
-	}
-
-	if (!response.ok) error(502, 'Could not download the poster image');
-	if (!isAllowedPosterUrl(response.url)) error(502, 'The poster image redirected unexpectedly');
-
-	const contentType = response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
-	if (!contentType?.startsWith('image/')) error(422, 'The poster URL did not return an image');
-
-	const declaredSize = Number(response.headers.get('content-length'));
-	if (Number.isFinite(declaredSize) && declaredSize > MAX_POSTER_SIZE) {
-		error(413, 'The poster image is too large');
-	}
-
-	const bytes = await response.arrayBuffer();
-	if (bytes.byteLength > MAX_POSTER_SIZE) error(413, 'The poster image is too large');
-
-	const upload = await client.post('com.atproto.repo.uploadBlob', {
-		input: new Blob([bytes], { type: contentType })
-	});
-	if (!upload.ok) {
-		error(upload.status, responseMessage(upload.data, 'Could not upload the poster image'));
-	}
-
-	return upload.data.blob;
-}
-
 async function prepareListItem(
 	client: Client,
-	media: v.InferOutput<typeof mediaSchema>
+	media: v.InferOutput<typeof mediaSchema>,
+	signal?: AbortSignal
 ): Promise<PreparedListItem> {
 	let metadata: PreparedListItem['metadata'];
 	try {
@@ -385,7 +340,7 @@ async function prepareListItem(
 
 	return {
 		metadata,
-		...(media.posterUrl ? { poster: await uploadPoster(client, media.posterUrl) } : {})
+		...(media.posterUrl ? { poster: await uploadPoster(client, media.posterUrl, signal) } : {})
 	};
 }
 
@@ -488,11 +443,28 @@ async function deleteListItems(client: Client, did: Did, items: StoredListItem[]
 	}
 }
 
-export const loadMediaListState = command(mediaIdentitySchema, async (media) => {
-	const { client, did } = requireSession();
-	const { lists, items, reviews } = await loadMediaListData(client, did, media);
-	return toMediaListState(lists, stateItems(did, items), reviews, media.creativeWorkType);
-});
+function snapshotState(
+	{ lists, items, reviews }: Awaited<ReturnType<typeof readWatch>>,
+	media: v.InferOutput<typeof mediaIdentitySchema>
+) {
+	return toMediaListState(
+		lists.map(({ uri, value }) => ({ uri, name: value.name.trim(), listType: value.listType })),
+		items,
+		reviews,
+		media.creativeWorkType
+	);
+}
+
+export const loadMediaListState = command(
+	v.object({ ...mediaIdentitySchema.entries, authoritative: v.optional(v.boolean()) }),
+	async ({ authoritative, ...media }) => {
+		const { client, did } = requireSession();
+		if (authoritative)
+			return snapshotState(await readWatch(client, did, { media, reviews: true }), media);
+		const { lists, items, reviews } = await loadMediaListData(client, did, media);
+		return toMediaListState(lists, stateItems(did, items), reviews, media.creativeWorkType);
+	}
+);
 
 export const toggleListMembership = command(
 	toggleListMembershipSchema,
@@ -572,34 +544,43 @@ export const setWatchedStatus = command(setWatchedSchema, async ({ media, watche
 });
 
 /** The person's watchlist (popfeed's `movie_watchlist`/`tv_show_watchlist`). */
-export const setWatchlistStatus = command(setStatusSchema, async ({ media, selected }) => {
-	const { client, did } = requireSession();
-	return withWatchWriter(client, did, media, async ({ save, remove }) => {
-		const load = () => readMemberships(client, did, media);
-		const context = { did, media, now: Date.now(), ...(await load()) };
-		const plan = planWatchlist({ ...context, selected });
-		if (plan.kind === 'conflict')
-			error(409, 'This watchlist entry has extra details. Remove it from the list directly.');
-		if (plan.kind === 'remove') await remove(plan.items);
-		if (plan.kind === 'add' || plan.kind === 'create') {
-			const prepared = await prepareListItem(client, media);
-			const result = await resolveWatchlist({ ...context, load, create: save });
-			if (result.kind === 'conflict') error(409, 'Your watchlist changed. Refresh to check it.');
-			if (result.kind === 'add') {
-				await save(
+export const setWatchlistStatus = command(
+	setStatusSchema,
+	async ({ media, selected, expected }) => {
+		const { client, did } = requireSession();
+		return withWatchWriter(client, did, { media }, async (snapshot) => {
+			const { lists, items, save, remove, signal } = snapshot;
+			const plan = planWatchlist({ did, media, lists, items, selected, now: Date.now() });
+			if (plan.kind === 'conflict')
+				error(409, 'This entry has extra details. Manage it in the app where you added it.');
+			if (plan.kind === 'remove') {
+				if (plan.items.length !== expected.length)
+					error(409, 'Your watchlist changed. Reload before editing.');
+				for (const item of plan.items)
+					assertTarget(expected.find((e) => e.uri === item.uri) ?? null, item);
+				remove(plan.items);
+			}
+			if (plan.kind === 'add' || plan.kind === 'create') {
+				const prepared = await prepareListItem(client, media, signal);
+				const listUri = plan.kind === 'create' ? save(plan.record).uri : plan.list.uri;
+				const listType = plan.kind === 'create' ? plan.record.listType : plan.list.value.listType;
+				const ref = save(
 					buildListItemRecord({
 						media,
 						...prepared,
-						listUri: result.list.uri,
-						listType: result.list.value.listType,
+						listUri,
+						listType,
 						addedAt: new Date().toISOString()
 					})
 				);
+				return { selected, targets: [ref] };
 			}
-		}
-		return { selected };
-	});
-});
+			if (plan.kind === 'none' && selected)
+				return { selected, targets: snapshotState(snapshot, media).watchlistTargets ?? [] };
+			return { selected, targets: [] };
+		});
+	}
+);
 
 /**
  * The person's Liked list (`listType: "liked"`), created on first use. With
@@ -637,127 +618,98 @@ export const setLikedStatus = command(setLikedSchema, async ({ media, liked }) =
 	return { liked };
 });
 
-/**
- * Sets the first four items of the person's ordered favorites list
- * (`listType: "favorites"`), creating the list when they have none.
- */
-export const saveFavorites = command(saveFavoritesSchema, async ({ items }) => {
+function favoriteState({ lists, items }: Awaited<ReturnType<typeof readWatch>>) {
+	const list = pickFavoritesList(lists);
+	const records = orderListItems(items, list?.value.itemOrder);
+	const current = records.flatMap(({ uri, cid, value }) => {
+		const media = mediaIdentityOf(value);
+		return media ? [{ uri, cid, ...media }] : [];
+	});
+	const seen = new Set<string>();
+	const visible = current
+		.filter((item) => {
+			const key = mediaKey(item);
+			if (seen.has(key)) return false;
+			seen.add(key);
+			return true;
+		})
+		.slice(0, FAVORITE_SLOTS);
+	return { list, records, current, visible };
+}
+
+// Open on an authoritative view, not the profile's potentially stale four cards.
+export const loadFavoriteDraft = command(async () => {
 	const { client, did } = requireSession();
-	const listRecords = await loadRepoRecords(client, did, LIST_COLLECTION);
-	const existing = pickFavoritesList(
-		listRecords.filter((record): record is RepoRecord & { uri: CanonicalResourceUri } =>
-			isOwnedRecordUri(record.uri, did, LIST_COLLECTION)
-		)
-	);
-	let list: StoredList;
-	let listValue: StoredListValue;
-	let listCid: string | undefined;
-	if (existing) {
-		listValue = existing.value as StoredListValue;
-		listCid = existing.cid;
-		list = {
-			uri: existing.uri,
-			name: typeof listValue.name === 'string' ? listValue.name : FAVORITES_LIST_NAME,
-			listType: typeof listValue.listType === 'string' ? listValue.listType : FAVORITES_LIST_TYPE
+	const { list, records, visible } = favoriteState(await readWatch(client, did, 'favorites'));
+	const items = visible.map(({ uri, creativeWorkType, tmdbId }) => {
+		const { value } = records.find((record) => record.uri === uri)!;
+		return {
+			creativeWorkType,
+			tmdbId,
+			title: value.title ?? '',
+			poster: recordPoster(did, value)
 		};
-	} else {
-		// The favourites are the newest favorites list (`pickFavoritesList`, as on the profile).
-		list = await findOrCreateList({
-			load: () => loadOwnLists(client, did),
-			pick: (candidates) =>
-				pickFavoritesList(candidates.map((candidate) => ({ ...candidate, value: candidate }))),
-			create: () => createList(client, did, FAVORITES_LIST_NAME, '', FAVORITES_LIST_TYPE, true)
-		});
-		const created = await client.get('com.atproto.repo.getRecord', {
-			params: {
-				repo: did,
-				collection: LIST_COLLECTION,
-				rkey: parseCanonicalResourceUri(list.uri).rkey
-			}
-		});
-		if (!created.ok) error(created.status, 'Could not load your favorites');
-		listValue = created.data.value as StoredListValue;
-		listCid = created.data.cid;
-	}
-
-	const previousOrder = Array.isArray(listValue.itemOrder)
-		? (listValue.itemOrder as string[])
-		: undefined;
-	if (!listCid || listValue.listType !== FAVORITES_LIST_TYPE)
-		error(409, 'Your favorites changed. Refresh to check them.');
-	// The profile displays distinct works, but the planner needs every ordered record.
-	const currentRecords = orderListItems(
-		await readFavoriteItems(client, did, list.uri),
-		previousOrder
-	);
-	const current = currentRecords.flatMap((record) => {
-		const tmdbId = Number(record.value.identifiers?.tmdbId);
-		const type = record.value.creativeWorkType;
-		return (type === 'movie' || type === 'tv_show') && Number.isSafeInteger(tmdbId) && tmdbId > 0
-			? [{ uri: record.uri, creativeWorkType: type, tmdbId }]
-			: [];
 	});
-	const plan = planFavorites(current, items);
-	const removed = new Set(plan.remove);
-	const removals = currentRecords.filter((record) => removed.has(record.uri));
-	if (
-		removals.some(
-			({ value }) =>
-				value.description ||
-				value.watchedEpisodes?.length ||
-				value.status ||
-				value.startedAt ||
-				value.completedAt
+	return { expected: { list: list ? { uri: list.uri, cid: list.cid } : null, visible }, items };
+});
+
+export const saveFavorites = command(saveFavoritesSchema, async ({ items, expected }) => {
+	const { client, did } = requireSession();
+	return withWatchWriter(client, did, 'favorites', async (snapshot) => {
+		const { list, records, current, visible } = favoriteState(snapshot);
+		assertTarget(expected.list, list);
+		if (
+			expected.visible.length !== visible.length ||
+			visible.some((entry, i) => {
+				const before = expected.visible[i];
+				return (
+					entry.uri !== before.uri ||
+					entry.cid !== before.cid ||
+					mediaKey(entry) !== mediaKey(before)
+				);
+			})
 		)
-	) {
-		error(409, 'A favorite has notes or progress. Edit the list directly to keep those details.');
-	}
-
-	// Only new titles need metadata and a poster upload.
-	const additions = plan.create.map((media) =>
-		items.find(
-			(item) => item.creativeWorkType === media.creativeWorkType && item.tmdbId === media.tmdbId
-		)!
-	);
-	const prepared = await Promise.all(additions.map((media) => prepareListItem(client, media)));
-	const created: string[] = [];
-	for (const [index, media] of additions.entries()) {
-		const uri = await createListItem(client, did, list, media, prepared[index]);
-		if (!isOwnedRecordUri(uri, did, LIST_ITEM_COLLECTION))
-			error(502, 'Could not verify the new favorite');
-		created.push(uri);
-	}
-	// Items this code doesn't manage (books, games, ...) keep their order after the films.
-	const itemOrder = mergeItemOrder(
-		plan.order.map((uri) => uri ?? created.shift() ?? '').filter(Boolean),
-		current.map((item) => item.uri),
-		[...(previousOrder ?? []), ...currentRecords.map((record) => record.uri)]
-	);
-
-	const putResponse = await contrail.authenticated(client).post('com.atproto.repo.putRecord', {
-		input: {
-			repo: did,
-			collection: LIST_COLLECTION,
-			rkey: parseCanonicalResourceUri(list.uri).rkey,
-			record: { ...listValue, $type: LIST_COLLECTION, ordered: true, itemOrder } as ListRecord,
-			swapRecord: listCid
-		}
+			error(409, 'Your favorites changed. Reopen the editor before saving.');
+		const plan = planFavorites(current, items);
+		const removed = new Set(plan.remove);
+		const removals = records.filter((record) => removed.has(record.uri));
+		if (removals.some((record) => !disposableItem(record.value)))
+			error(409, 'A favorite has extra details. Manage it in the app where you added it.');
+		const key = list ? undefined : createTID();
+		const listUri = list?.uri ?? `at://${did}/${LIST_COLLECTION}/${key}`;
+		const additions = plan.create.map((media) =>
+			items.find((item) => mediaKey(item) === mediaKey(media))!
+		);
+		const prepared = await Promise.all(
+			additions.map((media) => prepareListItem(client, media, snapshot.signal))
+		);
+		const addedAt = new Date().toISOString();
+		const created = additions.map(
+			(media, i) =>
+				snapshot.save(
+					buildListItemRecord({
+						media,
+						...prepared[i],
+						listUri,
+						listType: FAVORITES_LIST_TYPE,
+						addedAt
+					})
+				).uri
+		);
+		const itemOrder = mergeItemOrder(
+			plan.order.map((uri) => uri ?? created.shift()!),
+			current.map((item) => item.uri),
+			[...(list?.value.itemOrder ?? []), ...records.map((item) => item.uri)]
+		);
+		const value = list?.value ?? {
+			$type: LIST_COLLECTION,
+			name: FAVORITES_LIST_NAME,
+			listType: FAVORITES_LIST_TYPE,
+			createdAt: addedAt,
+			tags: []
+		};
+		snapshot.save({ ...value, ordered: true, itemOrder }, list, key);
+		snapshot.remove(removals);
+		return { uri: listUri };
 	});
-	if (!putResponse.ok) {
-		error(putResponse.status, responseMessage(putResponse.data, 'Could not save your favorites'));
-	}
-
-	if (putResponse.data.uri !== list.uri || !putResponse.data.cid)
-		error(502, 'Could not verify your favorites');
-	await deleteListItems(
-		client,
-		did,
-		removals.map((record) => ({
-			cid: record.cid,
-			rkey: parseCanonicalResourceUri(record.uri as CanonicalResourceUri).rkey,
-			value: record.value as StoredListItemValue
-		}))
-	);
-
-	return { uri: list.uri };
 });

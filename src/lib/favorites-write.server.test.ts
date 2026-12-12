@@ -1,281 +1,165 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-
-const DID = 'did:plc:alice';
-const LIST = 'social.popfeed.feed.list';
-const ITEM = 'social.popfeed.feed.listItem';
+import { LIST_COLLECTION as LIST, LIST_ITEM_COLLECTION as ITEM } from '@atmo-dev/kit/watch-data';
+import { date, did, WatchRepo, type Row } from './testing/watch-repo';
 const mocks = vi.hoisted(() => ({
 	locals: {} as Record<string, unknown>,
-	contrailGet: vi.fn(),
-	authenticatedPost: vi.fn(),
+	notify: vi.fn(),
 	metadata: vi.fn()
 }));
-
 vi.mock('$app/server', () => ({
-	command: (_schema: unknown, handler: (...args: unknown[]) => unknown) =>
-		Object.assign(handler, { __: { type: 'command' } }),
+	command: (schema: object, handler?: object) =>
+		Object.assign(handler ?? schema, { __: { type: 'command' } }),
 	getRequestEvent: () => ({ locals: mocks.locals })
 }));
-vi.mock('$lib/contrail-client.server', () => ({
-	contrail: {
-		get: mocks.contrailGet,
-		authenticated: () => ({ post: mocks.authenticatedPost })
-	}
-}));
+vi.mock('$lib/contrail-client.server', () => ({ contrail: { post: mocks.notify } }));
 vi.mock('$lib/tmdb.server', () => ({ getReviewRecordMetadata: mocks.metadata }));
-vi.mock('@svelte-atproto/oauth/helper', () => {
-	let tid = 0;
-	return { createTID: () => `tid${++tid}` };
-});
-
-import { saveFavorites } from './list-write.remote';
-
-type Call = { collection: string; record?: Record<string, unknown>; rkey: string };
-const save = saveFavorites as unknown as (input: {
-	items: Array<{ creativeWorkType: 'movie' | 'tv_show'; tmdbId: number; title: string }>;
-}) => Promise<{ uri: string }>;
-
-function setup(lists: unknown[], items: unknown[]) {
-	const created: Call[] = [];
-	const deleted: Call[] = [];
-	const put: Call[] = [];
-	mocks.locals = {
-		did: DID,
-		client: {
-			get: vi.fn(
-				async (method: string, { params }: { params: { rkey?: string; collection: string } }) => {
-					if (method === 'com.atproto.repo.listRecords') {
-						return { ok: true, data: { records: params.collection === ITEM ? items : lists } };
-					}
-					return {
-						ok: true,
-						data: {
-							cid: 'new-list-cid',
-							value: created.find((call) => call.rkey === params.rkey)?.record
-						}
-					};
-				}
-			)
-		}
-	};
-	mocks.authenticatedPost.mockImplementation(
-		async (method: string, { input }: { input: Call & { repo: string } }) => {
-			if (method === 'com.atproto.repo.createRecord') created.push(input);
-			if (method === 'com.atproto.repo.putRecord') put.push(input);
-			if (method === 'com.atproto.repo.deleteRecord') deleted.push(input);
-			return {
-				ok: true,
-				data: { uri: `at://${DID}/${input.collection}/${input.rkey}`, cid: 'cid' }
-			};
-		}
-	);
-	return { created, deleted, put };
-}
-
+import { saveFavorites, loadFavoriteDraft } from './list-write.remote';
+let repo: WatchRepo;
 const movie = (tmdbId: number) => ({
 	creativeWorkType: 'movie' as const,
 	tmdbId,
 	title: `Film ${tmdbId}`
 });
-const listItem = (rkey: string, tmdbId: number) => ({
-	uri: `at://${DID}/${ITEM}/${rkey}`,
-	cid: `cid-${rkey}`,
-	did: DID,
-	value: {
-		$type: ITEM,
-		listUri: `at://${DID}/${LIST}/fav`,
-		creativeWorkType: 'movie',
-		identifiers: { tmdbId: String(tmdbId) },
-		title: `Film ${tmdbId}`,
-		addedAt: '2026-01-01T00:00:00.000Z'
-	}
-});
-
+function favoriteList(ids: number[], listType = 'favorites') {
+	const list = repo.seed(LIST, {
+		name: 'Favorites',
+		description: 'kept',
+		createdAt: date,
+		listType
+	});
+	const items = ids.map((id) =>
+		repo.seed(ITEM, {
+			listUri: list.uri,
+			addedAt: date,
+			creativeWorkType: 'movie',
+			identifiers: { tmdbId: String(id) },
+			title: `Film ${id}`
+		})
+	);
+	list.value.itemOrder = items.map((i) => i.uri);
+	return { list, items };
+}
+const order = (list: Row) => repo.rows.get(list.uri)?.value.itemOrder;
+const save = async (ids: number[], draft?: Awaited<ReturnType<typeof loadFavoriteDraft>>) =>
+	saveFavorites({
+		items: ids.map(movie),
+		expected: (draft ?? (await loadFavoriteDraft())).expected
+	});
 beforeEach(() => {
-	vi.clearAllMocks();
-	mocks.metadata.mockImplementation(async (tmdbId: number) => ({
-		title: `Film ${tmdbId}`,
+	vi.resetAllMocks();
+	repo = new WatchRepo();
+	repo.size = 2;
+	mocks.locals = { did, client: repo };
+	mocks.notify.mockResolvedValue({ ok: true, data: {} });
+	mocks.metadata.mockImplementation((id: number) => ({
+		title: `Film ${id}`,
 		genres: ['Drama'],
-		releaseDate: '2020-01-01',
-		imdbId: null,
-		backdrop: null
+		backdrop: null,
+		releaseDate: '2020-01-01T00:00:00Z'
 	}));
 });
-
-describe('saveFavorites', () => {
-	it('creates an ordered favorites list when the person has none', async () => {
-		const { created, put, deleted } = setup([], []);
-		await save({ items: [movie(1), movie(2)] });
-
-		const list = created.find((call) => call.collection === LIST);
-		expect(list?.record).toMatchObject({
-			$type: LIST,
+describe('favorite editor', () => {
+	it('creates an ordered list and its items in one verified commit', async () => {
+		await save([1, 2]);
+		const [list] = repo.all(LIST);
+		const items = repo.all(ITEM);
+		expect(list.value).toMatchObject({
 			name: 'Favorites',
 			listType: 'favorites',
-			ordered: true
+			ordered: true,
+			itemOrder: items.map((i) => i.uri)
 		});
-		const items = created.filter((call) => call.collection === ITEM);
-		expect(items.map((call) => call.record)).toMatchObject([
-			{
-				listType: 'favorites',
-				identifiers: { tmdbId: '1' },
-				creativeWorkType: 'movie',
-				title: 'Film 1',
-				genres: ['Drama']
-			},
-			{ identifiers: { tmdbId: '2' } }
+		expect(items[0].value).toMatchObject({
+			listUri: list.uri,
+			genres: ['Drama'],
+			identifiers: { tmdbId: '1' }
+		});
+		expect(repo.post).toHaveBeenCalledTimes(1);
+		expect(mocks.notify.mock.calls[0][1].input.uris).toEqual([
+			...items.map((i) => i.uri),
+			list.uri
 		]);
-		expect(put).toHaveLength(1);
-		expect(put[0].record?.itemOrder).toEqual(
-			items.map((call) => `at://${DID}/${ITEM}/${call.rkey}`)
-		);
-		expect(deleted).toEqual([]);
 	});
-
-	it('reorders, replaces a slot and keeps the rest of an existing list', async () => {
-		const listRecord = {
-			uri: `at://${DID}/${LIST}/fav`,
-			cid: 'list-cid',
-			value: {
-				$type: LIST,
-				name: 'My favs',
-				listType: 'favorites',
-				createdAt: '2025-01-01T00:00:00.000Z',
-				description: 'kept'
-			}
-		};
-		const current = [1, 2, 3, 4, 5].map((id) => listItem(`i${id}`, id));
-		const { created, put, deleted } = setup(
-			[{ ...listRecord, value: { ...listRecord.value, itemOrder: current.map((i) => i.uri) } }],
-			current
-		);
-		await save({ items: [movie(2), movie(1), movie(9), movie(4)] });
-
-		expect(created.map((call) => call.collection)).toEqual([ITEM]);
-		const newUri = `at://${DID}/${ITEM}/${created[0].rkey}`;
-		expect(put[0]).toMatchObject({ rkey: 'fav', swapRecord: 'list-cid' });
-		expect(put[0].record).toMatchObject({ name: 'My favs', description: 'kept', ordered: true });
-		expect(put[0].record?.itemOrder).toEqual([
-			current[1].uri,
-			current[0].uri,
-			newUri,
-			current[3].uri,
-			current[4].uri
+	it('edits the newest favorite list only, preserving metadata, later works and non-film order', async () => {
+		const older = favoriteList([6]);
+		const { items, list } = favoriteList([1, 2, 3, 4, 5, 6]);
+		Object.assign(items[5].value, { creativeWorkType: 'book', identifiers: { isbn13: '123' } });
+		await save([2, 1, 9, 4]);
+		const added = repo.all(ITEM).find((i) => i.value.title === 'Film 9')!;
+		expect(order(list)).toEqual([
+			items[1].uri,
+			items[0].uri,
+			added.uri,
+			items[3].uri,
+			items[4].uri,
+			items[5].uri
 		]);
-		expect(deleted).toEqual([expect.objectContaining({ rkey: 'i3', swapRecord: 'cid-i3' })]);
+		expect(repo.rows.get(list.uri)?.value.description).toBe('kept');
+		expect(repo.rows.get(older.list.uri)).toEqual(older.list);
 		expect(mocks.metadata).toHaveBeenCalledTimes(1);
 	});
-
 	it.each([false, true])(
 		'edits the fourth distinct favorite with duplicates (replace: %s)',
 		async (replace) => {
-			const current = [1, 2, 2, 3, 4, 5].map((id, i) => listItem(`i${i}`, id));
-			const ordinary = `at://${DID}/${LIST}/ordinary`;
-			const other = [listItem('a', 2), listItem('b', 2)].map((item) => ({
-				...item,
-				value: { ...item.value, listUri: ordinary }
-			}));
-			const { created, put, deleted } = setup(
-				[
-					{
-						uri: ordinary,
-						cid: 'other',
-						value: { $type: LIST, name: 'Favorites', itemOrder: other.map((i) => i.uri) }
-					},
-					{
-						uri: current[0].value.listUri,
-						cid: 'fav',
-						value: {
-							$type: LIST,
-							name: 'Favorites',
-							listType: 'favorites',
-							itemOrder: current.map((i) => i.uri)
-						}
-					}
-				],
-				[...current].reverse().concat(other)
-			);
-			await save({ items: (replace ? [1, 2, 3, 9] : [1, 2, 3]).map(movie) });
-			expect(created).toHaveLength(replace ? 1 : 0);
-			expect(put).toHaveLength(1);
-			expect(put[0].rkey).toBe('fav');
-			expect(put[0].record?.itemOrder).toEqual([
-				current[0].uri,
-				current[1].uri,
-				current[3].uri,
-				...(replace ? [`at://${DID}/${ITEM}/${created[0].rkey}`] : []),
-				current[5].uri
+			const { list, items } = favoriteList([1, 2, 2, 3, 4, 5]);
+			const ordinary = favoriteList([2, 2], 'default');
+			repo.rows = new Map([...repo.rows].reverse());
+			const draft = await loadFavoriteDraft();
+			expect(draft.items.map((i) => i.tmdbId)).toEqual([1, 2, 3, 4]);
+			await save(replace ? [1, 2, 3, 9] : [1, 2, 3], draft);
+			const added = repo.all(ITEM).find((i) => i.value.title === 'Film 9');
+			expect(order(list)).toEqual([
+				items[0].uri,
+				items[1].uri,
+				items[3].uri,
+				...(replace ? [added!.uri] : []),
+				items[5].uri
 			]);
-			expect(deleted.map((call) => call.rkey).sort()).toEqual(['i2', 'i4']);
+			expect(repo.rows.has(items[2].uri) || repo.rows.has(items[4].uri)).toBe(false);
+			for (const entry of [ordinary.list, ...ordinary.items])
+				expect(repo.rows.get(entry.uri)).toEqual(entry);
 		}
 	);
-
-	it('does not silently discard a note on a duplicate favorite', async () => {
-		const first = listItem('a', 1);
-		const second = listItem('b', 1);
-		const { created, put, deleted } = setup(
-			[
-				{
-					uri: first.value.listUri,
-					cid: 'fav',
-					value: {
-						$type: LIST,
-						name: 'Favorites',
-						listType: 'favorites',
-						itemOrder: [first.uri, second.uri]
-					}
-				}
-			],
-			[first, { ...second, value: { ...second.value, description: 'keep' } }]
-		);
-		await expect(save({ items: [movie(1)] })).rejects.toMatchObject({ status: 409 });
-		expect([...created, ...put, ...deleted]).toEqual([]);
+	it.each([
+		{ description: 'notes' },
+		{ clientExtension: { keep: true } },
+		{ identifiers: { tmdbId: '2', custom: 'keep' } },
+		{ watchedEpisodes: [{ seasonNumber: 1, episodeNumber: 2 }] }
+	])('never discards enriched duplicate %o', async (extra) => {
+		const { items } = favoriteList([1, 2, 2]);
+		Object.assign(items[2].value, extra);
+		await expect(save([1, 2])).rejects.toMatchObject({ status: 409 });
+		expect(repo.post).not.toHaveBeenCalled();
 	});
-
-	it('edits the newest of several favorites lists', async () => {
-		const favList = (rkey: string) => ({
-			uri: `at://${DID}/${LIST}/${rkey}`,
-			cid: `cid-${rkey}`,
-			value: { $type: LIST, name: 'Favorites', listType: 'favorites', ordered: true, itemOrder: [] }
+	it('rejects stale visible identities, record revisions and list identity before preparation', async () => {
+		const { list, items } = favoriteList([1, 2, 3, 4, 5]);
+		const draft = await loadFavoriteDraft();
+		const original = list.value.itemOrder;
+		list.value.itemOrder = [0, 1, 2, 4, 3].map((i) => items[i].uri);
+		await expect(save([2, 1, 3, 4], draft)).rejects.toMatchObject({ status: 409 });
+		list.value.itemOrder = original;
+		items[0].cid = repo.head;
+		await expect(save([2, 1, 3, 4], draft)).rejects.toMatchObject({ status: 409 });
+		favoriteList([1, 2, 3, 4]);
+		await expect(save([2, 1, 3, 4], draft)).rejects.toMatchObject({ status: 409 });
+		expect(repo.post).not.toHaveBeenCalled();
+		expect(mocks.metadata).not.toHaveBeenCalled();
+	});
+	it('reconciles all affected URIs on lost response and refuses replay against promoted fifth film', async () => {
+		const { list, items } = favoriteList([1, 2, 3, 4, 5]);
+		const draft = await loadFavoriteDraft();
+		repo.post.mockImplementationOnce((method, options) => {
+			repo.apply(method, options);
+			throw new Error('lost response');
 		});
-		// The PDS lists oldest first.
-		const { created, put } = setup([favList('3kaaa'), favList('3kbbb')], []);
-		await save({ items: [movie(1)] });
-
-		expect(created.map((call) => call.collection)).toEqual([ITEM]);
-		expect(created[0].record?.listUri).toBe(`at://${DID}/${LIST}/3kbbb`);
-		expect(put[0]).toMatchObject({ rkey: '3kbbb', swapRecord: 'cid-3kbbb' });
+		await expect(save([1, 2, 3], draft)).rejects.toMatchObject({ status: 409 });
+		await expect(save([1, 2, 3], draft)).rejects.toMatchObject({ status: 409 });
+		expect(repo.post).toHaveBeenCalledTimes(1);
+		expect(repo.rows.has(items[4].uri)).toBe(true);
+		expect(mocks.notify.mock.calls[0][1].input.uris).toEqual([list.uri, items[3].uri]);
 	});
-
-	it('keeps non-film items and their order', async () => {
-		const book = {
-			...listItem('book', 0),
-			value: {
-				...listItem('book', 0).value,
-				creativeWorkType: 'book',
-				identifiers: { isbn13: '9780000000000' },
-				title: 'A book'
-			}
-		};
-		const films = [1, 2].map((id) => listItem(`i${id}`, id));
-		const order = [films[0].uri, book.uri, films[1].uri];
-		const { put, deleted } = setup(
-			[
-				{
-					uri: `at://${DID}/${LIST}/fav`,
-					cid: 'list-cid',
-					value: { $type: LIST, name: 'Favorites', listType: 'favorites', itemOrder: order }
-				}
-			],
-			[...films, book]
-		);
-		await save({ items: [movie(2)] });
-
-		expect(put[0].record?.itemOrder).toEqual([films[1].uri, book.uri]);
-		expect(deleted.map((call) => call.rkey)).toEqual(['i1']);
-	});
-
 	it('requires a session', async () => {
 		mocks.locals = {};
-		await expect(save({ items: [] })).rejects.toMatchObject({ status: 401 });
+		await expect(loadFavoriteDraft()).rejects.toMatchObject({ status: 401 });
 	});
 });

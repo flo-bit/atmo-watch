@@ -4,11 +4,12 @@ import { render } from 'vitest-browser-svelte';
 import FavoriteFilms from './FavoriteFilms.svelte';
 import '../../routes/layout.css';
 
-const { saveFavorites, invalidateAll } = vi.hoisted(() => ({
+const { saveFavorites, loadFavoriteDraft, invalidateAll } = vi.hoisted(() => ({
+	loadFavoriteDraft: vi.fn(),
 	saveFavorites: vi.fn(),
 	invalidateAll: vi.fn()
 }));
-vi.mock('$lib/list-write.remote', () => ({ saveFavorites }));
+vi.mock('$lib/list-write.remote', () => ({ saveFavorites, loadFavoriteDraft }));
 vi.mock('$app/navigation', () => ({ invalidateAll, goto: vi.fn() }));
 
 const poster = (id: number) => ({
@@ -25,6 +26,7 @@ const film = (tmdbId: number, title: string) => ({
 beforeEach(() => {
 	vi.clearAllMocks();
 	saveFavorites.mockResolvedValue({ uri: 'at://list' });
+	loadFavoriteDraft.mockResolvedValue({ expected: { list: null, visible: [] }, items: [] });
 	vi.stubGlobal(
 		'fetch',
 		vi.fn(async () => Response.json([film(9, 'Paris, Texas')]))
@@ -60,7 +62,33 @@ it('closes the editor when the owner signs out', async () => {
 	await expect.element(editor).not.toBeInTheDocument();
 });
 
+it('shows remote conflicts and requires a fresh draft before retrying', async () => {
+	const expected = {
+		list: { uri: 'list', cid: 'cid' },
+		visible: [{ uri: 'entry', cid: 'cid', creativeWorkType: 'movie', tmdbId: 2 }]
+	};
+	loadFavoriteDraft.mockResolvedValue({ expected, items: [film(2, 'Heat')] });
+	saveFavorites.mockRejectedValueOnce({
+		status: 409,
+		body: { message: 'Your favorites changed.' }
+	});
+	render(FavoriteFilms, { favorites: [film(1, 'Alien')], editable: true, did: 'did:plc:viewer' });
+	await page.getByRole('button', { name: 'edit' }).click();
+	await expect.element(page.getByRole('button', { name: 'Replace Heat' })).toBeVisible();
+	await page.getByRole('button', { name: 'save' }).click();
+	await expect.element(page.getByRole('alert')).toHaveTextContent('Your favorites changed.');
+	expect(saveFavorites.mock.calls[0][0].expected).toEqual(expected);
+	expect(page.getByRole('button', { name: 'save' }).elements()).toHaveLength(0);
+	await page.getByRole('button', { name: 'reload' }).click();
+	expect(loadFavoriteDraft).toHaveBeenCalledTimes(2);
+	expect(saveFavorites).toHaveBeenCalledTimes(1);
+});
+
 it('lets the owner fill, reorder and save the four slots', async () => {
+	loadFavoriteDraft.mockResolvedValue({
+		expected: { list: null, visible: [] },
+		items: [film(1, 'Alien'), film(2, 'Heat')]
+	});
 	render(FavoriteFilms, {
 		favorites: [film(1, 'Alien'), film(2, 'Heat')],
 		editable: true,

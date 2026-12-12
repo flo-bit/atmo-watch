@@ -135,7 +135,7 @@
 		posterStates.set(data.item, state);
 	}
 
-	async function refreshListState() {
+	async function refreshListState(authoritative = false) {
 		if (!data.did) {
 			listState = null;
 			listStateLoading = false;
@@ -149,11 +149,13 @@
 		try {
 			const state = await loadMediaListState({
 				creativeWorkType: data.item.creativeWorkType,
-				tmdbId: data.item.tmdbId
+				tmdbId: data.item.tmdbId,
+				authoritative
 			});
 			if (requestId === listStateRequest) setListState(state);
 		} catch (cause) {
 			if (requestId === listStateRequest) {
+				if (authoritative) listState = null;
 				listStateError = cause instanceof Error ? cause.message : 'Could not load your lists.';
 			}
 		} finally {

@@ -4,275 +4,325 @@ import {
 	LIST_ITEM_COLLECTION as ITEM,
 	REVIEW_COLLECTION as REVIEW
 } from '@atmo-dev/kit/watch-data';
+import { WatchRepo, date, did, type Row } from './testing/watch-repo';
 
 const mocks = vi.hoisted(() => ({
 	locals: {} as Record<string, unknown>,
-	post: vi.fn(),
-	authenticated: vi.fn(),
 	notify: vi.fn(),
-	metadata: vi.fn(),
-	get: vi.fn()
+	metadata: vi.fn()
 }));
 vi.mock('$app/server', () => ({
-	command: (_schema: unknown, handler: (...args: unknown[]) => unknown) =>
-		Object.assign(handler, { __: { type: 'command' } }),
+	command: (schema: object, run?: object) =>
+		Object.assign(run ?? schema, { __: { type: 'command' } }),
 	getRequestEvent: () => ({ locals: mocks.locals })
 }));
-vi.mock('$lib/contrail-client.server', () => ({
-	contrail: { authenticated: mocks.authenticated, post: mocks.notify }
-}));
+vi.mock('$lib/contrail-client.server', () => ({ contrail: { post: mocks.notify } }));
 vi.mock('$lib/tmdb.server', () => ({ getReviewRecordMetadata: mocks.metadata }));
-vi.mock('@svelte-atproto/oauth/helper', () => {
-	let tid = 0;
-	return { createTID: () => `tid${++tid}` };
-});
-import { rateMedia } from './review-write.remote';
-import { setWatchlistStatus } from './list-write.remote';
+import { rateMedia, saveLog, loadLogDraft, deleteLog } from './review-write.remote';
+import { setWatchlistStatus, loadMediaListState } from './list-write.remote';
 
-const did = 'did:plc:alice';
+let repo: WatchRepo;
 const media = { creativeWorkType: 'tv_show' as const, tmdbId: 7, title: 'Show' };
-const today = '2025-03-05';
-const date = `${today}T12:00:00.000Z`;
-const rate = (rating: number) => rateMedia({ media, today, rating });
-const select = (selected: boolean) => setWatchlistStatus({ media, selected });
-const title = { creativeWorkType: 'tv_show', identifiers: { tmdbId: '7' } };
-type Value = Record<string, unknown>;
-type Entry = { uri: string; cid: string; value: Value };
-const repo = new Map<string, Entry>();
-function seed(collection: string, key: string, fields: Value) {
-	const uri = `at://${did}/${collection}/${key}`;
-	const entry = { uri, cid: `cid-${key}`, value: { $type: collection, ...fields } };
-	repo.set(uri, entry);
-	return uri;
-}
-const list = (listType = 'watched', key = 'l') =>
-	seed(LIST, key, { name: 'Watched Shows', listType, createdAt: date });
-const item = (listUri: string, fields: Value = {}, key = 'i') =>
-	seed(ITEM, key, { ...title, listUri, addedAt: date, ...fields });
-const review = (fields: Value = {}, key = 'r') =>
-	seed(REVIEW, key, { ...title, createdAt: date, rating: 7, ...fields });
-const all = (collection: string) => [...repo.values()].filter((r) => r.value.$type === collection);
-function page(_method: string, { params }: { params: { collection: string; cursor?: string } }) {
-	const rows = all(params.collection);
-	const index = Number(params.cursor ?? 0);
-	return {
-		ok: true,
-		data: {
-			records: rows.slice(index, index + 1),
-			cursor: rows.length > index + 1 ? String(index + 1) : undefined
-		}
-	};
-}
-type Input = { repo: string; collection: string; rkey: string; record: Value; swapRecord?: string };
-function write(method: string, { input }: { input: Input }) {
-	const uri = `at://${input.repo}/${input.collection}/${input.rkey}`;
-	expect(input.repo).toBe(did);
-	if (method.endsWith('createRecord')) expect(repo.has(uri)).toBe(false);
-	else expect(input.swapRecord).toBe(repo.get(uri)?.cid);
-	const cid = `saved-${mocks.post.mock.calls.length}`;
-	if (method.endsWith('deleteRecord')) repo.delete(uri);
-	else repo.set(uri, { uri, cid, value: input.record });
-	return { ok: true, data: { uri, cid } };
-}
+const today = date.slice(0, 10);
+const title = { creativeWorkType: media.creativeWorkType, identifiers: { tmdbId: '7' } };
+const list = (listType = 'watched') =>
+	repo.seed(LIST, { name: 'Watched Shows', listType, createdAt: date });
+const item = (list: Row, extra = {}) =>
+	repo.seed(ITEM, { ...title, listUri: list.uri, addedAt: date, ...extra });
+const review = (extra = {}) =>
+	repo.seed(REVIEW, { ...title, rating: 7, createdAt: date, ...extra });
+const ref = ({ uri, cid }: Row) => ({ uri, cid });
+const rate = (rating: number, target?: Row) =>
+	rateMedia({ media, today, rating, expected: target ? ref(target) : null });
+const select = (selected: boolean, expected: Row[] = []) =>
+	setWatchlistStatus({ media, selected, expected: expected.map(ref) });
+const log = (rating: number, target?: Row) =>
+	saveLog({
+		media,
+		watchedDate: today,
+		rating,
+		entryUri: target?.uri,
+		entryCid: target?.cid,
+		text: '',
+		isRevisit: false,
+		containsSpoilers: false
+	});
 beforeEach(() => {
 	vi.resetAllMocks();
-	repo.clear();
-	mocks.locals = { did, client: { get: mocks.get } };
-	mocks.get.mockImplementation(page);
+	repo = new WatchRepo();
+	mocks.locals = { did, client: repo };
 	mocks.metadata.mockResolvedValue({ title: 'Real show', genres: ['Drama'], backdrop: null });
-	mocks.authenticated.mockReturnValue({ post: mocks.post });
-	mocks.post.mockImplementation(write);
 	mocks.notify.mockResolvedValue({ ok: true, data: {} });
 });
 
-describe('title-page rating', () => {
-	it('creates stars and a marker, clears to a dated log and promotes it back', async () => {
+describe('rating and diary conversions', () => {
+	it('round trips a rating, dated log and stars with retagged identifiers in one batch per command', async () => {
 		await rate(8);
-		expect(all(ITEM)[0].value).toMatchObject({
+		expect(repo.all(ITEM)[0].value).toMatchObject({
 			addedAt: date,
 			completedAt: date,
 			status: '#finished'
 		});
-		all(REVIEW)[0].value.identifiers = { $type: `${REVIEW}#identifiers`, tmdbId: '7', other: 'id' };
-		await rate(0);
-		expect(all(REVIEW)).toHaveLength(0);
-		expect(all(ITEM)).toHaveLength(1);
-		expect(all(ITEM)[0].value).toMatchObject({
+		const target = repo.all(REVIEW)[0];
+		target.value.identifiers = { $type: `${REVIEW}#identifiers`, tmdbId: '7', other: 'id' };
+		const marker = repo.all(ITEM)[0];
+		await rate(0, target);
+		expect(repo.all(REVIEW)).toHaveLength(0);
+		const [unrated] = repo.all(ITEM);
+		expect(repo.all(ITEM)).toHaveLength(1);
+		expect(unrated.value).toMatchObject({
 			completedAt: date,
 			identifiers: { $type: `${ITEM}#identifiers`, other: 'id' }
 		});
-		expect(all(ITEM)[0].value.addedAt).not.toBe(date);
-		await rate(9);
-		expect(all(ITEM)).toHaveLength(0);
-		expect(all(REVIEW)[0].value).toMatchObject({
+		expect(unrated.value.addedAt).not.toBe(date);
+		expect(mocks.notify.mock.calls[1][1].input.uris).toEqual([unrated.uri, marker.uri, target.uri]);
+		await rate(9, unrated);
+		expect(repo.all(ITEM)).toHaveLength(0);
+		expect(repo.all(REVIEW)[0].value).toMatchObject({
 			createdAt: date,
 			rating: 9,
 			title: 'Real show',
 			genres: ['Drama'],
 			identifiers: { $type: `${REVIEW}#identifiers`, other: 'id' }
 		});
+		expect(repo.post).toHaveBeenCalledTimes(3);
 	});
-	it('clears only the latest rated review across pages, preserving text and unknown fields', async () => {
-		const older = review({ createdAt: '2021-01-01T00:00:00Z' }, 'older');
-		review({ createdAt: '2026-01-01T00:00:00Z', rating: 0, text: 'newer' }, 'newer');
+	it('binds set and clear to distinct displayed revisions across pages and preserves extensions', async () => {
+		repo.size = 1;
+		const older = review({ createdAt: '2021-01-01T00:00:00Z' });
+		const latest = review({ createdAt: '2025-08-01T00:00:00Z', rating: 0, text: 'newer' });
 		const fields = { text: '  notes  ', tags: ['a'], isRevisit: true, clientData: { x: 1 } };
 		const target = review(fields);
-		await rate(0);
-		expect(repo.get(target)?.value).toMatchObject({ ...fields, rating: 0 });
-		expect(repo.get(older)?.value.rating).toBe(7);
-		expect(mocks.post).toHaveBeenCalledTimes(1);
+		const state = await loadMediaListState({ ...media, authoritative: true });
+		expect(state).toMatchObject({ ratingTarget: ref(target), latestTarget: ref(latest) });
+		await expect(rate(9, target)).rejects.toMatchObject({ status: 409 });
+		await rate(0, target);
+		expect(repo.rows.get(target.uri)?.value).toMatchObject({ ...fields, rating: 0 });
+		expect(repo.rows.has(older.uri)).toBe(true);
+		await expect(rate(0, target)).rejects.toMatchObject({ status: 409 });
+		expect(repo.post).toHaveBeenCalledTimes(1);
 	});
 	it.each([{ tags: ['a'] }, { isRevisit: true }, { extension: true }])(
-		'refuses lossy conversion of %o',
+		'protects enriched blank ratings %o',
 		async (fields) => {
-			review(fields);
-			await expect(rate(0)).rejects.toMatchObject({ status: 409 });
-			expect(mocks.post).not.toHaveBeenCalled();
+			const target = review(fields);
+			await expect(rate(0, target)).rejects.toMatchObject({ status: 409 });
+			expect(repo.post).not.toHaveBeenCalled();
 		}
 	);
-	it('retains episode progress, notes and extended markers; blocks enriched log promotion', async () => {
-		const uri = list();
-		review();
-		const progress = item(uri, {
+	it('refuses enriched promotion in both the title and real diary commands without touching progress', async () => {
+		const target = item(list(), {
+			completedAt: '2024-01-01T00:00:00Z',
+			description: 'my notes',
+			watchedEpisodes: [{ seasonNumber: 1, episodeNumber: 2 }]
+		});
+		await expect(rate(8, target)).rejects.toMatchObject({ status: 409 });
+		await expect(log(8, target)).rejects.toMatchObject({ status: 409 });
+		expect(repo.post).not.toHaveBeenCalled();
+		expect(repo.rows.get(target.uri)).toEqual(target);
+	});
+	it('converts a plain diary entry with shared metadata and checks the displayed CID on edits and deletes', async () => {
+		const target = item(list(), {
+			completedAt: '2024-01-01T00:00:00Z',
+			mainCredit: 'Director',
+			identifiers: { tmdbId: '7', other: 'more', $type: `${ITEM}#identifiers` }
+		});
+		const draft = await loadLogDraft({ entryUri: target.uri, media });
+		expect(draft.entry?.cid).toBe(target.cid);
+		const stale = { ...target, cid: repo.head };
+		await expect(log(9, stale)).rejects.toMatchObject({ status: 409 });
+		await expect(
+			deleteLog({ media, entryUri: stale.uri, entryCid: stale.cid })
+		).rejects.toMatchObject({ status: 409 });
+		await log(9, target);
+		expect(repo.all(REVIEW)[0].value).toMatchObject({
+			rating: 9,
+			mainCredit: 'Director',
+			identifiers: { other: 'more', $type: `${REVIEW}#identifiers` }
+		});
+		expect(repo.all(ITEM)).toHaveLength(0);
+		expect(repo.post).toHaveBeenCalledTimes(1);
+	});
+	it('keeps progress and extended markers during diary logging and rating cleanup', async () => {
+		const watched = list();
+		const plain = item(watched);
+		const progress = item(watched, {
 			status: '#in_progress',
 			watchedEpisodes: [{ seasonNumber: 1, episodeNumber: 2 }]
 		});
-		const extra = item(uri, { identifiers: { tmdbId: '7', local: 'keep' } }, 'extra');
-		await rate(0);
-		expect(repo.has(progress) && repo.has(extra)).toBe(true);
-		item(uri, { description: 'keep', completedAt: '2026-02-01T00:00:00Z' }, 'note');
-		await expect(rate(7)).rejects.toMatchObject({ status: 409 });
-		expect(all(REVIEW)).toHaveLength(0);
+		const extended = item(watched, { identifiers: { tmdbId: '7', local: 'keep' } });
+		const note = item(watched, { description: 'notes' });
+		await log(0);
+		expect(repo.rows.has(plain.uri)).toBe(false);
+		await rate(0, review());
+		for (const entry of [progress, extended, note]) expect(repo.rows.has(entry.uri)).toBe(true);
 	});
-	it('refuses a conflicting watched name and invalid replacement before cleanup', async () => {
+	it('rejects a conflicting watched name, future date and invalid replacement before committing', async () => {
 		list('favorites');
 		await expect(rate(8)).rejects.toMatchObject({ status: 409 });
+		await expect(
+			rateMedia({ media, rating: 8, expected: null, today: '2999-01-01' })
+		).rejects.toMatchObject({ status: 400 });
 		list();
-		review();
 		mocks.metadata.mockResolvedValue({
 			title: 'Invalid',
 			genres: [],
 			backdrop: null,
 			releaseDate: '2020-01-01'
 		});
-		await expect(rate(0)).rejects.toMatchObject({ status: 422 });
-		expect(mocks.post).not.toHaveBeenCalled();
+		await expect(rate(0, review())).rejects.toMatchObject({ status: 422 });
+		expect(repo.post).not.toHaveBeenCalled();
 	});
-	it('stops after a conditional delete conflict, reconciling without replaying the clear', async () => {
-		const marker = item(list());
-		const original = review();
-		mocks.post
-			.mockImplementationOnce(write)
-			.mockResolvedValueOnce({ ok: false, status: 400, data: { error: 'InvalidSwap' } });
-		await expect(rate(0)).rejects.toMatchObject({ status: 409 });
-		expect(repo.has(original)).toBe(true);
-		expect(mocks.post).toHaveBeenCalledTimes(2);
-		expect(mocks.notify).toHaveBeenCalledWith('watch.atmo.notifyOfUpdate', {
-			input: { uris: [all(ITEM)[1].uri, marker] }
-		});
-	});
-	it('reconciles a missed index notification without repeating a successful put', async () => {
-		const uri = review({ text: 'latest' });
-		mocks.authenticated.mockImplementationOnce((_client, { onNotificationError }) => ({
-			post: (method: string, options: { input: Input }) => {
-				const saved = write(method, options);
-				onNotificationError();
-				return saved;
-			}
-		}));
-		await rate(0);
-		expect(repo.get(uri)?.value.rating).toBe(0);
-		expect(mocks.notify).toHaveBeenCalledWith('watch.atmo.notifyOfUpdate', {
-			input: { uris: [uri] }
-		});
-	});
-	it('rejects overlapping clears instead of queuing one against an older rating', async () => {
-		const older = review({ createdAt: '2021-01-01T00:00:00Z' }, 'older');
-		review({ text: 'latest' });
-		const first = rate(0);
-		await expect(rate(0)).rejects.toMatchObject({ status: 409 });
-		await first;
-		expect(repo.get(older)?.value.rating).toBe(7);
-		expect(mocks.post).toHaveBeenCalledTimes(1);
-	});
-	it('never deletes an original after an unexpected replacement URI', async () => {
+	it('a lost clear response cannot duplicate the log or clear an older rating on resubmission', async () => {
+		const older = review({ createdAt: '2020-01-01T00:00:00Z' });
+		const target = review();
 		list();
-		const original = review();
-		mocks.post.mockResolvedValueOnce({
-			ok: true,
-			data: { uri: 'at://did:plc:other/social.popfeed.feed.listItem/x', cid: 'cid' }
+		repo.post.mockImplementationOnce((method, options) => {
+			repo.apply(method, options);
+			throw new Error('lost response');
 		});
-		await expect(rate(0)).rejects.toMatchObject({ status: 409 });
-		expect(repo.has(original)).toBe(true);
-		expect(mocks.post).toHaveBeenCalledTimes(1);
+		await expect(rate(0, target)).rejects.toMatchObject({ status: 409 });
+		await expect(rate(0, target)).rejects.toMatchObject({ status: 409 });
+		expect(repo.all(REVIEW)).toEqual([older]);
+		expect(repo.all(ITEM)).toHaveLength(1);
+		expect(repo.post).toHaveBeenCalledTimes(1);
+		expect(mocks.notify.mock.calls[0][1].input.uris).toEqual([repo.all(ITEM)[0].uri, target.uri]);
+	});
+	it('rejects an incorrect response URI and an unconfirmed notification without retrying', async () => {
+		repo.post.mockImplementationOnce((method, options) => {
+			const result = repo.apply(method, options);
+			const rows = result.data.results!;
+			return {
+				ok: true,
+				data: {
+					...result.data,
+					results: [
+						{ ...rows[0], uri: 'at://did:plc:other/social.popfeed.feed.review/3kaaaaaaaaaaa' },
+						...rows.slice(1)
+					]
+				}
+			};
+		});
+		await expect(rate(7)).rejects.toMatchObject({ status: 409 });
+		mocks.notify.mockResolvedValue({ ok: true, data: { errors: ['failure'] } });
+		await expect(rate(5, repo.all(REVIEW)[0])).rejects.toMatchObject({ status: 409 });
+		expect(repo.post).toHaveBeenCalledTimes(2);
 	});
 });
 
-describe('watchlist', () => {
-	it('creates and rechecks, skips existing membership and removes all compatible copies', async () => {
-		await select(true);
-		await select(true);
-		expect(all(LIST)[0].value.listType).toBe('tv_show_watchlist');
-		expect(all(ITEM)).toHaveLength(1);
-		item(list('watchlist', 'generic'));
-		const other = item(list('movie_watchlist', 'movie'), {}, 'other');
-		await select(false);
-		expect(all(ITEM).map((i) => i.uri)).toEqual([other]);
+describe('watchlist and snapshot boundaries', () => {
+	it('commits list and item together, then removes only the displayed compatible copies', async () => {
+		const result = await select(true);
+		expect(result.targets).toEqual(repo.all(ITEM).map(ref));
+		expect(await select(true)).toEqual(result);
+		expect(repo.post).toHaveBeenCalledTimes(1);
+		expect(repo.all(LIST)[0].value.listType).toBe('tv_show_watchlist');
+		expect(repo.post.mock.calls[0][1].input.writes).toHaveLength(2);
+		const initial = repo.all(ITEM);
+		const extra = item(list('watchlist'));
+		const other = item(list('movie_watchlist'));
+		await expect(select(false, initial)).rejects.toMatchObject({ status: 409 });
+		await select(false, [...initial, extra]);
+		expect(repo.all(ITEM)).toEqual([other]);
 	});
-	it('does not use a list retyped after creation', async () => {
-		mocks.post.mockImplementationOnce((method, options) => {
-			const result = write(method, options);
-			repo.get(result.data.uri)!.value = { ...options.input.record, listType: 'favorites' };
-			return result;
+	it('aborts on list changes during metadata work using the exact snapshot commit', async () => {
+		const watched = list('watchlist');
+		const before = repo.head;
+		mocks.metadata.mockImplementationOnce(() => {
+			watched.value.listType = 'favorites';
+			list('other');
+			return { title: 'Changed', genres: [], backdrop: null };
 		});
 		await expect(select(true)).rejects.toMatchObject({ status: 409 });
-		expect(all(ITEM)).toHaveLength(0);
+		expect(repo.post.mock.calls[0][1].input.swapCommit).toBe(before);
+		expect(repo.all(ITEM)).toHaveLength(0);
 	});
-	it('reconciles an uncertain delete without replaying it or deleting later copies', async () => {
+	it('blocks deletion of a duplicate with notes', async () => {
 		const uri = list('watchlist');
-		const first = item(uri);
-		const second = item(uri, {}, 'second');
-		const last = item(uri, {}, 'last');
-		mocks.post.mockImplementationOnce(write).mockImplementationOnce((method, options) => {
-			write(method, options);
-			throw new Error('Lost the response');
-		});
-		await expect(select(false)).rejects.toMatchObject({ status: 409 });
-		expect(all(ITEM).map((i) => i.uri)).toEqual([last]);
-		expect(mocks.notify).toHaveBeenCalledWith('watch.atmo.notifyOfUpdate', {
-			input: { uris: [first, second] }
-		});
+		const entries = [item(uri), item(uri, { description: 'keep' })];
+		await expect(select(false, entries)).rejects.toMatchObject({ status: 409 });
+		expect(repo.post).not.toHaveBeenCalled();
 	});
-	it('refuses the entire removal if one duplicate has a note', async () => {
-		const uri = list('watchlist');
-		item(uri);
-		item(uri, { description: 'notes' }, 'duplicate');
-		await expect(select(false)).rejects.toMatchObject({ status: 409 });
-		expect(mocks.post).not.toHaveBeenCalled();
-	});
-	it('rejects a failed second page, wrong owner, missing CID and invalid record instead of planning on absence', async () => {
+	it('rejects a failed second page, changed head, wrong owner, missing or malformed CID and invalid record', async () => {
+		repo.size = 1;
+		const first = list('watchlist');
 		list('watchlist');
-		list('watchlist', 'other');
-		mocks.get.mockImplementation((method, options) =>
-			options.params.cursor ? { ok: false, status: 503 } : page(method, options)
+		repo.get.mockImplementation((method, options) =>
+			options.params.cursor ? { ok: false, status: 429 } : repo.page(method, options)
 		);
-		await expect(select(true)).rejects.toMatchObject({ status: 502 });
-		mocks.get.mockImplementation(page);
-		const entry = all(LIST)[0];
-		const original = { ...entry };
+		await expect(select(true)).rejects.toMatchObject({ status: 429 });
+		repo.get
+			.mockImplementationOnce(() => ({ ok: true, data: { cid: first.cid } }))
+			.mockImplementation(repo.page);
+		await expect(select(true)).rejects.toMatchObject({ status: 409 });
+		const original = { ...first };
 		for (const patch of [
-			{ uri: entry.uri.replace('alice', 'bob') },
+			{ uri: first.uri.replace(did, 'did:plc:bob') },
 			{ cid: '' },
+			{ cid: 'not-a-cid' },
 			{ value: { $type: LIST } }
 		]) {
-			Object.assign(entry, original, patch);
+			Object.assign(first, original, patch);
 			await expect(select(true)).rejects.toMatchObject({ status: 502 });
 		}
-		expect(mocks.post).not.toHaveBeenCalled();
+		expect(repo.post).not.toHaveBeenCalled();
 	});
-	it('requires a session for both commands', async () => {
+	it('cancels stalled sibling pages, bounds advancing cursors and fails closed', async () => {
+		let sibling: AbortSignal | undefined;
+		repo.get.mockImplementation((method, options) => {
+			if (options.params.collection === ITEM) {
+				sibling = options.signal;
+				return new Promise(() => {});
+			}
+			if (options.params.collection === LIST) return { ok: false, status: 503 };
+			return repo.page(method, options);
+		});
+		await expect(select(true)).rejects.toMatchObject({ status: 502 });
+		expect(sibling?.aborted).toBe(true);
+		let cursor = 0;
+		repo.get.mockImplementation((method, options) =>
+			options.params.collection === LIST
+				? { ok: true, data: { records: [], cursor: String(++cursor) } }
+				: repo.page(method, options)
+		);
+		await expect(select(true)).rejects.toMatchObject({ status: 413 });
+		expect(repo.post).not.toHaveBeenCalled();
+	});
+	it('stops waiting for an unresponsive read and treats a timed-out commit as uncertain', async () => {
+		const timeout = AbortSignal.timeout.bind(AbortSignal);
+		const timer = vi
+			.spyOn(AbortSignal, 'timeout')
+			.mockImplementation((ms) => timeout(ms === 6000 || ms === 15000 ? 20 : ms));
+		try {
+			repo.get.mockImplementationOnce(() => new Promise(() => {}));
+			await expect(select(true)).rejects.toMatchObject({ status: 504 });
+			expect(repo.get.mock.calls[0][1].signal.aborted).toBe(true);
+			expect(repo.post).not.toHaveBeenCalled();
+			repo.post.mockImplementationOnce(() => new Promise(() => {}));
+			await expect(select(true)).rejects.toMatchObject({ status: 409 });
+			expect(repo.post).toHaveBeenCalledTimes(1);
+			expect(repo.post.mock.calls[0][1].signal.aborted).toBe(true);
+			expect(mocks.notify.mock.calls[0][1].input.uris).toHaveLength(2);
+		} finally {
+			timer.mockRestore();
+		}
+	});
+	it('scans a 5,000-review / 3,800-item library once, including first watchlist creation', async () => {
+		const ordinary = list('default');
+		ordinary.value.name = 'ordinary';
+		const identifiers = { tmdbId: '1000' };
+		for (let i = 0; i < 5000; i++) review({ identifiers });
+		for (let i = 0; i < 3800; i++) item(ordinary, { identifiers });
+		await rate(9);
+		expect(repo.get).toHaveBeenCalledTimes(91);
+		repo.get.mockClear();
+		await select(true);
+		expect(repo.get).toHaveBeenCalledTimes(42);
+		expect(repo.post).toHaveBeenCalledTimes(2);
+	});
+	it('requires a session', async () => {
 		mocks.locals = {};
+		await expect(rate(1)).rejects.toMatchObject({ status: 401 });
 		await expect(select(true)).rejects.toMatchObject({ status: 401 });
-		await expect(rate(8)).rejects.toMatchObject({ status: 401 });
 	});
 });
