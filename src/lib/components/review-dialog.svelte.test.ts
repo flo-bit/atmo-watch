@@ -15,6 +15,7 @@ const setLikedStatus = vi.hoisted(() => vi.fn());
 vi.mock('$lib/list-write.remote', () => ({ setLikedStatus }));
 vi.mock('$app/navigation', () => ({ invalidateAll: vi.fn() }));
 
+const did = 'did:plc:me';
 const item = { title: 'Alien', creativeWorkType: 'movie' as const, tmdbId: 348, poster: null };
 
 beforeEach(() => {
@@ -31,7 +32,7 @@ afterEach(() => reviewDialog.hide());
 it('logs a new rewatch on a past date', async () => {
 	remote.loadLogDraft.mockResolvedValue({ previouslyLogged: true, entry: null });
 	remote.saveLog.mockResolvedValue({ uri: 'at://x', kind: 'review' });
-	render(ReviewDialog);
+	render(ReviewDialog, { did });
 	reviewDialog.show(item);
 
 	const rewatch = page.getByRole('checkbox', { name: 'rewatch' });
@@ -43,6 +44,7 @@ it('logs a new rewatch on a past date', async () => {
 
 	await expect.poll(() => remote.saveLog.mock.calls.length).toBe(1);
 	expect(remote.saveLog.mock.calls[0][0]).toMatchObject({
+		expectedDid: did,
 		watchedDate: '2026-03-14',
 		rating: 7,
 		isRevisit: true,
@@ -54,7 +56,7 @@ it('logs a new rewatch on a past date', async () => {
 it('logs without a rating and starts with rewatch off for a first watch', async () => {
 	remote.loadLogDraft.mockResolvedValue({ previouslyLogged: false, entry: null });
 	remote.saveLog.mockResolvedValue({ uri: 'at://x', kind: 'watched' });
-	render(ReviewDialog);
+	render(ReviewDialog, { did });
 	reviewDialog.show(item);
 
 	await expect.element(page.getByRole('checkbox', { name: 'rewatch' })).not.toBeChecked();
@@ -78,7 +80,7 @@ it('edits and deletes an existing entry', async () => {
 		}
 	});
 	remote.deleteLog.mockResolvedValue({ deleted: true });
-	render(ReviewDialog);
+	render(ReviewDialog, { did });
 	reviewDialog.show(item, { entryUri });
 
 	await expect.element(page.getByLabelText('watched on')).toHaveValue('2025-10-31');
@@ -90,6 +92,7 @@ it('edits and deletes an existing entry', async () => {
 	await page.getByRole('button', { name: 'really delete?' }).click();
 	await expect.poll(() => remote.deleteLog.mock.calls.length).toBe(1);
 	expect(remote.deleteLog).toHaveBeenCalledWith({
+		expectedDid: did,
 		entryUri,
 		entryCid: 'displayed',
 		media: { creativeWorkType: 'movie', tmdbId: 348 }
@@ -111,7 +114,7 @@ it('saves an edit opened from the diary without sending its CDN poster', async (
 		}
 	});
 	remote.saveLog.mockResolvedValue({ uri: entryUri, kind: 'review' });
-	render(ReviewDialog);
+	render(ReviewDialog, { did });
 	reviewDialog.show(
 		{
 			...item,
@@ -147,7 +150,7 @@ it('keeps a long imported review editable and saves it', async () => {
 		}
 	});
 	remote.saveLog.mockResolvedValue({ uri: entryUri, kind: 'review' });
-	render(ReviewDialog);
+	render(ReviewDialog, { did });
 	reviewDialog.show(item, { entryUri });
 
 	const textbox = page.getByRole('textbox', { name: 'Review' });
@@ -160,7 +163,7 @@ it('keeps a long imported review editable and saves it', async () => {
 
 it('allows 10,000 characters for a new review', async () => {
 	remote.loadLogDraft.mockResolvedValue({ previouslyLogged: false, entry: null });
-	render(ReviewDialog);
+	render(ReviewDialog, { did });
 	reviewDialog.show(item);
 	await expect
 		.element(page.getByRole('textbox', { name: 'Review' }))
@@ -171,7 +174,7 @@ it('starts a new log with the rating from the page and saves the heart', async (
 	remote.loadLogDraft.mockResolvedValue({ previouslyLogged: false, liked: false, entry: null });
 	remote.saveLog.mockResolvedValue({ uri: 'at://x', kind: 'review' });
 	setLikedStatus.mockResolvedValue({ liked: true });
-	render(ReviewDialog);
+	render(ReviewDialog, { did });
 	reviewDialog.show(item, { rating: 9 });
 
 	await expect.element(page.getByRole('radio', { name: '4.5 out of 5 stars' })).toBeChecked();
@@ -183,6 +186,7 @@ it('starts a new log with the rating from the page and saves the heart', async (
 	await expect.poll(() => setLikedStatus.mock.calls.length).toBe(1);
 	expect(remote.saveLog.mock.calls[0][0]).toMatchObject({ rating: 9 });
 	expect(setLikedStatus.mock.calls[0][0]).toMatchObject({
+		expectedDid: did,
 		media: { tmdbId: 348 },
 		liked: true
 	});
@@ -191,7 +195,7 @@ it('starts a new log with the rating from the page and saves the heart', async (
 it('leaves the Liked list alone when the heart did not change', async () => {
 	remote.loadLogDraft.mockResolvedValue({ previouslyLogged: true, liked: true, entry: null });
 	remote.saveLog.mockResolvedValue({ uri: 'at://x', kind: 'watched' });
-	render(ReviewDialog);
+	render(ReviewDialog, { did });
 	reviewDialog.show(item);
 
 	await expect

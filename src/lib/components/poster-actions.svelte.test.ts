@@ -61,6 +61,7 @@ it('loads state for visible posters in one request and toggles optimistically', 
 	await expect.element(like).toHaveAttribute('aria-pressed', 'true');
 	await expect.poll(() => lists.setLikedStatus.mock.calls.length).toBe(1);
 	expect(lists.setLikedStatus).toHaveBeenCalledWith({
+		expectedDid: 'did:plc:me',
 		media: { creativeWorkType: 'movie', tmdbId: 348, title: 'Alien' },
 		liked: true
 	});

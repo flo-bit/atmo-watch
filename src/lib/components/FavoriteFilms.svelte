@@ -74,11 +74,12 @@
 	}
 
 	async function save() {
-		if (!expected || saving) return;
+		if (!did || !expected || saving) return;
 		saving = true;
 		saveError = '';
 		try {
 			await saveFavorites({
+				expectedDid: did,
 				expected,
 				items: slots.flatMap((item) => {
 					if (!item) return [];

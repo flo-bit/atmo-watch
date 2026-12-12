@@ -5,6 +5,7 @@
 	import { createListDialog } from '$lib/list.svelte';
 	import { createListWithItem } from '$lib/list-write.remote';
 
+	let { did }: { did: string } = $props();
 	let name = $state('');
 	let description = $state('');
 	let saving = $state(false);
@@ -38,6 +39,7 @@
 		try {
 			const imageUrl = posterUrl(item.poster, 'w500');
 			await createListWithItem({
+				expectedDid: did,
 				media: {
 					creativeWorkType: item.creativeWorkType,
 					tmdbId: item.tmdbId,

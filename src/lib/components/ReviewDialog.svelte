@@ -12,6 +12,7 @@
 	import { deleteLog, loadLogDraft, saveLog } from '$lib/review-write.remote';
 	import { RatingInput } from '@atmo-dev/kit/watch';
 
+	let { did }: { did: string } = $props();
 	let watchedDate = $state(localToday());
 	let maxDate = $state(localToday());
 	let isRevisit = $state(false);
@@ -75,6 +76,7 @@
 		let cancelled = false;
 		const request = untrack(() =>
 			loadLogDraft({
+				expectedDid: did,
 				media: { creativeWorkType: item.creativeWorkType, tmdbId: item.tmdbId },
 				...(entryUri ? { entryUri } : {})
 			})
@@ -165,7 +167,9 @@
 				title: item.title,
 				...(imageUrl ? { posterUrl: imageUrl } : {})
 			};
+			const expectedDid = did;
 			await saveLog({
+				expectedDid,
 				media,
 				...(reviewDialog.entryUri ? { entryUri: reviewDialog.entryUri, entryCid } : {}),
 				watchedDate,
@@ -175,7 +179,7 @@
 				isRevisit
 			});
 			if (liked !== wasLiked) {
-				await setLikedStatus({ media, liked });
+				await setLikedStatus({ expectedDid, media, liked });
 				wasLiked = liked;
 			}
 			finish();
@@ -205,6 +209,7 @@
 		logError = '';
 		try {
 			await deleteLog({
+				expectedDid: did,
 				entryUri,
 				entryCid,
 				media: { creativeWorkType: item.creativeWorkType, tmdbId: item.tmdbId }

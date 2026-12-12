@@ -14,7 +14,8 @@ import {
 	pickFavoritesList,
 	planFavorites
 } from '@atmo-dev/kit/watch-data';
-import { command, getRequestEvent } from '$app/server';
+import { command } from '$app/server';
+import { requireViewer } from '$lib/server/watch-viewer';
 import { error } from '@sveltejs/kit';
 import { createTID } from '@svelte-atproto/oauth/helper';
 import type { Client } from '@atcute/client';
@@ -56,18 +57,21 @@ const listUriSchema = v.pipe(
 );
 
 const toggleListMembershipSchema = v.object({
+	expectedDid: v.string(),
 	media: mediaSchema,
 	listUri: listUriSchema,
 	selected: v.boolean()
 });
 
 const createListWithItemSchema = v.object({
+	expectedDid: v.string(),
 	media: mediaSchema,
 	name: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(100)),
 	description: v.pipe(v.string(), v.trim(), v.maxLength(500))
 });
 
 const saveFavoritesSchema = v.object({
+	expectedDid: v.string(),
 	expected: v.object({
 		list: v.nullable(refSchema),
 		visible: v.pipe(
@@ -79,16 +83,19 @@ const saveFavoritesSchema = v.object({
 });
 
 const setWatchedSchema = v.object({
+	expectedDid: v.string(),
 	media: mediaSchema,
 	watched: v.boolean()
 });
 
 const setLikedSchema = v.object({
+	expectedDid: v.string(),
 	media: mediaSchema,
 	liked: v.boolean()
 });
 
 const setStatusSchema = v.object({
+	expectedDid: v.string(),
 	media: mediaSchema,
 	expected: v.pipe(v.array(refSchema), v.maxLength(100)),
 	selected: v.boolean()
@@ -139,12 +146,6 @@ function responseMessage(data: unknown, fallback: string) {
 		return data.message;
 	}
 	return fallback;
-}
-
-function requireSession() {
-	const { locals } = getRequestEvent();
-	if (!locals.client || !locals.did) error(401, 'Log in to manage lists');
-	return { client: locals.client, did: locals.did };
 }
 
 function isOwnedRecordUri(
@@ -458,7 +459,7 @@ function snapshotState(
 export const loadMediaListState = command(
 	v.object({ ...mediaIdentitySchema.entries, authoritative: v.optional(v.boolean()) }),
 	async ({ authoritative, ...media }) => {
-		const { client, did } = requireSession();
+		const { client, did } = requireViewer();
 		if (authoritative)
 			return snapshotState(await readWatch(client, did, { media, reviews: true }), media);
 		const { lists, items, reviews } = await loadMediaListData(client, did, media);
@@ -468,8 +469,8 @@ export const loadMediaListState = command(
 
 export const toggleListMembership = command(
 	toggleListMembershipSchema,
-	async ({ media, listUri, selected }) => {
-		const { client, did } = requireSession();
+	async ({ expectedDid, media, listUri, selected }) => {
+		const { client, did } = requireViewer(expectedDid);
 		const [list, items] = await Promise.all([
 			getOwnedList(client, did, listUri),
 			loadMediaListItems(did, media)
@@ -490,8 +491,8 @@ export const toggleListMembership = command(
 
 export const createListWithItem = command(
 	createListWithItemSchema,
-	async ({ media, name, description }) => {
-		const { client, did } = requireSession();
+	async ({ expectedDid, media, name, description }) => {
+		const { client, did } = requireViewer(expectedDid);
 		const prepared = await prepareListItem(client, media);
 		const list = await createList(client, did, name, description);
 		await createListItem(client, did, list, media, prepared);
@@ -500,54 +501,57 @@ export const createListWithItem = command(
 	}
 );
 
-export const setWatchedStatus = command(setWatchedSchema, async ({ media, watched }) => {
-	const { client, did } = requireSession();
-	const { lists, items, reviews } = await loadMediaListData(client, did, media);
-	const watchedLists = lists.filter((list) => isWatchedList(list, media.creativeWorkType));
-	const watchedListUris = new Set(watchedLists.map((list) => list.uri));
-	const matchingItems = items.filter(
-		(item) =>
-			watchedListUris.has(item.value.listUri as CanonicalResourceUri) && isMediaItem(item, media)
-	);
+export const setWatchedStatus = command(
+	setWatchedSchema,
+	async ({ expectedDid, media, watched }) => {
+		const { client, did } = requireViewer(expectedDid);
+		const { lists, items, reviews } = await loadMediaListData(client, did, media);
+		const watchedLists = lists.filter((list) => isWatchedList(list, media.creativeWorkType));
+		const watchedListUris = new Set(watchedLists.map((list) => list.uri));
+		const matchingItems = items.filter(
+			(item) =>
+				watchedListUris.has(item.value.listUri as CanonicalResourceUri) && isMediaItem(item, media)
+		);
 
-	if (!watched) {
-		// Like Letterboxd: a title with diary entries stays watched until they are deleted.
-		const entries = diaryEntries(lists, stateItems(did, items), reviews, media.creativeWorkType);
-		if (entries.length > 0) {
-			error(
-				409,
-				entries.length === 1
-					? 'Delete the diary entry for this first.'
-					: 'Delete the diary entries for this first.'
-			);
+		if (!watched) {
+			// Like Letterboxd: a title with diary entries stays watched until they are deleted.
+			const entries = diaryEntries(lists, stateItems(did, items), reviews, media.creativeWorkType);
+			if (entries.length > 0) {
+				error(
+					409,
+					entries.length === 1
+						? 'Delete the diary entry for this first.'
+						: 'Delete the diary entries for this first.'
+				);
+			}
+			await deleteListItems(client, did, matchingItems);
+		} else if (matchingItems.length === 0) {
+			const list = await findOrCreateList({
+				known: lists,
+				load: () => loadOwnLists(client, did),
+				pick: (candidates) => {
+					const watchedLists = oldestFirst(
+						candidates.filter((candidate) => isWatchedList(candidate, media.creativeWorkType))
+					);
+					return (
+						watchedLists.find((candidate) => candidate.listType === 'watched') ?? watchedLists[0]
+					);
+				},
+				create: () =>
+					createList(client, did, defaultWatchedListName(media.creativeWorkType), '', 'watched')
+			});
+			await createListItem(client, did, list, media, await prepareListItem(client, media));
 		}
-		await deleteListItems(client, did, matchingItems);
-	} else if (matchingItems.length === 0) {
-		const list = await findOrCreateList({
-			known: lists,
-			load: () => loadOwnLists(client, did),
-			pick: (candidates) => {
-				const watchedLists = oldestFirst(
-					candidates.filter((candidate) => isWatchedList(candidate, media.creativeWorkType))
-				);
-				return (
-					watchedLists.find((candidate) => candidate.listType === 'watched') ?? watchedLists[0]
-				);
-			},
-			create: () =>
-				createList(client, did, defaultWatchedListName(media.creativeWorkType), '', 'watched')
-		});
-		await createListItem(client, did, list, media, await prepareListItem(client, media));
-	}
 
-	return { watched };
-});
+		return { watched };
+	}
+);
 
 /** The person's watchlist (popfeed's `movie_watchlist`/`tv_show_watchlist`). */
 export const setWatchlistStatus = command(
 	setStatusSchema,
-	async ({ media, selected, expected }) => {
-		const { client, did } = requireSession();
+	async ({ expectedDid, media, selected, expected }) => {
+		const { client, did } = requireViewer(expectedDid);
 		return withWatchWriter(client, did, { media }, async (snapshot) => {
 			const { lists, items, save, remove, signal } = snapshot;
 			const plan = planWatchlist({ did, media, lists, items, selected, now: Date.now() });
@@ -599,8 +603,8 @@ async function ensureLikedList(client: Client, did: Did, lists?: StoredList[]) {
  * Likes or unlikes a title: adds it to the Liked list (creating the list on
  * first use) or removes it from every Liked list.
  */
-export const setLikedStatus = command(setLikedSchema, async ({ media, liked }) => {
-	const { client, did } = requireSession();
+export const setLikedStatus = command(setLikedSchema, async ({ expectedDid, media, liked }) => {
+	const { client, did } = requireViewer(expectedDid);
 	const { lists, items } = await loadMediaListData(client, did, media);
 	const likedListUris = new Set(lists.filter(isLikedList).map((list) => list.uri));
 	const matchingItems = items.filter(
@@ -639,7 +643,7 @@ function favoriteState({ lists, items }: Awaited<ReturnType<typeof readWatch>>) 
 
 // Open on an authoritative view, not the profile's potentially stale four cards.
 export const loadFavoriteDraft = command(async () => {
-	const { client, did } = requireSession();
+	const { client, did } = requireViewer();
 	const { list, records, visible } = favoriteState(await readWatch(client, did, 'favorites'));
 	const items = visible.map(({ uri, creativeWorkType, tmdbId }) => {
 		const { value } = records.find((record) => record.uri === uri)!;
@@ -653,63 +657,66 @@ export const loadFavoriteDraft = command(async () => {
 	return { expected: { list: list ? { uri: list.uri, cid: list.cid } : null, visible }, items };
 });
 
-export const saveFavorites = command(saveFavoritesSchema, async ({ items, expected }) => {
-	const { client, did } = requireSession();
-	return withWatchWriter(client, did, 'favorites', async (snapshot) => {
-		const { list, records, current, visible } = favoriteState(snapshot);
-		assertTarget(expected.list, list);
-		if (
-			expected.visible.length !== visible.length ||
-			visible.some((entry, i) => {
-				const before = expected.visible[i];
-				return (
-					entry.uri !== before.uri ||
-					entry.cid !== before.cid ||
-					mediaKey(entry) !== mediaKey(before)
-				);
-			})
-		)
-			error(409, 'Your favorites changed. Reopen the editor before saving.');
-		const plan = planFavorites(current, items);
-		const removed = new Set(plan.remove);
-		const removals = records.filter((record) => removed.has(record.uri));
-		if (removals.some((record) => !disposableItem(record.value)))
-			error(409, 'A favorite has extra details. Manage it in the app where you added it.');
-		const key = list ? undefined : createTID();
-		const listUri = list?.uri ?? `at://${did}/${LIST_COLLECTION}/${key}`;
-		const additions = plan.create.map((media) =>
-			items.find((item) => mediaKey(item) === mediaKey(media))!
-		);
-		const prepared = await Promise.all(
-			additions.map((media) => prepareListItem(client, media, snapshot.signal))
-		);
-		const addedAt = new Date().toISOString();
-		const created = additions.map(
-			(media, i) =>
-				snapshot.save(
-					buildListItemRecord({
-						media,
-						...prepared[i],
-						listUri,
-						listType: FAVORITES_LIST_TYPE,
-						addedAt
-					})
-				).uri
-		);
-		const itemOrder = mergeItemOrder(
-			plan.order.map((uri) => uri ?? created.shift()!),
-			current.map((item) => item.uri),
-			[...(list?.value.itemOrder ?? []), ...records.map((item) => item.uri)]
-		);
-		const value = list?.value ?? {
-			$type: LIST_COLLECTION,
-			name: FAVORITES_LIST_NAME,
-			listType: FAVORITES_LIST_TYPE,
-			createdAt: addedAt,
-			tags: []
-		};
-		snapshot.save({ ...value, ordered: true, itemOrder }, list, key);
-		snapshot.remove(removals);
-		return { uri: listUri };
-	});
-});
+export const saveFavorites = command(
+	saveFavoritesSchema,
+	async ({ expectedDid, items, expected }) => {
+		const { client, did } = requireViewer(expectedDid);
+		return withWatchWriter(client, did, 'favorites', async (snapshot) => {
+			const { list, records, current, visible } = favoriteState(snapshot);
+			assertTarget(expected.list, list);
+			if (
+				expected.visible.length !== visible.length ||
+				visible.some((entry, i) => {
+					const before = expected.visible[i];
+					return (
+						entry.uri !== before.uri ||
+						entry.cid !== before.cid ||
+						mediaKey(entry) !== mediaKey(before)
+					);
+				})
+			)
+				error(409, 'Your favorites changed. Reopen the editor before saving.');
+			const plan = planFavorites(current, items);
+			const removed = new Set(plan.remove);
+			const removals = records.filter((record) => removed.has(record.uri));
+			if (removals.some((record) => !disposableItem(record.value)))
+				error(409, 'A favorite has extra details. Manage it in the app where you added it.');
+			const key = list ? undefined : createTID();
+			const listUri = list?.uri ?? `at://${did}/${LIST_COLLECTION}/${key}`;
+			const additions = plan.create.map((media) =>
+				items.find((item) => mediaKey(item) === mediaKey(media))!
+			);
+			const prepared = await Promise.all(
+				additions.map((media) => prepareListItem(client, media, snapshot.signal))
+			);
+			const addedAt = new Date().toISOString();
+			const created = additions.map(
+				(media, i) =>
+					snapshot.save(
+						buildListItemRecord({
+							media,
+							...prepared[i],
+							listUri,
+							listType: FAVORITES_LIST_TYPE,
+							addedAt
+						})
+					).uri
+			);
+			const itemOrder = mergeItemOrder(
+				plan.order.map((uri) => uri ?? created.shift()!),
+				current.map((item) => item.uri),
+				[...(list?.value.itemOrder ?? []), ...records.map((item) => item.uri)]
+			);
+			const value = list?.value ?? {
+				$type: LIST_COLLECTION,
+				name: FAVORITES_LIST_NAME,
+				listType: FAVORITES_LIST_TYPE,
+				createdAt: addedAt,
+				tags: []
+			};
+			snapshot.save({ ...value, ordered: true, itemOrder }, list, key);
+			snapshot.remove(removals);
+			return { uri: listUri };
+		});
+	}
+);

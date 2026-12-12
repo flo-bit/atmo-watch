@@ -32,6 +32,7 @@
 	import { mixSearch } from '$lib/mix';
 	import { posterStates } from '$lib/poster-state.svelte';
 	import { videoDialog } from '$lib/video.svelte';
+	import { viewerError } from '$lib/viewer';
 	import type { MediaFriends as MediaFriendsData } from '$lib/media-friends.server';
 	import type { MediaRatingSummary } from '$lib/reviews.server';
 	import type { getStreamingMediaPage } from '$lib/tmdb.server';
@@ -119,7 +120,7 @@
 	let listStateError = $state('');
 	let listStateRequest = 0;
 	// svelte-ignore state_referenced_locally
-	let activeMediaKey = $state(`${data.item.creativeWorkType}:${data.item.tmdbId}`);
+	let activeMediaKey = $state(`${data.did}:${data.item.creativeWorkType}:${data.item.tmdbId}`);
 	let showAllReviews = $state(false);
 	let selectedReview = $state<ReviewCardModel | null>(null);
 	let reviewPopupOpen = $state(false);
@@ -161,7 +162,7 @@
 		} catch (cause) {
 			if (requestId === listStateRequest) {
 				if (authoritative) listState = null;
-				listStateError = cause instanceof Error ? cause.message : 'Could not load your lists.';
+				listStateError = viewerError(cause, 'Could not load your lists.');
 			}
 		} finally {
 			if (requestId === listStateRequest) listStateLoading = false;
@@ -236,12 +237,13 @@
 	});
 
 	$effect(() => {
-		const nextMediaKey = `${data.item.creativeWorkType}:${data.item.tmdbId}`;
+		const nextMediaKey = `${data.did}:${data.item.creativeWorkType}:${data.item.tmdbId}`;
 		const did = data.did;
 		const serverReviews = data.reviews;
 		const serverCursor = data.reviewCursor;
 		if (nextMediaKey !== activeMediaKey) {
 			activeMediaKey = nextMediaKey;
+			listState = null;
 			reviews = [...serverReviews];
 			reviewCursor = serverCursor;
 			loadedReviewPages = false;

@@ -1,4 +1,5 @@
-import { command, getRequestEvent } from '$app/server';
+import { command } from '$app/server';
+import { requireViewer } from '$lib/server/watch-viewer';
 import { error } from '@sveltejs/kit';
 import * as v from 'valibot';
 import {
@@ -39,6 +40,7 @@ import { assertTarget, disposableItem, readWatch, withWatchWriter } from '$lib/s
 const stars = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(10));
 const calendar = v.pipe(v.string(), v.check(isCalendarDate, 'Invalid date'));
 const saveLogSchema = v.object({
+	expectedDid: v.string(),
 	media: mediaSchema,
 	entryUri: v.optional(refSchema.entries.uri),
 	entryCid: v.optional(refSchema.entries.cid),
@@ -48,11 +50,6 @@ const saveLogSchema = v.object({
 	containsSpoilers: v.boolean(),
 	isRevisit: v.boolean()
 });
-function requireSession() {
-	const { locals } = getRequestEvent();
-	if (!locals.client || !locals.did) error(401, 'Log in to log a watch');
-	return { client: locals.client, did: locals.did };
-}
 const protectedEntry =
 	'This entry has extra details that would be lost. Manage it in the app where you logged it.';
 const listConflict = 'Another list uses the watched list name. Rename it first.';
@@ -68,9 +65,13 @@ function watchedAt(value: Entry['value']) {
 }
 
 export const loadLogDraft = command(
-	v.object({ media: identitySchema, entryUri: v.optional(refSchema.entries.uri) }),
-	async ({ media, entryUri }) => {
-		const { client, did } = requireSession();
+	v.object({
+		expectedDid: v.string(),
+		media: identitySchema,
+		entryUri: v.optional(refSchema.entries.uri)
+	}),
+	async ({ expectedDid, media, entryUri }) => {
+		const { client, did } = requireViewer(expectedDid);
 		const { lists, reviews, items } = await readWatch(client, did, { media, reviews: true });
 		const has = (matches: (list: (typeof lists)[number]['value']) => boolean) =>
 			lists.some(
@@ -104,8 +105,8 @@ export const loadLogDraft = command(
 
 export const saveLog = command(
 	saveLogSchema,
-	async ({ media, entryUri, entryCid, watchedDate, ...input }) => {
-		const { client, did } = requireSession();
+	async ({ expectedDid, media, entryUri, entryCid, watchedDate, ...input }) => {
+		const { client, did } = requireViewer(expectedDid);
 		const now = Date.now();
 		if (!isAllowedWatchedDate(watchedDate, now))
 			error(400, 'Pick a date that is not in the future');
@@ -214,12 +215,13 @@ export const saveLog = command(
 
 export const deleteLog = command(
 	v.object({
+		expectedDid: v.string(),
 		media: identitySchema,
 		entryUri: refSchema.entries.uri,
 		entryCid: refSchema.entries.cid
 	}),
-	async ({ media, entryUri, entryCid }) => {
-		const { client, did } = requireSession();
+	async ({ expectedDid, media, entryUri, entryCid }) => {
+		const { client, did } = requireViewer(expectedDid);
 		return withWatchWriter(
 			client,
 			did,
@@ -236,9 +238,15 @@ export const deleteLog = command(
 
 /** A clear is bound to the displayed rated entry, not simply the next rated one in the repo. */
 export const rateMedia = command(
-	v.object({ media: mediaSchema, rating: stars, today: calendar, expected: v.nullable(refSchema) }),
-	async ({ media, rating, today, expected }) => {
-		const { client, did } = requireSession();
+	v.object({
+		expectedDid: v.string(),
+		media: mediaSchema,
+		rating: stars,
+		today: calendar,
+		expected: v.nullable(refSchema)
+	}),
+	async ({ expectedDid, media, rating, today, expected }) => {
+		const { client, did } = requireViewer(expectedDid);
 		const now = Date.now();
 		if (!isAllowedWatchedDate(today, now)) error(400, 'Pick a date that is not in the future');
 		return withWatchWriter(

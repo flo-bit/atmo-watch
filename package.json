@@ -79,7 +79,7 @@
 		"@earendil-works/pi-coding-agent": "^0.84.2",
 		"@lorenzopant/tmdb": "^1.25.3",
 		"@sketchyicons/svelte": "^0.5.0",
-		"@svelte-atproto/oauth": "^0.3.0",
+		"@svelte-atproto/oauth": "0.5.0",
 		"@takumi-rs/helpers": "2.18.2",
 		"@takumi-rs/wasm": "2.18.2",
 		"add": "^2.0.9",

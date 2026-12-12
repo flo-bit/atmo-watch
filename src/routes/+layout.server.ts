@@ -13,10 +13,15 @@ async function getViewerAvatar(did: Did, fresh: boolean, locals: App.Locals) {
 	}
 }
 
-export const load: LayoutServerLoad = async ({ cookies, locals }) => ({
-	did: locals.did,
-	// The same cached lookup as profile pages and the home page's greeting.
-	avatarUrl: locals.did
-		? await timed('avatar', () => getViewerAvatar(locals.did!, wroteRecently(cookies), locals))
-		: undefined
-});
+export const load: LayoutServerLoad = async ({ cookies, locals, url }) => {
+	// Locals aren't a tracked dependency. Include the viewer in the existing navigation
+	// request instead of reusing the first page's login until a hard reload.
+	void url.pathname;
+	return {
+		did: locals.did,
+		// The same cached lookup as profile pages and the home page's greeting.
+		avatarUrl: locals.did
+			? await timed('avatar', () => getViewerAvatar(locals.did!, wroteRecently(cookies), locals))
+			: undefined
+	};
+};

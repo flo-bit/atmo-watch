@@ -6,7 +6,7 @@ import {
 	posterUrl
 } from '@atmo-dev/kit/watch-data';
 import type { PosterState } from '$lib/types';
-import { errorMessage } from '$lib/utils';
+import { checkUnauthorized, viewerError } from '$lib/viewer';
 
 export type { PosterState };
 export type PosterToggle = 'watched' | 'liked' | 'watchlisted';
@@ -31,6 +31,7 @@ function mediaInput(item: MediaSummary) {
 
 // Loaded on first use, so posters for signed-out visitors don't pull in the commands.
 async function write(
+	expectedDid: string,
 	toggle: PosterToggle,
 	media: ReturnType<typeof mediaInput>,
 	on: boolean,
@@ -38,9 +39,9 @@ async function write(
 ) {
 	const { setLikedStatus, setWatchedStatus, setWatchlistStatus } =
 		await import('$lib/list-write.remote');
-	if (toggle === 'watched') return setWatchedStatus({ media, watched: on });
-	if (toggle === 'liked') return setLikedStatus({ media, liked: on });
-	return setWatchlistStatus({ media, selected: on, expected: expected ?? [] });
+	if (toggle === 'watched') return setWatchedStatus({ expectedDid, media, watched: on });
+	if (toggle === 'liked') return setLikedStatus({ expectedDid, media, liked: on });
+	return setWatchlistStatus({ expectedDid, media, selected: on, expected: expected ?? [] });
 }
 
 /**
@@ -67,6 +68,8 @@ class PosterStates {
 		this.did = did;
 		this.#states.clear();
 		this.#pending.clear();
+		for (const timer of this.#messageTimers.values()) clearTimeout(timer);
+		this.#messageTimers.clear();
 		this.#messages.clear();
 		this.#failed.clear();
 		this.#queued.clear();
@@ -164,8 +167,9 @@ class PosterStates {
 				// A toggle made while loading wins over the loaded state.
 				if (!this.#states.has(key) && states[key]) this.#states.set(key, states[key]);
 			}
-		} catch {
+		} catch (cause) {
 			if (did !== this.did) return;
+			checkUnauthorized(cause);
 			for (const [key] of batch) this.#failed.set(key, true);
 		} finally {
 			for (const [key] of batch) this.#inFlight.delete(key);
@@ -204,7 +208,7 @@ class PosterStates {
 		this.#pending.set(key, [...pending, toggle]);
 		const did = this.did;
 		try {
-			const result = await write(toggle, mediaInput(item), next, state.watchlistTargets);
+			const result = await write(did, toggle, mediaInput(item), next, state.watchlistTargets);
 			const current = this.#states.get(key);
 			if (did === this.did && current && result && 'targets' in result)
 				this.#states.set(key, { ...current, watchlistTargets: result.targets });
@@ -212,7 +216,7 @@ class PosterStates {
 			if (did !== this.did) return;
 			const current = this.#states.get(key);
 			if (current) this.#states.set(key, { ...current, [toggle]: previous });
-			this.#say(key, errorMessage(cause, 'Could not save. Try again.'));
+			this.#say(key, viewerError(cause, 'Could not save. Try again.'));
 			if (toggle === 'watchlisted') {
 				try {
 					const { loadMediaListState } = await import('$lib/list-write.remote');

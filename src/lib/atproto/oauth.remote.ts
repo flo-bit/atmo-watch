@@ -1,4 +1,4 @@
-import { command } from '$app/server';
+import { command, getRequestEvent } from '$app/server';
 import * as v from 'valibot';
 import { atproto } from '$lib/atproto';
 
@@ -10,5 +10,8 @@ export const oauthLogin = command(
 	}),
 	(input) => atproto.api.startLogin(input)
 );
+
+// Use a command so the browser always gets the current viewer, never cached query data.
+export const currentViewer = command(() => getRequestEvent().locals.did);
 
 export const oauthLogout = command(() => atproto.api.logout());

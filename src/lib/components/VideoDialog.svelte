@@ -6,6 +6,7 @@
 	import { submitVideo } from '$lib/video-write.remote';
 	import { VIDEO_TYPE_LABELS, VIDEO_TYPES, type VideoTarget, type VideoType } from '$lib/videos';
 
+	let { did }: { did: string } = $props();
 	let videoUrl = $state('');
 	let videoType = $state<VideoType>('trailer');
 	let selectedEpisodeId = $state('');
@@ -80,6 +81,7 @@
 
 		try {
 			await submitVideo({
+				expectedDid: did,
 				target: {
 					creativeWorkType: target.creativeWorkType,
 					tmdbId: target.tmdbId,

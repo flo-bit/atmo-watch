@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createAtprotoAuth } from '@svelte-atproto/oauth/server';
 
-// Guards patches/@svelte-atproto__oauth@0.3.0.patch: the library makes an
+// Guards patches/@svelte-atproto__oauth@0.5.0.patch: the library makes an
 // OAuth client per request, and without shared caches each one fetched the
 // authorization server's metadata again.
 const ISSUER = 'https://as.example';
-const DID = 'did:plc:viewer';
+const DID = 'did:plc:aaaaaaaaaaaaaaaaaaaaaaaa';
 const SECRET = 'test-cookie-secret';
 const SCOPE = 'atproto';
 const metadata = {
@@ -66,37 +66,98 @@ async function storedSession() {
 
 afterEach(() => vi.restoreAllMocks());
 
-describe('restoring sessions', () => {
-	it('fetches the authorization server metadata once for many requests', async () => {
-		const session = await storedSession();
-		const sessions = new Map<string, unknown>([[DID, session]]);
-		const store = {
-			get: async (key: string) => sessions.get(key),
-			set: async (key: string, value: unknown) => void sessions.set(key, value),
-			delete: async (key: string) => void sessions.delete(key),
-			clear: async () => sessions.clear()
-		};
-		const network = vi
-			.spyOn(globalThis, 'fetch')
-			.mockImplementation(async () => Response.json(metadata));
-		const auth = createAtprotoAuth({ cookieSecret: SECRET, scope: SCOPE, sessions: store });
-		const cookies = new Map([
-			['did', await sign(DID)],
-			['scope', await sign(SCOPE)]
-		]);
-
-		for (let request = 0; request < 3; request++) {
-			const locals = {} as App.Locals;
-			await auth.handle({
-				event: {
-					url: new URL('http://127.0.0.1/'),
-					request: new Request('http://127.0.0.1/'),
-					cookies: { get: (name: string) => cookies.get(name), delete: () => {} },
-					locals
-				} as never,
-				resolve: async () => new Response('ok')
+async function fixture(expired = false) {
+	const session = await storedSession();
+	if (expired) session.tokenSet.expires_at = Date.now() - 1;
+	const sessions = new Map<string, unknown>([[DID, session]]);
+	const store = {
+		get: async (key: string) => sessions.get(key),
+		set: async (key: string, value: unknown) => void sessions.set(key, value),
+		delete: async (key: string) => void sessions.delete(key),
+		clear: async () => sessions.clear()
+	};
+	const refresh = vi.fn(async () =>
+		Response.json({
+			sub: DID,
+			scope: SCOPE,
+			token_type: 'DPoP',
+			access_token: 'next',
+			refresh_token: 'next-refresh',
+			expires_in: 3600
+		})
+	);
+	const network = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+		const url = String(input instanceof Request ? input.url : input);
+		if (url === `https://plc.directory/${encodeURIComponent(DID)}`)
+			return Response.json({
+				id: DID,
+				service: [
+					{
+						id: '#atproto_pds',
+						type: 'AtprotoPersonalDataServer',
+						serviceEndpoint: 'https://pds.example'
+					}
+				]
 			});
-			expect(locals.did).toBe(DID);
+		if (url === 'https://pds.example/.well-known/oauth-protected-resource')
+			return Response.json({
+				resource: 'https://pds.example',
+				authorization_servers: [ISSUER]
+			});
+		if (url === metadata.token_endpoint) return refresh();
+		if (url.endsWith('/.well-known/oauth-authorization-server')) return Response.json(metadata);
+		throw new Error('Unexpected request');
+	});
+	const auth = createAtprotoAuth({ cookieSecret: SECRET, scope: SCOPE, sessions: store });
+	const signed = await sign(DID);
+	const legacyScope = await sign(SCOPE);
+	const restore = async () => {
+		const cookies = new Map([['did', signed]]);
+		if (!expired) cookies.set('scope', legacyScope);
+		const locals = {} as App.Locals;
+		await auth.handle({
+			event: {
+				url: new URL('http://127.0.0.1/'),
+				request: new Request('http://127.0.0.1/'),
+				cookies: {
+					get: (name: string) => cookies.get(name),
+					delete: (name: string) => cookies.delete(name),
+					serialize: () => ''
+				},
+				locals
+			} as never,
+			resolve: async () => new Response('ok')
+		});
+		return { did: locals.did, cookie: cookies.has('did'), legacy: cookies.has('scope') };
+	};
+	return { network, refresh, restore };
+}
+
+describe('restoring sessions', () => {
+	it('refreshes only once for parallel requests in one worker', async () => {
+		const { restore, refresh } = await fixture(true);
+		const viewers = await Promise.all([restore(), restore(), restore()]);
+		expect(refresh).toHaveBeenCalledTimes(1);
+		for (const viewer of viewers) expect(viewer).toMatchObject({ did: DID, cookie: true });
+	});
+	it('keeps the cookie across temporary failures', async () => {
+		const { restore, refresh } = await fixture(true);
+		vi.spyOn(console, 'warn').mockImplementation(() => {});
+		refresh.mockRejectedValueOnce(new Error('offline'));
+		expect(await restore()).toMatchObject({ did: null, cookie: true });
+		expect(await restore()).toMatchObject({ did: DID, cookie: true });
+	});
+	it('clears a revoked login', async () => {
+		const revoked = await fixture(true);
+		revoked.refresh.mockResolvedValueOnce(
+			Response.json({ error: 'invalid_grant' }, { status: 400 })
+		);
+		expect(await revoked.restore()).toMatchObject({ did: null, cookie: false });
+	});
+	it('migrates the old scope cookie and fetches server metadata once for many requests', async () => {
+		const { restore, network } = await fixture();
+		for (let request = 0; request < 3; request++) {
+			expect(await restore()).toEqual({ did: DID, cookie: true, legacy: false });
 		}
 
 		const metadataFetches = network.mock.calls.filter(([input]) =>

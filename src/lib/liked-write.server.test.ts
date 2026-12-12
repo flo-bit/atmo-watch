@@ -31,10 +31,8 @@ import { loadMediaListState, setLikedStatus } from './list-write.remote';
 
 type Call = { collection: string; record?: Record<string, unknown>; rkey: string };
 const media = { creativeWorkType: 'movie' as const, tmdbId: 603, title: 'The Matrix' };
-const setLiked = setLikedStatus as unknown as (input: {
-	media: typeof media;
-	liked: boolean;
-}) => Promise<{ liked: boolean }>;
+const setLiked = (input: { media: typeof media; liked: boolean }) =>
+	setLikedStatus({ expectedDid: DID, ...input });
 const loadState = loadMediaListState as unknown as (input: {
 	creativeWorkType: 'movie';
 	tmdbId: number;

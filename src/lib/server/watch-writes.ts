@@ -12,6 +12,7 @@ import {
 	LIST_COLLECTION,
 	LIST_ITEM_COLLECTION,
 	REVIEW_COLLECTION,
+	mediaIdentityOf,
 	pickFavoritesList,
 	type LogMedia,
 	type PopfeedList,
@@ -44,6 +45,31 @@ function valid<C extends Collection>(
 	value: unknown
 ): value is Extract<Value, { $type: C }> {
 	return is(schemas[collection], value);
+}
+
+// Popfeed also holds books, games and older records with different metadata.
+// Only bypass schema errors when the record is demonstrably outside this edit.
+function unrelated(collection: Collection, value: unknown, scope: Scope, favoriteUri?: string) {
+	if (
+		collection === LIST_COLLECTION ||
+		!value ||
+		typeof value !== 'object' ||
+		!('$type' in value) ||
+		value.$type !== collection
+	)
+		return false;
+	if (scope === 'favorites') {
+		return (
+			'listUri' in value && isCanonicalResourceUri(value.listUri) && value.listUri !== favoriteUri
+		);
+	}
+	if (!('creativeWorkType' in value) || typeof value.creativeWorkType !== 'string') return false;
+	if (value.creativeWorkType !== scope.media.creativeWorkType)
+		return is(schemas[collection].object.shape.creativeWorkType, value.creativeWorkType);
+	const identifiers = 'identifiers' in value ? value.identifiers : null;
+	if (!identifiers || typeof identifiers !== 'object' || !('tmdbId' in identifiers)) return false;
+	const media = mediaIdentityOf({ creativeWorkType: value.creativeWorkType, identifiers });
+	return media !== undefined && media.tmdbId !== scope.media.tmdbId;
 }
 
 export function assertTarget(expected: Ref | null, actual?: Ref) {
@@ -90,7 +116,11 @@ export async function readWatch(client: Client, did: Did, scope: Scope) {
 		if (!isCid(result.data.cid)) error(502, 'Invalid library revision.');
 		return result.data.cid;
 	}
-	async function read<C extends Collection>(collection: C, include: (value: Value) => boolean) {
+	async function read<C extends Collection>(
+		collection: C,
+		include: (value: Value) => boolean,
+		favoriteUri?: string
+	) {
 		const records: WatchRecord<Extract<Value, { $type: C }>>[] = [];
 		const cursors = new Set<string>();
 		let cursor: string | undefined;
@@ -108,17 +138,16 @@ export async function readWatch(client: Client, did: Did, scope: Scope) {
 			const { records: rows } = response.data;
 			if (!Array.isArray(rows) || rows.length > 100) error(502, `Incomplete ${collection} page.`);
 			for (const { uri, cid, value } of rows) {
-				if (
-					!isCanonicalResourceUri(uri) ||
-					!isCid(cid) ||
-					revisions.has(uri) ||
-					!valid(collection, value)
-				)
-					error(502, `Invalid ${collection} record. Check this collection before editing.`);
+				if (!isCanonicalResourceUri(uri) || !isCid(cid) || revisions.has(uri))
+					error(502, 'Could not verify a record in your library. Nothing was saved.');
 				const parsed = parseCanonicalResourceUri(uri);
 				if (parsed.repo !== did || parsed.collection !== collection || !isTid(parsed.rkey))
 					error(502, `Unexpected ${collection} record address.`);
 				revisions.set(uri, cid);
+				if (!valid(collection, value)) {
+					if (unrelated(collection, value, scope, favoriteUri)) continue;
+					error(502, 'An entry uses an unsupported format. Check it before editing.');
+				}
 				if (include(value)) records.push({ uri, cid, value });
 			}
 			cursor = response.data.cursor;
@@ -146,7 +175,8 @@ export async function readWatch(client: Client, did: Did, scope: Scope) {
 						return favorite
 							? read(
 									LIST_ITEM_COLLECTION,
-									(value) => value.$type === LIST_ITEM_COLLECTION && value.listUri === favorite.uri
+									(value) => value.$type === LIST_ITEM_COLLECTION && value.listUri === favorite.uri,
+									favorite.uri
 								)
 							: [];
 					})

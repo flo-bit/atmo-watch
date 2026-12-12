@@ -42,6 +42,7 @@ function favoriteList(ids: number[], listType = 'favorites') {
 const order = (list: Row) => repo.rows.get(list.uri)?.value.itemOrder;
 const save = async (ids: number[], draft?: Awaited<ReturnType<typeof loadFavoriteDraft>>) =>
 	saveFavorites({
+		expectedDid: did,
 		items: ids.map(movie),
 		expected: (draft ?? (await loadFavoriteDraft())).expected
 	});
@@ -59,6 +60,16 @@ beforeEach(() => {
 	}));
 });
 describe('favorite editor', () => {
+	it('only tolerates incompatible metadata outside the edited favorites list', async () => {
+		const other = favoriteList([8], 'default');
+		other.items[0].value.description = null;
+		const favorites = favoriteList([1]);
+		await save([1, 2]);
+		expect(repo.rows.get(other.items[0].uri)).toEqual(other.items[0]);
+		favorites.items[0].value.description = null;
+		await expect(save([2])).rejects.toMatchObject({ status: 502 });
+		expect(repo.post).toHaveBeenCalledTimes(1);
+	});
 	it('creates an ordered list and its items in one verified commit', async () => {
 		await save([1, 2]);
 		const [list] = repo.all(LIST);

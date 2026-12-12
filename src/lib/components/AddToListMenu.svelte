@@ -75,7 +75,7 @@
 	}
 
 	async function toggleList(list: ListOption, selected: boolean) {
-		if (pendingUris.includes(list.uri) || selected === list.selected) return;
+		if (!did || pendingUris.includes(list.uri) || selected === list.selected) return;
 
 		const previous = list.selected;
 		setSelected(list.uri, selected);
@@ -83,7 +83,12 @@
 		listError = '';
 
 		try {
-			await toggleListMembership({ media: mediaInput(), listUri: list.uri, selected });
+			await toggleListMembership({
+				expectedDid: did,
+				media: mediaInput(),
+				listUri: list.uri,
+				selected
+			});
 		} catch (cause) {
 			setSelected(list.uri, previous);
 			listError = cause instanceof Error ? cause.message : 'Could not update the list.';

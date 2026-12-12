@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
 		params: {} as Record<string, string>,
 		data: {} as { profile?: { did: string } }
 	},
+	currentViewer: vi.fn(),
 	oauthLogout: vi.fn(),
 	invalidateAll: vi.fn()
 }));
@@ -19,11 +20,17 @@ vi.mock('$app/navigation', () => ({
 	preloadCode: vi.fn(),
 	preloadData: vi.fn()
 }));
-vi.mock('$lib/atproto/oauth.remote', () => ({ oauthLogout: mocks.oauthLogout }));
+vi.mock('$lib/atproto/oauth.remote', () => ({
+	currentViewer: mocks.currentViewer,
+	oauthLogout: mocks.oauthLogout
+}));
 vi.mock('$lib/poster-state.remote', () => ({ loadPosterStatesFor: vi.fn() }));
 
 import { loginDialog } from '$lib/login.svelte';
-import { signOut } from '$lib/sign-out';
+import { setViewer, signOut } from '$lib/sign-out';
+import { posterSheet, posterStates } from '$lib/poster-state.svelte';
+import { createListDialog } from '$lib/list.svelte';
+import { checkViewer } from '$lib/viewer';
 import { reviewDialog } from '$lib/review.svelte';
 import { videoDialog } from '$lib/video.svelte';
 import AppMenu from './AppMenu.svelte';
@@ -47,6 +54,7 @@ beforeEach(async () => {
 	document.body.className = 'atmo zinc fuchsia dark';
 	await browser.viewport(390, 844);
 	at('/', '/');
+	mocks.currentViewer.mockReset();
 	mocks.oauthLogout.mockReset().mockResolvedValue({ ok: true });
 	mocks.invalidateAll.mockReset().mockResolvedValue(undefined);
 });
@@ -137,6 +145,45 @@ it('keeps the dialogs but still reloads the data when signing out fails', async 
 	await browser.getByRole('menuitem', { name: 'Sign out' }).click();
 	await expect.poll(() => mocks.invalidateAll).toHaveBeenCalledOnce();
 	expect(reviewDialog.open).toBe(true);
+});
+
+it('closes drafts and sheets on a direct account switch, not a same-viewer refresh', () => {
+	setViewer(VIEWER);
+	const item = { title: 'Alien', creativeWorkType: 'movie' as const, tmdbId: 348, poster: null };
+	reviewDialog.show(item, { rating: 7 });
+	videoDialog.open = true;
+	createListDialog.show(item);
+	posterSheet.show(item);
+	setViewer(VIEWER);
+	expect(reviewDialog.open).toBe(true);
+	setViewer('did:plc:other');
+	expect(posterStates.did).toBe('did:plc:other');
+	for (const dialog of [reviewDialog, videoDialog, createListDialog, posterSheet])
+		expect(dialog.open).toBe(false);
+	setViewer(null);
+});
+
+it('discovers a login in another tab after rendering signed out', async () => {
+	at('/', '/', {}, { did: null });
+	mocks.currentViewer.mockResolvedValue(VIEWER);
+	await checkViewer();
+	expect(mocks.invalidateAll).toHaveBeenCalledOnce();
+});
+
+it('coalesces tab checks and ignores offline or stale responses after a viewer change', async () => {
+	at('/', '/', {}, { did: VIEWER });
+	mocks.currentViewer.mockRejectedValueOnce(new Error('offline'));
+	await checkViewer();
+	expect(mocks.invalidateAll).not.toHaveBeenCalled();
+	mocks.currentViewer.mockResolvedValue(null);
+	const stale = checkViewer();
+	at('/', '/', {}, { did: 'did:plc:other' });
+	await stale;
+	expect(mocks.invalidateAll).not.toHaveBeenCalled();
+	await Promise.all([checkViewer(), checkViewer()]);
+	expect(mocks.currentViewer).toHaveBeenCalledTimes(3);
+	expect(mocks.invalidateAll).toHaveBeenCalledOnce();
+	expect(mocks.oauthLogout).not.toHaveBeenCalled();
 });
 
 it('signs out once at a time and never rejects', async () => {

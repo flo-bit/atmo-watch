@@ -7,12 +7,13 @@
 	import LoginDialog from '$lib/components/LoginDialog.svelte';
 	import NavigationProgress from '$lib/components/NavigationProgress.svelte';
 	import { isRepeatedClick } from '$lib/navigation';
-	import { posterStates } from '$lib/poster-state.svelte';
+	import { setViewer } from '$lib/sign-out';
+	import { checkViewer } from '$lib/viewer';
 
 	let { data, children } = $props();
 
 	// Per viewer, in the browser only: posters show quick actions once hydrated.
-	$effect(() => posterStates.setViewer(data.did ?? null));
+	$effect.pre(() => setViewer(data.did ?? null));
 
 	// Runs before SvelteKit's own click handler, which skips prevented clicks.
 	function keepLoading(event: MouseEvent) {
@@ -38,12 +39,19 @@
 </script>
 
 <svelte:window onclickcapture={keepLoading} />
+<svelte:document
+	onvisibilitychange={() => {
+		if (!document.hidden) void checkViewer();
+	}}
+/>
 
 <NavigationProgress active={Boolean(navigating.to)} />
 
 <div class="flex min-h-dvh flex-col pb-20 md:pb-0">
 	<div class="flex-1">
-		{@render children()}
+		{#key data.did}
+			{@render children()}
+		{/key}
 	</div>
 	<Footer />
 </div>
@@ -54,7 +62,9 @@
 	<!-- These actions require a viewer. Load together on sign-in, not on the
 	     first click: each dialog reads its existing open state on mount. -->
 	{#await import('$lib/components/ViewerDialogs.svelte') then { default: ViewerDialogs }}
-		<ViewerDialogs />
+		{#key data.did}
+			<ViewerDialogs did={data.did} />
+		{/key}
 	{:catch}
 		<div
 			role="alert"

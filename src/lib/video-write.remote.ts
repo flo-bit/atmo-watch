@@ -1,4 +1,5 @@
-import { command, getRequestEvent } from '$app/server';
+import { command } from '$app/server';
+import { requireViewer } from '$lib/server/watch-viewer';
 import { error } from '@sveltejs/kit';
 import { createTID } from '@svelte-atproto/oauth/helper';
 import * as v from 'valibot';
@@ -43,6 +44,7 @@ const targetSchema = v.pipe(
 );
 
 const submitVideoSchema = v.object({
+	expectedDid: v.string(),
 	target: targetSchema,
 	videoUrl: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(2048)),
 	videoType: v.picklist(VIDEO_TYPES),
@@ -114,9 +116,8 @@ async function getYouTubeMetadata(videoUrl: string) {
 
 export const submitVideo = command(
 	submitVideoSchema,
-	async ({ target, videoUrl, videoType, containsSpoilers }) => {
-		const { locals } = getRequestEvent();
-		if (!locals.client || !locals.did) error(401, 'Log in to submit a video');
+	async ({ expectedDid, target, videoUrl, videoType, containsSpoilers }) => {
+		const { client, did } = requireViewer(expectedDid);
 
 		const youtube = parseYouTubeVideo(videoUrl);
 		if (!youtube) error(422, 'Enter a valid YouTube video link');
@@ -143,16 +144,14 @@ export const submitVideo = command(
 			createdAt: new Date().toISOString()
 		} as VideoRecord;
 
-		const response = await contrail
-			.authenticated(locals.client)
-			.post('com.atproto.repo.createRecord', {
-				input: {
-					repo: locals.did,
-					collection: VIDEO_COLLECTION,
-					rkey: createTID(),
-					record
-				}
-			});
+		const response = await contrail.authenticated(client).post('com.atproto.repo.createRecord', {
+			input: {
+				repo: did,
+				collection: VIDEO_COLLECTION,
+				rkey: createTID(),
+				record
+			}
+		});
 		if (!response.ok) {
 			error(response.status, responseMessage(response.data, 'Could not submit the video'));
 		}

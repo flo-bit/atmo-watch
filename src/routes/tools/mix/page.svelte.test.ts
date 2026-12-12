@@ -5,6 +5,7 @@ import type { MediaSummary } from '@atmo-dev/kit/watch-data';
 const mocks = vi.hoisted(() => ({ goto: vi.fn() }));
 vi.mock('$app/navigation', () => ({
 	goto: mocks.goto,
+	invalidateAll: vi.fn(),
 	preloadCode: vi.fn(),
 	preloadData: vi.fn()
 }));

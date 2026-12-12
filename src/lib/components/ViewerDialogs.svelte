@@ -3,9 +3,11 @@
 	import VideoDialog from './VideoDialog.svelte';
 	import CreateListDialog from './CreateListDialog.svelte';
 	import PosterSheet from './PosterSheet.svelte';
+
+	let { did }: { did: string } = $props();
 </script>
 
-<ReviewDialog />
-<VideoDialog />
-<CreateListDialog />
+<ReviewDialog {did} />
+<VideoDialog {did} />
+<CreateListDialog {did} />
 <PosterSheet />

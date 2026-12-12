@@ -1,11 +1,10 @@
 diff --git a/dist/server/index.mjs b/dist/server/index.mjs
-index 40942bd3edd80c8a3dce60ffdba49384ffc56d0f..a8416284c0489419505f57008dfa6e773e8d56ed 100644
 --- a/dist/server/index.mjs
 +++ b/dist/server/index.mjs
-@@ -78,10 +78,34 @@ function actorResolver(doh) {
- 		} })
- 	});
+@@ -178,10 +178,34 @@ async function migrateRequestedScope(store, did, legacy) {
  }
+ //#endregion
+ //#region src/server/oauth.ts
 +const SERVER_METADATA_TTL_MS = 600 * 1e3;
 +const sharedCaches = /* @__PURE__ */ new WeakMap();
 +/**
@@ -29,9 +28,9 @@ index 40942bd3edd80c8a3dce60ffdba49384ffc56d0f..a8416284c0489419505f57008dfa6e77
 +	}
 +	return caches;
 +}
- function createOAuthClient(config) {
+ function createOAuthClient(config, flow, requestLock = clientRequestLock(config)) {
  	const stores = {
- 		sessions: config.resolveSessions(),
+ 		sessions: authorizationSessions(config.resolveSessions(), flow, requestLock),
 -		states: config.resolveStates()
 +		states: config.resolveStates(),
 +		...cachesFor(config)

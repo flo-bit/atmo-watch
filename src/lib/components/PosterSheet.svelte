@@ -10,6 +10,7 @@
 	import { loadMediaListState, type MediaListState } from '$lib/list-write.remote';
 	import { posterSheet, posterStates } from '$lib/poster-state.svelte';
 	import { reviewDialog } from '$lib/review.svelte';
+	import { viewerError } from '$lib/viewer';
 
 	let item = $derived(posterSheet.item);
 	let viewerState = $derived(item ? posterStates.get(item) : undefined);
@@ -33,9 +34,9 @@
 			if (id !== request) return;
 			listState = next;
 			posterStates.set(current, next);
-		} catch {
+		} catch (cause) {
 			if (id !== request) return;
-			listError = 'Could not load your lists.';
+			listError = viewerError(cause, 'Could not load your lists.');
 			// The toggles can still use the lighter batched lookup.
 			posterStates.want(current);
 		} finally {

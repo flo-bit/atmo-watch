@@ -14,6 +14,10 @@ const lists = vi.hoisted(() => ({
 	toggleListMembership: vi.fn()
 }));
 const reviews = vi.hoisted(() => ({ rateMedia: vi.fn() }));
+const auth = vi.hoisted(() => ({ currentViewer: vi.fn(), invalidateAll: vi.fn() }));
+vi.mock('$app/state', () => ({ page: { data: { did: 'did:plc:me' } } }));
+vi.mock('$app/navigation', () => ({ invalidateAll: auth.invalidateAll }));
+vi.mock('$lib/atproto/oauth.remote', () => ({ currentViewer: auth.currentViewer }));
 vi.mock('$lib/list-write.remote', () => lists);
 vi.mock('$lib/review-write.remote', () => reviews);
 
@@ -29,7 +33,8 @@ const empty: MediaListState = {
 };
 
 beforeEach(() => {
-	for (const fn of [...Object.values(lists), ...Object.values(reviews)]) fn.mockReset();
+	for (const fn of [...Object.values(lists), ...Object.values(reviews), ...Object.values(auth)])
+		fn.mockReset();
 	document.body.className = 'atmo zinc fuchsia dark';
 	return page.viewport(390, 700);
 });
@@ -46,12 +51,21 @@ it('toggles like and watchlist optimistically', async () => {
 
 	await page.getByRole('button', { name: 'Like', exact: true }).click();
 	await expect.poll(() => lists.setLikedStatus.mock.calls.length).toBe(1);
-	expect(lists.setLikedStatus).toHaveBeenCalledWith({ media, liked: true });
+	expect(lists.setLikedStatus).toHaveBeenCalledWith({
+		expectedDid: 'did:plc:me',
+		media,
+		liked: true
+	});
 	expect(onStateChange.mock.calls[0][0]).toMatchObject({ liked: true });
 
 	await page.getByRole('button', { name: 'Watchlist', exact: true }).click();
 	await expect.poll(() => lists.setWatchlistStatus.mock.calls.length).toBe(1);
-	expect(lists.setWatchlistStatus).toHaveBeenCalledWith({ media, selected: true, expected: [] });
+	expect(lists.setWatchlistStatus).toHaveBeenCalledWith({
+		expectedDid: 'did:plc:me',
+		media,
+		selected: true,
+		expected: []
+	});
 });
 
 it('rolls back a failed toggle and shows the error', async () => {
@@ -63,6 +77,36 @@ it('rolls back a failed toggle and shows the error', async () => {
 	await expect.poll(() => onStateChange.mock.calls.length).toBe(2);
 	expect(onStateChange.mock.calls.map(([state]) => state.watched)).toEqual([true, false]);
 	await expect.element(page.getByRole('alert')).toHaveTextContent('Could not save');
+});
+
+it('refreshes an expired viewer on a 401 without replaying the action', async () => {
+	auth.currentViewer.mockResolvedValue(null);
+	lists.setLikedStatus.mockRejectedValue({
+		status: 401,
+		body: { message: 'Log in to manage lists' }
+	});
+	const { rerender } = render(MediaActions, { item, did: 'did:plc:me', state: empty });
+	const like = page.getByRole('button', { name: 'Like', exact: true });
+	await like.click();
+	await expect.poll(() => auth.invalidateAll).toHaveBeenCalledOnce();
+	await rerender({ did: null, state: null });
+	await expect.element(page.getByRole('alert')).not.toBeInTheDocument();
+	await like.click();
+	expect(loginDialog.open).toBe(true);
+	expect(lists.setLikedStatus).toHaveBeenCalledOnce();
+});
+
+it('keeps the viewer when the account still matches or a permission is refused', async () => {
+	auth.currentViewer.mockResolvedValue('did:plc:me');
+	lists.setLikedStatus
+		.mockRejectedValueOnce({ status: 401 })
+		.mockRejectedValueOnce({ status: 403 });
+	render(MediaActions, { item, did: 'did:plc:me', state: empty });
+	const like = page.getByRole('button', { name: 'Like', exact: true });
+	await like.click();
+	await like.click();
+	expect(auth.currentViewer).toHaveBeenCalledOnce();
+	expect(auth.invalidateAll).not.toHaveBeenCalled();
 });
 
 it('refuses to unmark watched while there are diary entries', async () => {
@@ -86,7 +130,11 @@ it('unmarks watched without diary entries', async () => {
 
 	await page.getByRole('button', { name: 'Mark as unwatched' }).click();
 	await expect.poll(() => lists.setWatchedStatus.mock.calls.length).toBe(1);
-	expect(lists.setWatchedStatus).toHaveBeenCalledWith({ media, watched: false });
+	expect(lists.setWatchedStatus).toHaveBeenCalledWith({
+		expectedDid: 'did:plc:me',
+		media,
+		watched: false
+	});
 });
 
 it('rates with half stars, clears, and opens the log with the rating', async () => {

@@ -4,7 +4,11 @@ allowBuilds:
   esbuild: true
   workerd: true
 
+# Keep OAuth's ambient actor.profile declaration compatible with Watch's pulled Lexicon.
+overrides:
+  '@svelte-atproto/oauth@0.5.0>@atcute/bluesky': 4.0.23
+
 patchedDependencies:
   '@atmo-dev/contrail@0.41.0': patches/@atmo-dev__contrail@0.41.0.patch
   '@atmo-dev/kit@0.45.0': patches/@atmo-dev__kit@0.45.0.patch
-  '@svelte-atproto/oauth@0.3.0': patches/@svelte-atproto__oauth@0.3.0.patch
+  '@svelte-atproto/oauth@0.5.0': patches/@svelte-atproto__oauth@0.5.0.patch

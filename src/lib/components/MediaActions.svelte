@@ -18,7 +18,7 @@
 	import { reviewDialog } from '$lib/review.svelte';
 	import { rateMedia } from '$lib/review-write.remote';
 
-	import { errorMessage } from '$lib/utils';
+	import { viewerError } from '$lib/viewer';
 
 	type Toggle = 'watched' | 'liked' | 'watchlisted';
 
@@ -74,11 +74,12 @@
 		if (mediaState) onStateChange({ ...mediaState, ...patch });
 	}
 
-	const writers: Record<Toggle, (selected: boolean) => Promise<unknown>> = {
-		watched: (watched) => setWatchedStatus({ media: media(), watched }),
-		liked: (liked) => setLikedStatus({ media: media(), liked }),
-		watchlisted: async (selected) => {
+	const writers: Record<Toggle, (expectedDid: string, selected: boolean) => Promise<unknown>> = {
+		watched: (expectedDid, watched) => setWatchedStatus({ expectedDid, media: media(), watched }),
+		liked: (expectedDid, liked) => setLikedStatus({ expectedDid, media: media(), liked }),
+		watchlisted: async (expectedDid, selected) => {
 			const result = await setWatchlistStatus({
+				expectedDid,
 				media: media(),
 				selected,
 				expected: mediaState?.watchlistTargets ?? []
@@ -106,10 +107,10 @@
 		update({ [key]: next });
 		pending = [...pending, key];
 		try {
-			await writers[key](next);
+			await writers[key](did, next);
 		} catch (cause) {
 			update({ [key]: previous });
-			actionError = errorMessage(cause, 'Could not save. Try again.');
+			actionError = viewerError(cause, 'Could not save. Try again.');
 			if (key === 'watchlisted') await onRefresh(true);
 		} finally {
 			pending = pending.filter((entry) => entry !== key);
@@ -130,6 +131,7 @@
 		ratingSaving = true;
 		try {
 			await rateMedia({
+				expectedDid: did,
 				media: media(),
 				rating: next,
 				today: localToday(),
@@ -137,7 +139,7 @@
 			});
 		} catch (cause) {
 			onStateChange(previous);
-			actionError = errorMessage(cause, 'Could not save the rating.');
+			actionError = viewerError(cause, 'Could not save the rating.');
 		}
 		// Even a failed conversion may have changed the diary. Never repeat the clear.
 		try {

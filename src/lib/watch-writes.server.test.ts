@@ -33,11 +33,12 @@ const review = (extra = {}) =>
 	repo.seed(REVIEW, { ...title, rating: 7, createdAt: date, ...extra });
 const ref = ({ uri, cid }: Row) => ({ uri, cid });
 const rate = (rating: number, target?: Row) =>
-	rateMedia({ media, today, rating, expected: target ? ref(target) : null });
+	rateMedia({ expectedDid: did, media, today, rating, expected: target ? ref(target) : null });
 const select = (selected: boolean, expected: Row[] = []) =>
-	setWatchlistStatus({ media, selected, expected: expected.map(ref) });
+	setWatchlistStatus({ expectedDid: did, media, selected, expected: expected.map(ref) });
 const log = (rating: number, target?: Row) =>
 	saveLog({
+		expectedDid: did,
 		media,
 		watchedDate: today,
 		rating,
@@ -127,12 +128,12 @@ describe('rating and diary conversions', () => {
 			mainCredit: 'Director',
 			identifiers: { tmdbId: '7', other: 'more', $type: `${ITEM}#identifiers` }
 		});
-		const draft = await loadLogDraft({ entryUri: target.uri, media });
+		const draft = await loadLogDraft({ expectedDid: did, entryUri: target.uri, media });
 		expect(draft.entry?.cid).toBe(target.cid);
 		const stale = { ...target, cid: repo.head };
 		await expect(log(9, stale)).rejects.toMatchObject({ status: 409 });
 		await expect(
-			deleteLog({ media, entryUri: stale.uri, entryCid: stale.cid })
+			deleteLog({ expectedDid: did, media, entryUri: stale.uri, entryCid: stale.cid })
 		).rejects.toMatchObject({ status: 409 });
 		await log(9, target);
 		expect(repo.all(REVIEW)[0].value).toMatchObject({
@@ -161,7 +162,7 @@ describe('rating and diary conversions', () => {
 		list('favorites');
 		await expect(rate(8)).rejects.toMatchObject({ status: 409 });
 		await expect(
-			rateMedia({ media, rating: 8, expected: null, today: '2999-01-01' })
+			rateMedia({ expectedDid: did, media, rating: 8, expected: null, today: '2999-01-01' })
 		).rejects.toMatchObject({ status: 400 });
 		list();
 		mocks.metadata.mockResolvedValue({
@@ -211,6 +212,57 @@ describe('rating and diary conversions', () => {
 });
 
 describe('watchlist and snapshot boundaries', () => {
+	it('can watchlist and rate Dune without editing unrelated legacy Popfeed records', async () => {
+		repo.size = 1;
+		const dune = { creativeWorkType: 'movie' as const, tmdbId: 1170608, title: 'Dune: Part Three' };
+		const other = list('default');
+		other.value.name = 'Other';
+		item(other, {
+			creativeWorkType: 'movie',
+			identifiers: { tmdbId: '438631' },
+			mainCreditRole: 'Directed by'
+		});
+		item(other, { creativeWorkType: 'book', identifiers: { isbn13: '123' }, poster: {} });
+		review({
+			creativeWorkType: 'movie',
+			identifiers: { tmdbId: 438631 },
+			releaseDate: '2021-09-15'
+		});
+		const before = structuredClone(repo.rows);
+		const result = await setWatchlistStatus({
+			expectedDid: did,
+			media: dune,
+			selected: true,
+			expected: []
+		});
+		expect(result.targets).toHaveLength(1);
+		await rateMedia({ expectedDid: did, media: dune, today, rating: 8, expected: null });
+		expect(await loadMediaListState({ ...dune, authoritative: true })).toMatchObject({
+			watchlisted: true,
+			rating: 8
+		});
+		for (const [uri, row] of before) expect(repo.rows.get(uri)).toEqual(row);
+	});
+	it.each([
+		{ releaseDate: '2021-09-15' },
+		{ identifiers: { tmdbId: 7 } },
+		{ identifiers: null },
+		{ creativeWorkType: null },
+		{ creativeWorkType: 'tv_show ' },
+		{ creativeWorkType: 'Movie' }
+	])('blocks an invalid matching or ambiguous item %o', async (extra) => {
+		item(list('watchlist'), extra);
+		await expect(select(true)).rejects.toMatchObject({ status: 502 });
+		expect(repo.post).not.toHaveBeenCalled();
+	});
+	it('still verifies revisions and rejects duplicate addresses for unrelated legacy items', async () => {
+		const other = list('default');
+		const first = item(other, { identifiers: { tmdbId: '123' }, description: null });
+		const second = item(other, { identifiers: { tmdbId: '124' }, description: null });
+		second.uri = first.uri;
+		await expect(select(true)).rejects.toMatchObject({ status: 502 });
+		expect(repo.post).not.toHaveBeenCalled();
+	});
 	it('commits list and item together, then removes only the displayed compatible copies', async () => {
 		const result = await select(true);
 		expect(result.targets).toEqual(repo.all(ITEM).map(ref));
@@ -319,6 +371,19 @@ describe('watchlist and snapshot boundaries', () => {
 		await select(true);
 		expect(repo.get).toHaveBeenCalledTimes(42);
 		expect(repo.post).toHaveBeenCalledTimes(2);
+	});
+	it('does not skip a malformed work type on a review with the same id', async () => {
+		review({ creativeWorkType: 'TV_SHOW' });
+		await expect(rate(7)).rejects.toMatchObject({ status: 502 });
+		expect(repo.post).not.toHaveBeenCalled();
+	});
+	it('refuses writes from the previous viewer before reading the new account', async () => {
+		mocks.locals.did = 'did:plc:other';
+		await expect(log(7)).rejects.toMatchObject({ status: 409 });
+		await expect(rate(7)).rejects.toMatchObject({ status: 409 });
+		await expect(select(true)).rejects.toMatchObject({ status: 409 });
+		expect(repo.get).not.toHaveBeenCalled();
+		expect(repo.post).not.toHaveBeenCalled();
 	});
 	it('requires a session', async () => {
 		mocks.locals = {};
