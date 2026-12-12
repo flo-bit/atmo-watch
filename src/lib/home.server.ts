@@ -1,6 +1,6 @@
 import type { MediaSummary, ReviewCardModel } from '@atmo-dev/kit/watch-data';
 import type { Did } from '@atcute/lexicons';
-import { cachePublicData, getPublicDataCache } from '$lib/cache.server';
+import { readPublicDataCache, writePublicDataCache, getPublicDataCache } from '$lib/cache.server';
 import { getRecentReviewsPage, withViewerLikes } from '$lib/reviews.server';
 import { getTmdbJson } from '$lib/tmdb-request.server';
 import type { ReviewFeedPage } from '$lib/types';
@@ -37,23 +37,53 @@ export function toTrendingMedia(results: readonly TrendingResult[]): MediaSummar
 		.slice(0, TRENDING_LIMIT);
 }
 
-/** Movies and shows trending this week. Public, so it is cached for everyone. */
-export function getPopularThisWeek(): Promise<MediaSummary[]> {
-	return cachePublicData(
-		getPublicDataCache(TRENDING_TTL),
-		'tmdb:trending:week:v1',
-		async () => {
-			try {
-				const page = await getTmdbJson<{ results: TrendingResult[] }>('trending/all/week');
-				return toTrendingMedia(page.results);
-			} catch (cause) {
-				console.warn('Could not load trending titles from TMDB', cause);
-				return [];
-			}
-		},
-		// A failed fetch must not hide the row for six hours.
-		(items) => items.length > 0
-	);
+// Only the public, fixed-US trending row. Never includes reviews, viewer state,
+// availability or curated artwork. Keep absolute timestamps across isolate fills.
+const STALE_SECONDS = 15 * 60;
+const TRENDING_KEY = 'tmdb:trending:week:v2';
+const trendingCache = getPublicDataCache(TRENDING_TTL + STALE_SECONDS);
+type Trending = { items: MediaSummary[]; freshUntil: number };
+let refreshAfter = 0;
+
+async function refreshTrending() {
+	try {
+		const page = await getTmdbJson<{ results: TrendingResult[] }>('trending/all/week');
+		const items = toTrendingMedia(page.results);
+		if (items.length) {
+			await writePublicDataCache(trendingCache, TRENDING_KEY, {
+				items,
+				freshUntil: Date.now() + TRENDING_TTL * 1000
+			} satisfies Trending);
+		}
+		return items;
+	} catch (cause) {
+		console.warn('Could not load trending titles from TMDB', cause);
+		return [];
+	}
+}
+
+export async function getPopularThisWeek(context?: {
+	waitUntil(work: Promise<unknown>): void;
+}): Promise<MediaSummary[]> {
+	const entry = await readPublicDataCache<Trending>(trendingCache, TRENDING_KEY);
+	const now = Date.now();
+	if (!entry || now >= entry.freshUntil + STALE_SECONDS * 1000) return refreshTrending();
+	if (now < entry.freshUntil || now < refreshAfter) return entry.items;
+
+	// A Worker cannot await another request's I/O. Share only a short lease
+	// (also backs off errors and expires even if the request was cancelled).
+	refreshAfter = now + 60_000;
+	const work = refreshTrending();
+	if (context) {
+		try {
+			context.waitUntil(work);
+			return entry.items;
+		} catch {
+			// If the adapter cannot extend the request, finish the bounded read here.
+		}
+	}
+	const refreshed = await work;
+	return refreshed.length ? refreshed : entry.items;
 }
 
 /** How many recent written reviews to scan to find a varied handful. */

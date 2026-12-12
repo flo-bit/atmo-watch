@@ -69,7 +69,27 @@ export async function getActorProfile(actor: ActorIdentifier): Promise<ActorProf
  * takes several sequential statements, and every profile page needs it first.
  * `fresh` (the viewer just wrote something, such as a new cover) skips the cache.
  */
-export function getCachedActorProfile(actor: ActorIdentifier, fresh = false) {
+export function getCachedActorProfile(actor: ActorIdentifier, fresh = false, locals?: App.Locals) {
+	if (!locals || actor !== locals.did) return readProfile(actor, fresh);
+	// The layout avatar and home greeting can miss concurrently. Never share
+	// a Worker's in-flight I/O across requests, or across freshness modes.
+	const pending = viewerReads.get(locals);
+	if (pending?.actor === actor && pending.fresh === fresh) return pending.work;
+	const work = readProfile(actor, fresh);
+	viewerReads.set(locals, { actor, fresh, work });
+	return work;
+}
+
+const viewerReads = new WeakMap<
+	App.Locals,
+	{
+		actor: ActorIdentifier;
+		fresh: boolean;
+		work: Promise<ActorProfile | null>;
+	}
+>();
+
+function readProfile(actor: ActorIdentifier, fresh: boolean) {
 	if (fresh) return getActorProfile(actor);
 	const key = actor.startsWith('did:') ? actor : actor.toLowerCase();
 	return cachePublicData(

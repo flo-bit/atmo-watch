@@ -349,13 +349,13 @@ export async function loadFriends(viewer: Did, client: Client | null): Promise<F
  * Friends load separately (`loadFriends`) and stream in, since reading a large
  * follow list can take a few seconds.
  */
-export async function loadViewerHome(viewer: Did, fresh = false) {
+export async function loadViewerHome(viewer: Did, fresh = false, locals?: App.Locals) {
 	const [watchlist, stats, profile] = await Promise.all([
 		getProfileWatchlist(viewer, 1, WATCHLIST_LIMIT)
 			.then((page) => page.items)
 			.catch(logged('watchlist', [] as MediaSummary[])),
 		getProfileStats(viewer).catch(logged('stats', null)),
-		getCachedActorProfile(viewer, fresh).catch(logged('profile', null))
+		getCachedActorProfile(viewer, fresh, locals).catch(logged('profile', null))
 	]);
 
 	return {

@@ -1,18 +1,18 @@
 import type { PageServerLoad } from './$types';
 import { getCommunityReviews, getPopularThisWeek } from '$lib/home.server';
 import { loadFriends, loadViewerHome } from '$lib/home-signed-in.server';
-import { getHomePage } from '$lib/tmdb.server';
 import { wroteRecently } from '$lib/server/fresh';
 import { afterThisTask, timed } from '$lib/server/timing';
 
-export const load: PageServerLoad = async ({ cookies, locals }) => {
+export const load: PageServerLoad = async ({ cookies, locals, platform }) => {
 	// Shared caches, unless the viewer just wrote something.
 	const fresh = Boolean(locals.did) && wroteRecently(cookies);
-	const [homePage, popularThisWeek, recentReviews, viewer] = await Promise.all([
-		timed('tmdb', getHomePage),
-		timed('trending', getPopularThisWeek),
+	// Neither home view uses the old top-rated carousel or theaters. Don't fetch
+	// twenty full title pages (and their ratings) or ship them for hydration.
+	const [popularThisWeek, recentReviews, viewer] = await Promise.all([
+		timed('trending', () => getPopularThisWeek(platform?.context)),
 		timed('reviews', () => getCommunityReviews(locals.did, fresh)),
-		locals.did ? timed('viewer', () => loadViewerHome(locals.did!, fresh)) : null
+		locals.did ? timed('viewer', () => loadViewerHome(locals.did!, fresh, locals)) : null
 	]);
 	// Not awaited: friends' activity streams in after the rest of the page. Started
 	// only now, and after the response is on its way, so its queries (over up to
@@ -24,5 +24,5 @@ export const load: PageServerLoad = async ({ cookies, locals }) => {
 			})
 		: null;
 
-	return { ...homePage, popularThisWeek, recentReviews, viewer, friends };
+	return { popularThisWeek, recentReviews, viewer, friends };
 };

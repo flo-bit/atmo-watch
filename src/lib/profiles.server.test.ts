@@ -101,6 +101,19 @@ describe('getActorProfile', () => {
 });
 
 describe('getCachedActorProfile', () => {
+	it('only shares the viewer read within one request and freshness mode', async () => {
+		const locals: App.Locals = { did, session: null, client: null };
+		mocks.get.mockResolvedValue({ ok: false, status: 400 });
+		const first = getCachedActorProfile(did, true, locals);
+		expect(getCachedActorProfile(did, true, locals)).toBe(first);
+		await Promise.all([
+			first,
+			getCachedActorProfile(did, true, { ...locals }),
+			getCachedActorProfile(did, false, locals)
+		]);
+		expect(mocks.get).toHaveBeenCalledTimes(3);
+	});
+
 	it('shares a lookup for a minute, by DID or case-insensitive handle, unless fresh', async () => {
 		installTestCache();
 		mocks.get.mockResolvedValue({

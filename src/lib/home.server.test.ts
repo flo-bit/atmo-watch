@@ -1,5 +1,5 @@
 import type { ReviewCardModel } from '@atmo-dev/kit/watch-data';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { installTestCache } from '$lib/testing/cache';
 
 const { getTmdbJson, getRecentReviewsPage, withViewerLikes } = vi.hoisted(() => ({
@@ -62,6 +62,67 @@ describe('toTrendingMedia', () => {
 });
 
 describe('home loaders', () => {
+	it('serves stale while one refresh runs, without restarting freshness on an edge hit', async () => {
+		vi.useFakeTimers();
+		onTestFinished(() => {
+			vi.useRealTimers();
+		});
+		const page = (id: number) => ({
+			results: [{ id, media_type: 'movie', title: 'A', poster_path: '/a.jpg' }]
+		});
+		getTmdbJson.mockResolvedValueOnce(page(1));
+		vi.resetModules();
+		const first = await import('./home.server');
+		await first.getPopularThisWeek();
+		await vi.advanceTimersByTimeAsync(6 * 3600_000 - 1);
+		vi.resetModules();
+		const { getPopularThisWeek } = await import('./home.server');
+		const work: Promise<unknown>[] = [];
+		const context = { waitUntil: (p: Promise<unknown>) => work.push(p) };
+		await getPopularThisWeek(context);
+		expect(work).toHaveLength(0);
+		await vi.advanceTimersByTimeAsync(1);
+		const pending = Promise.withResolvers<ReturnType<typeof page>>();
+		getTmdbJson.mockReturnValueOnce(pending.promise);
+		for (const items of await Promise.all([
+			getPopularThisWeek(context),
+			getPopularThisWeek(context)
+		])) {
+			expect(items[0].tmdbId).toBe(1);
+		}
+		expect(work).toHaveLength(1);
+		pending.resolve(page(2));
+		await Promise.all(work);
+		expect((await getPopularThisWeek(context))[0].tmdbId).toBe(2);
+		expect(getTmdbJson).toHaveBeenCalledTimes(2);
+	});
+
+	it('keeps stale on failure or empty refresh, backs off, then enforces hard expiry', async () => {
+		vi.useFakeTimers();
+		onTestFinished(() => {
+			vi.useRealTimers();
+		});
+		vi.spyOn(console, 'warn').mockImplementation(() => {});
+		vi.resetModules();
+		const { getPopularThisWeek } = await import('./home.server');
+		getTmdbJson
+			.mockResolvedValueOnce({
+				results: [{ id: 1, media_type: 'movie', title: 'A', poster_path: '/a.jpg' }]
+			})
+			.mockRejectedValueOnce(new Error('down'))
+			.mockResolvedValue({ results: [] });
+		const original = await getPopularThisWeek();
+		await vi.advanceTimersByTimeAsync(6 * 3600_000);
+		expect(await getPopularThisWeek()).toEqual(original);
+		expect(await getPopularThisWeek()).toEqual(original);
+		expect(getTmdbJson).toHaveBeenCalledTimes(2);
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(await getPopularThisWeek()).toEqual(original);
+		await vi.advanceTimersByTimeAsync(14 * 60_000);
+		expect(await getPopularThisWeek()).toEqual([]);
+		expect(getTmdbJson).toHaveBeenCalledTimes(4);
+	});
+
 	it('loads a handful of reviews without a viewer and caches trending titles', async () => {
 		getTmdbJson.mockResolvedValue({
 			results: [{ id: 1, media_type: 'movie', title: 'A', poster_path: '/a.jpg' }]
