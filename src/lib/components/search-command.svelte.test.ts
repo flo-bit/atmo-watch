@@ -43,14 +43,23 @@ it('never preloads for a picker, even on an exact match', async () => {
 	expect(navigation.goto).not.toHaveBeenCalled();
 });
 
-it('warms shared code for a partial search; a rejected exact-match hint does not break Enter', async () => {
+it('warms only the first of several partial matches and still navigates on failed preload', async () => {
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async () =>
+			Response.json([
+				{ ...movie, tmdbId: 671, title: 'Harry Potter' },
+				{ ...movie, tmdbId: 672, title: 'Harry Potter and the Chamber of Secrets' }
+			])
+		)
+	);
 	render(SearchCommand, { did: null });
-	await input().fill('Fight');
-	const url = '/movie/550-fight-club';
+	await input().fill('Har');
+	const url = '/movie/671-harry-potter';
 	await expect.poll(() => navigation.preloadCode.mock.calls).toEqual([[url]]);
 	await new Promise((resolve) => setTimeout(resolve, 450));
 	expect(navigation.preloadData).not.toHaveBeenCalled();
-	await input().fill('fight club');
+	await input().fill('Harry');
 	await expect.poll(() => navigation.preloadData.mock.calls).toEqual([[url]]);
 	await userEvent.keyboard('{Enter}');
 	expect(navigation.goto).toHaveBeenCalledWith(url);

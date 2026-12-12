@@ -104,18 +104,15 @@
 	let warmedCode = false;
 	let hinted = false;
 
-	// Movies and shows share a route. Only speculate on its data for one
-	// unambiguous exact match after the user stops typing, never for pickers.
+	// Trust search ranking even for partial titles. Only warm the first result
+	// after a pause, never the rest of the list or a picker.
 	function warmFirst(node: HTMLElement) {
 		const first = results[0];
 		if (onSelect || !first || !resultsOpen || !autofocus || !canWarm()) return;
 		const url = itemUrl(first);
 		const term = query.trim().toLowerCase();
-		const exact =
-			term.length >= 4 &&
-			first.title.toLowerCase() === term &&
-			!results.slice(1).some((item) => item.title.toLowerCase() === term);
-		if (warmedCode && (!exact || hinted)) return;
+		const canHint = term.length >= 4 && !hinted;
+		if (warmedCode && !canHint) return;
 
 		function hint() {
 			if (
@@ -145,7 +142,7 @@
 				warmedCode = true;
 				void preloadCode(url).catch(() => {});
 			}
-			if (exact && !hinted) timer = window.setTimeout(hint, 350);
+			if (canHint) timer = window.setTimeout(hint, 350);
 		});
 		observer.observe(node);
 		return () => {
