@@ -55,5 +55,17 @@
 	     first click: each dialog reads its existing open state on mount. -->
 	{#await import('$lib/components/ViewerDialogs.svelte') then { default: ViewerDialogs }}
 		<ViewerDialogs />
+	{:catch}
+		<div
+			role="alert"
+			class="fixed inset-x-4 bottom-24 z-50 mx-auto w-fit rounded-lg bg-base-800 px-4 py-3 text-sm shadow-lg md:bottom-4"
+		>
+			Couldn’t load editing controls.
+			<button
+				type="button"
+				class="ml-2 font-semibold underline"
+				onclick={() => window.location.reload()}>Reload page</button
+			>
+		</div>
 	{/await}
 {/if}

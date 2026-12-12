@@ -111,7 +111,6 @@ type TmdbMediaType = 'movie' | 'tv';
 let client: TMDB | undefined;
 let clientToken: string | undefined;
 let omdbBlock: { keyFingerprint: string; until: number } | undefined;
-const pendingRatings = new Map<string, Promise<OmdbData>>();
 
 function getClient() {
 	const token = env.TMDB_ACCESS_TOKEN ?? env.TMDB_API_KEY;
@@ -526,25 +525,17 @@ export function getRatings(
 	quotaCache = getPublicDataCache(getOmdbQuotaFailureTtl()),
 	signal?: AbortSignal
 ): Promise<OmdbData> {
-	const pendingKey = `${env.OMDB_API_KEY ?? ''}:${imdbId}`;
-	const pending = pendingRatings.get(pendingKey);
-	if (pending) return pending;
-
-	const request = withTimeout(
+	// Only share settled cache entries. On Workers, a disconnect can cancel
+	// the owner's I/O and leave another request awaiting its promise forever.
+	return withTimeout(
 		'OMDb enrichment',
 		3_500,
 		(deadlineSignal) => loadRatings(imdbId, cache, failureCache, quotaCache, deadlineSignal),
 		signal
-	)
-		.catch(() => {
-			console.warn(`OMDb enrichment unavailable for ${imdbId}`);
-			return { ...EMPTY_OMDB_DATA, degraded: true };
-		})
-		.finally(() => {
-			pendingRatings.delete(pendingKey);
-		});
-	pendingRatings.set(pendingKey, request);
-	return request;
+	).catch(() => {
+		console.warn(`OMDb enrichment unavailable for ${imdbId}`);
+		return { ...EMPTY_OMDB_DATA, degraded: true };
+	});
 }
 
 /** Preserve the resolved shape for callers that need all ratings. */

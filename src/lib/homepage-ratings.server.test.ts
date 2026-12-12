@@ -270,6 +270,48 @@ describe('homepage Popfeed ratings', () => {
 		expect(fetcher).toHaveBeenCalledOnce();
 	});
 
+	it('isolates same-title reads when the first caller aborts, but shares settled results', async () => {
+		environment.OMDB_API_KEY = 'test-omdb-key';
+		const entries = new Map<string, unknown>();
+		const cache = {
+			get: (key: string) => entries.get(key),
+			set: (key: string, value: unknown) => {
+				entries.set(key, value);
+			}
+		};
+		const fetcher = vi
+			.fn()
+			.mockReturnValueOnce(new Promise(() => {}))
+			.mockResolvedValueOnce(Response.json({ Response: 'True', imdbVotes: '123' }));
+		vi.stubGlobal('fetch', fetcher);
+		vi.spyOn(console, 'warn').mockImplementation(() => {});
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		const { getRatings } = await import('./tmdb.server');
+		const owner = new AbortController();
+		const first = getRatings('tt1234567', cache, undefined, undefined, owner.signal);
+		await vi.waitFor(() => expect(fetcher).toHaveBeenCalledOnce(), { interval: 1 });
+		const second = getRatings('tt1234567', cache);
+		await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2), { interval: 1 });
+		owner.abort();
+		expect(await first).toMatchObject({ degraded: true });
+		expect(await second).toMatchObject({ imdbVotes: '123' });
+		expect(await getRatings('tt1234567', cache)).toMatchObject({ imdbVotes: '123' });
+		expect(fetcher).toHaveBeenCalledTimes(2);
+	});
+
+	it('preserves OMDb quota backoff across separate title reads', async () => {
+		environment.OMDB_API_KEY = 'test-omdb-key';
+		const fetcher = vi
+			.fn()
+			.mockResolvedValue(Response.json({ Error: 'Request limit reached!' }, { status: 429 }));
+		vi.stubGlobal('fetch', fetcher);
+		vi.spyOn(console, 'warn').mockImplementation(() => {});
+		const { getRatings } = await import('./tmdb.server');
+		await getRatings('tt1234567');
+		await getRatings('tt1234568');
+		expect(fetcher).toHaveBeenCalledOnce();
+	});
+
 	it('aborts stalled OMDb fetches, keeps titles, and releases in-flight rating reads', async () => {
 		environment.OMDB_API_KEY = 'test-omdb-key';
 		movieDetails.mockResolvedValue({
