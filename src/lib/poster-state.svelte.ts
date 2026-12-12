@@ -6,6 +6,7 @@ import {
 	posterUrl
 } from '@atmo-dev/kit/watch-data';
 import type { PosterState } from '$lib/types';
+import { errorMessage } from '$lib/utils';
 
 export type { PosterState };
 export type PosterToggle = 'watched' | 'liked' | 'watchlisted';
@@ -18,14 +19,6 @@ const MESSAGE_TIME = 5000;
 
 export const DIARY_HINT = 'This has diary entries. Delete them first.';
 
-function errorMessage(cause: unknown, fallback: string) {
-	if (cause && typeof cause === 'object' && 'body' in cause) {
-		const body = (cause as { body?: { message?: unknown } }).body;
-		if (typeof body?.message === 'string') return body.message;
-	}
-	return cause instanceof Error ? cause.message : fallback;
-}
-
 function mediaInput(item: MediaSummary) {
 	const imageUrl = posterUrl(item.poster, 'w500');
 	return {
@@ -37,12 +30,17 @@ function mediaInput(item: MediaSummary) {
 }
 
 // Loaded on first use, so posters for signed-out visitors don't pull in the commands.
-async function write(toggle: PosterToggle, media: ReturnType<typeof mediaInput>, on: boolean) {
+async function write(
+	toggle: PosterToggle,
+	media: ReturnType<typeof mediaInput>,
+	on: boolean,
+	expected: PosterState['watchlistTargets']
+) {
 	const { setLikedStatus, setWatchedStatus, setWatchlistStatus } =
 		await import('$lib/list-write.remote');
 	if (toggle === 'watched') return setWatchedStatus({ media, watched: on });
 	if (toggle === 'liked') return setLikedStatus({ media, liked: on });
-	return setWatchlistStatus({ media, selected: on });
+	return setWatchlistStatus({ media, selected: on, expected: expected ?? [] });
 }
 
 /**
@@ -141,6 +139,7 @@ class PosterStates {
 			watched: state.watched,
 			liked: state.liked,
 			watchlisted: state.watchlisted,
+			watchlistTargets: state.watchlistTargets,
 			diaryEntries: state.diaryEntries
 		});
 		this.#failed.delete(key);
@@ -205,12 +204,31 @@ class PosterStates {
 		this.#pending.set(key, [...pending, toggle]);
 		const did = this.did;
 		try {
-			await write(toggle, mediaInput(item), next);
+			const result = await write(toggle, mediaInput(item), next, state.watchlistTargets);
+			const current = this.#states.get(key);
+			if (did === this.did && current && result && 'targets' in result)
+				this.#states.set(key, { ...current, watchlistTargets: result.targets });
 		} catch (cause) {
 			if (did !== this.did) return;
 			const current = this.#states.get(key);
 			if (current) this.#states.set(key, { ...current, [toggle]: previous });
 			this.#say(key, errorMessage(cause, 'Could not save. Try again.'));
+			if (toggle === 'watchlisted') {
+				try {
+					const { loadMediaListState } = await import('$lib/list-write.remote');
+					const fresh = await loadMediaListState({
+						creativeWorkType: item.creativeWorkType,
+						tmdbId: item.tmdbId,
+						authoritative: true
+					});
+					if (did === this.did) this.set(item, fresh);
+				} catch {
+					if (did === this.did) {
+						this.#states.delete(key);
+						this.#failed.set(key, true);
+					}
+				}
+			}
 		} finally {
 			const remaining = (this.#pending.get(key) ?? []).filter((entry) => entry !== toggle);
 			if (remaining.length) this.#pending.set(key, remaining);

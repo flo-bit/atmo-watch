@@ -71,6 +71,7 @@ it('edits and deletes an existing entry', async () => {
 			kind: 'review',
 			watchedDate: '2025-10-31',
 			rating: 8,
+			cid: 'displayed',
 			text: 'Still scary.',
 			containsSpoilers: false,
 			isRevisit: false
@@ -88,7 +89,11 @@ it('edits and deletes an existing entry', async () => {
 	await remove.click();
 	await page.getByRole('button', { name: 'really delete?' }).click();
 	await expect.poll(() => remote.deleteLog.mock.calls.length).toBe(1);
-	expect(remote.deleteLog).toHaveBeenCalledWith({ entryUri });
+	expect(remote.deleteLog).toHaveBeenCalledWith({
+		entryUri,
+		entryCid: 'displayed',
+		media: { creativeWorkType: 'movie', tmdbId: 348 }
+	});
 });
 
 it('saves an edit opened from the diary without sending its CDN poster', async () => {
@@ -99,6 +104,7 @@ it('saves an edit opened from the diary without sending its CDN poster', async (
 			kind: 'review',
 			watchedDate: '2025-10-31',
 			rating: 8,
+			cid: 'displayed',
 			text: '',
 			containsSpoilers: false,
 			isRevisit: true
@@ -118,7 +124,11 @@ it('saves an edit opened from the diary without sending its CDN poster', async (
 	await page.getByRole('radio', { name: '3.5 out of 5 stars' }).click();
 	await page.getByRole('button', { name: 'save', exact: true }).click();
 	await expect.poll(() => remote.saveLog.mock.calls.length).toBe(1);
-	expect(remote.saveLog.mock.calls[0][0]).toMatchObject({ entryUri, rating: 7 });
+	expect(remote.saveLog.mock.calls[0][0]).toMatchObject({
+		entryUri,
+		entryCid: 'displayed',
+		rating: 7
+	});
 	expect(remote.saveLog.mock.calls[0][0].media.posterUrl).toBeUndefined();
 });
 

@@ -3,8 +3,8 @@
 	import { invalidateAll } from '$app/navigation';
 	import { Button, Icon } from '@atmo-dev/kit';
 	import { ChevronLeft, ChevronRight, X } from '@sketchyicons/svelte';
-	import { saveFavorites } from '$lib/list-write.remote';
-	import { cn } from '$lib/utils';
+	import { loadFavoriteDraft, saveFavorites } from '$lib/list-write.remote';
+	import { cn, errorMessage } from '$lib/utils';
 	import { PosterCard } from '@atmo-dev/kit/watch';
 	import { links } from '$lib/watch-cards';
 	import PosterActions from './PosterActions.svelte';
@@ -22,11 +22,35 @@
 	let saving = $state(false);
 	let saveError = $state('');
 
-	function edit() {
-		slots = Array.from({ length: FAVORITE_SLOTS }, (_, index) => favorites[index] ?? null);
-		selected = Math.max(0, slots.indexOf(null));
+	let expected = $state<Awaited<ReturnType<typeof loadFavoriteDraft>>['expected']>();
+	let loading = $state(false);
+	async function edit() {
+		if (loading) return;
+		const owner = did;
+		expected = undefined;
 		saveError = '';
-		editing = true;
+		loading = true;
+		try {
+			const draft = await loadFavoriteDraft();
+			if (!editable || owner !== did) return;
+			expected = draft.expected;
+			slots = Array.from({ length: FAVORITE_SLOTS }, (_, i) => {
+				const item = draft.items[i];
+				if (!item) return null;
+				const card = favorites.find((other) => mediaKey(other) === mediaKey(item));
+				return {
+					...item,
+					title: item.title || card?.title || `#${item.tmdbId}`,
+					poster: item.poster ?? card?.poster ?? null
+				};
+			});
+			selected = Math.max(0, slots.indexOf(null));
+			editing = true;
+		} catch (cause) {
+			saveError = errorMessage(cause, 'Could not load favorites.');
+		} finally {
+			loading = false;
+		}
 	}
 
 	function pick(item: MediaSummary) {
@@ -50,10 +74,12 @@
 	}
 
 	async function save() {
+		if (!expected || saving) return;
 		saving = true;
 		saveError = '';
 		try {
 			await saveFavorites({
+				expected,
 				items: slots.flatMap((item) => {
 					if (!item) return [];
 					const url = tmdbPosterUrl(item);
@@ -70,13 +96,17 @@
 			await invalidateAll();
 			editing = false;
 		} catch (cause) {
-			saveError = cause instanceof Error ? cause.message : 'Could not save favorites.';
+			expected = undefined;
+			saveError = errorMessage(cause, 'Could not confirm your favorites. Reload to check them.');
 		} finally {
 			saving = false;
 		}
 	}
 </script>
 
+{#if editable && !editing && (loading || saveError)}
+	<p class="mt-3 text-sm" role="status">{loading ? 'Loading favorites…' : saveError}</p>
+{/if}
 <!-- editable ends with the session: signing out closes the editor. -->
 {#if editing && editable}
 	<section class="mt-6" aria-label="Edit favorite films">
@@ -145,8 +175,17 @@
 			<p class="mt-3 text-sm text-red-300" role="alert">{saveError}</p>
 		{/if}
 		<div class="mt-4 flex gap-2">
-			<Button size="sm" onclick={save} loading={saving} disabled={saving}>save</Button>
-			<Button size="sm" variant="ghost" onclick={() => (editing = false)} disabled={saving}>
+			{#if expected}
+				<Button size="sm" onclick={save} loading={saving} disabled={saving}>save</Button>
+			{:else}
+				<Button size="sm" onclick={edit} {loading} disabled={loading}>reload</Button>
+			{/if}
+			<Button
+				size="sm"
+				variant="ghost"
+				onclick={() => (editing = false)}
+				disabled={saving || loading}
+			>
 				cancel
 			</Button>
 		</div>

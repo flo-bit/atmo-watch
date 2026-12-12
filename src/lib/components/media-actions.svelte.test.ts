@@ -51,7 +51,7 @@ it('toggles like and watchlist optimistically', async () => {
 
 	await page.getByRole('button', { name: 'Watchlist', exact: true }).click();
 	await expect.poll(() => lists.setWatchlistStatus.mock.calls.length).toBe(1);
-	expect(lists.setWatchlistStatus).toHaveBeenCalledWith({ media, selected: true });
+	expect(lists.setWatchlistStatus).toHaveBeenCalledWith({ media, selected: true, expected: [] });
 });
 
 it('rolls back a failed toggle and shows the error', async () => {
@@ -110,15 +110,31 @@ it('rates with half stars, clears, and opens the log with the rating', async () 
 
 	// Unrated shows only the stars; the rating line appears once there is one.
 	await expect.element(page.getByText('rated')).not.toBeInTheDocument();
-	await rerender({ state: { ...empty, watched: true, rating: 7, diaryEntries: 1 } });
+	const ratingTarget = { uri: 'at://did:plc:me/social.popfeed.feed.review/displayed', cid: 'cid' };
+	await rerender({ state: { ...empty, watched: true, rating: 7, diaryEntries: 1, ratingTarget } });
 	await expect.element(page.getByText('rated 3.5')).toBeVisible();
 	await page.getByRole('button', { name: 'Clear rating' }).click();
 	await expect.poll(() => reviews.rateMedia.mock.calls.length).toBe(2);
-	expect(reviews.rateMedia.mock.calls[1][0].rating).toBe(0);
+	expect(reviews.rateMedia.mock.calls[1][0]).toMatchObject({ rating: 0, expected: ratingTarget });
 
 	await page.getByRole('button', { name: 'Log', exact: true }).click();
 	expect(reviewDialog.open).toBe(true);
 	expect(reviewDialog.rating).toBe(7);
+});
+
+it('refreshes after a partial clear without repeating it and shows the conflict', async () => {
+	reviews.rateMedia.mockRejectedValue({ status: 409, body: { message: 'Check the diary.' } });
+	const onRefresh = vi.fn().mockResolvedValue(undefined);
+	render(MediaActions, {
+		item,
+		did: 'did:plc:me',
+		state: { ...empty, watched: true, rating: 7, diaryEntries: 1 },
+		onRefresh
+	});
+	await page.getByRole('button', { name: 'Clear rating' }).click();
+	await expect.element(page.getByRole('alert')).toHaveTextContent('Check the diary.');
+	expect(reviews.rateMedia).toHaveBeenCalledTimes(1);
+	expect(onRefresh).toHaveBeenCalledWith(true);
 });
 
 it('keeps the stars focusable and ignores picks while a rating saves', async () => {

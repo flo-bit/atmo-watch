@@ -47,10 +47,12 @@ export function hasOwnToggle(
 export type StateList = { uri: string; name: string; listType?: string };
 export type StateItem = {
 	uri: string;
+	cid?: string;
 	value: { listUri?: unknown; addedAt?: unknown; completedAt?: unknown };
 };
 export type StateReview = {
 	uri: string;
+	cid?: string;
 	value: { rating?: unknown; text?: unknown; createdAt?: unknown };
 };
 
@@ -124,7 +126,11 @@ export function latestRated(entries: DiaryEntryRef[]) {
 	return entries.find((entry) => entry.rating > 0);
 }
 
+type Target = { uri: string; cid: string };
 export type MediaListState = {
+	ratingTarget?: Target;
+	latestTarget?: Target;
+	watchlistTargets?: Target[];
 	/** Lists for the "add to list" menu (without watched, watchlist and liked lists). */
 	lists: Array<{ uri: string; name: string; selected: boolean }>;
 	watched: boolean;
@@ -146,8 +152,22 @@ export function toMediaListState(
 	const has = (predicate: (list: StateList) => boolean) =>
 		lists.some((list) => predicate(list) && selectedUris.has(list.uri));
 	const entries = diaryEntries(lists, items, reviews, creativeWorkType);
+	const target = (entry?: DiaryEntryRef) => {
+		if (!entry) return undefined;
+		const cid = (entry.kind === 'review' ? reviews : items).find(
+			(row) => row.uri === entry.uri
+		)?.cid;
+		return cid ? { uri: entry.uri, cid } : undefined;
+	};
+	const watchlists = new Set(watchlistsFor(lists, creativeWorkType).map((list) => list.uri));
+	const watchlistTargets = items.flatMap(({ uri, cid, value }) =>
+		cid && typeof value.listUri === 'string' && watchlists.has(value.listUri) ? [{ uri, cid }] : []
+	);
 
 	return {
+		ratingTarget: target(latestRated(entries)),
+		latestTarget: target(entries[0]),
+		...(watchlistTargets.length ? { watchlistTargets } : {}),
 		lists: lists
 			.filter((list) => !hasOwnToggle(list, creativeWorkType))
 			.map((list) => ({ uri: list.uri, name: list.name, selected: selectedUris.has(list.uri) })),

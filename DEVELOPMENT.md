@@ -46,6 +46,14 @@ Restart the dev server after switching. A frozen install also restores published
 
 Run `corepack pnpm test:kit-dev` for offline dependency-switching tests and `corepack pnpm exec vitest run --project client` for browser regressions covering avatar/poster sizing, view selection, filled half-star ratings, navigation, backdrops, the footer, and portaled dark-theme/focus behavior.
 
+### Rating and watchlist writes
+
+Ratings, diary entries, watchlists and favorites use Kit's `watch-data` plans and builders. `src/lib/server/watch-writes.ts` brackets the required PDS collections with `getLatestCommit` and validates full records against the generated Popfeed schemas without dropping extensions. The index is not authoritative. Each command stages one `applyWrites` guarded by `swapCommit` (including list creation, replacement and any cleanup), checks the returned commit and individual results, then explicitly notifies the embedded index. An unrelated repository change can cause a conflict. There is no automatic replay or sequential fallback. An uncertain result triggers notification for the attempted URIs and a fresh read before another edit. Poster uploads and the diary dialog's separate Like toggle are not part of the batch.
+
+Stars send the displayed entry URI and CID (newest rated entry for a clear, newest log for a set). Watchlist removal checks all displayed copies. The favorites editor opens on a PDS draft and submits the original list revision and four distinct visible identities/revisions. `planFavorites` sees **all** ordered film and show items including duplicates. Ordinary lists keep duplicates. Notes, progress or unrecognized fields block automatic disposal of enriched copies.
+
+Each snapshot has a 20-second deadline, 6 seconds per request and a 250-page total limit. Failures cancel sibling reads; no partial library is used. Preparation, submission (at most 100 mutations) and index notification have separate 30-, 15- and 12-second budgets. `watch-writes.server.test.ts` exercises a local fake with 5,000 reviews, 3,800 items and one list: rating takes 91 GETs including two head reads, then creating the first watchlist takes 42 with the new marker present. These are request counts, not network timings or a Worker-limit guarantee.
+
 ### App icons
 
 The app icon uses Sketchyicons' hand-drawn camera on fuchsia, matching Watch's accent. Regenerate the SVG favicon, multi-size ICO, PNG favicon, Apple touch icon, regular app icons, maskable icon, and web manifest with:

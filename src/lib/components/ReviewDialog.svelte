@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { errorMessage } from '$lib/utils';
 	import { posterUrl } from '@atmo-dev/kit/watch-data';
 	import { invalidateAll } from '$app/navigation';
 	import { Modal, Button, Textarea, Checkbox, Input, Icon } from '@atmo-dev/kit';
@@ -22,6 +23,8 @@
 	let liked = $state(false);
 	let wasLiked = $state(false);
 	let editingKind = $state<'review' | 'watched' | null>(null);
+	let entryCid = $state<string>();
+	let needsReload = $state(false);
 	let loading = $state(false);
 	let saving = $state(false);
 	let deleting = $state(false);
@@ -30,7 +33,7 @@
 	let logError = $state('');
 	let closeTimer: ReturnType<typeof setTimeout> | undefined;
 	onDestroy(() => clearTimeout(closeTimer));
-	let busy = $derived(loading || saving || deleting);
+	let busy = $derived(loading || saving || deleting || needsReload);
 	let editing = $derived(editingKind !== null);
 	// An existing review needs a rating or text; to remove both, delete the entry.
 	let canSave = $derived(
@@ -60,6 +63,8 @@
 		liked = false;
 		wasLiked = false;
 		editingKind = null;
+		entryCid = undefined;
+		needsReload = false;
 		loading = true;
 		saving = false;
 		deleting = false;
@@ -81,6 +86,7 @@
 				wasLiked = draft.liked;
 				if (draft.entry) {
 					editingKind = draft.entry.kind;
+					entryCid = draft.entry.cid;
 					if (draft.entry.watchedDate) watchedDate = draft.entry.watchedDate;
 					if (watchedDate > maxDate) maxDate = watchedDate;
 					isRevisit = draft.entry.isRevisit;
@@ -94,7 +100,8 @@
 			})
 			.catch((cause: unknown) => {
 				if (cancelled) return;
-				logError = cause instanceof Error ? cause.message : 'Could not load this entry.';
+				needsReload = true;
+				logError = errorMessage(cause, 'Could not load this entry.');
 			})
 			.finally(() => {
 				if (!cancelled) loading = false;
@@ -160,7 +167,7 @@
 			};
 			await saveLog({
 				media,
-				...(reviewDialog.entryUri ? { entryUri: reviewDialog.entryUri } : {}),
+				...(reviewDialog.entryUri ? { entryUri: reviewDialog.entryUri, entryCid } : {}),
 				watchedDate,
 				rating,
 				text: review,
@@ -173,7 +180,13 @@
 			}
 			finish();
 		} catch (cause) {
-			logError = cause instanceof Error ? cause.message : 'Could not save.';
+			needsReload = true;
+			logError = errorMessage(
+				cause,
+				'Could not confirm the save. Check your diary before trying again.'
+			);
+			posterStates.reload(item);
+			void invalidateAll();
 		} finally {
 			saving = false;
 		}
@@ -181,7 +194,8 @@
 
 	async function remove() {
 		const entryUri = reviewDialog.entryUri;
-		if (!entryUri || busy) return;
+		const item = reviewDialog.item;
+		if (!entryUri || !entryCid || !item || busy) return;
 		if (!confirmDelete) {
 			confirmDelete = true;
 			return;
@@ -190,10 +204,17 @@
 		deleting = true;
 		logError = '';
 		try {
-			await deleteLog({ entryUri });
+			await deleteLog({
+				entryUri,
+				entryCid,
+				media: { creativeWorkType: item.creativeWorkType, tmdbId: item.tmdbId }
+			});
 			finish();
 		} catch (cause) {
-			logError = cause instanceof Error ? cause.message : 'Could not delete.';
+			needsReload = true;
+			logError = errorMessage(cause, 'Could not confirm deletion. Check your diary.');
+			posterStates.reload(item);
+			void invalidateAll();
 		} finally {
 			deleting = false;
 		}

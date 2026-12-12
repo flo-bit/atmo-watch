@@ -11,8 +11,8 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('$app/server', () => ({
-	command: (_schema: unknown, handler: (...args: unknown[]) => unknown) =>
-		Object.assign(handler, { __: { type: 'command' } }),
+	command: (schema: object, handler?: object) =>
+		Object.assign(handler ?? schema, { __: { type: 'command' } }),
 	getRequestEvent: () => ({ locals: mocks.locals })
 }));
 vi.mock('$lib/contrail-client.server', () => ({

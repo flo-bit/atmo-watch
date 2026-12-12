@@ -37,10 +37,9 @@ export function listItemToMedia(record: ListItemRecord): MediaSummary | undefine
 	};
 }
 
-export function orderListItems<T extends ListItemRecord>(
-	records: T[],
-	itemOrder: string[] | undefined
-) {
+export function orderListItems<
+	T extends { uri: string; value: { position?: number; addedAt: string } }
+>(records: T[], itemOrder: string[] | undefined) {
 	const explicitOrder = new Map((itemOrder ?? []).map((uri, index) => [uri, index]));
 
 	return [...records].sort((left, right) => {

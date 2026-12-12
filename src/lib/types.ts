@@ -169,6 +169,7 @@ export type DiaryPage = {
 
 /** The viewer's toggles for one title, as shown on posters. */
 export type PosterState = {
+	watchlistTargets?: Array<{ uri: string; cid: string }>;
 	watched: boolean;
 	liked: boolean;
 	watchlisted: boolean;

@@ -18,15 +18,9 @@
 	import { reviewDialog } from '$lib/review.svelte';
 	import { rateMedia } from '$lib/review-write.remote';
 
-	type Toggle = 'watched' | 'liked' | 'watchlisted';
+	import { errorMessage } from '$lib/utils';
 
-	function errorMessage(cause: unknown, fallback: string) {
-		if (cause && typeof cause === 'object' && 'body' in cause) {
-			const body = (cause as { body?: { message?: unknown } }).body;
-			if (typeof body?.message === 'string') return body.message;
-		}
-		return cause instanceof Error ? cause.message : fallback;
-	}
+	type Toggle = 'watched' | 'liked' | 'watchlisted';
 
 	let {
 		item,
@@ -48,7 +42,7 @@
 		loading?: boolean;
 		stateError?: string;
 		onStateChange?: (state: MediaListState) => void;
-		onRefresh?: () => Promise<void>;
+		onRefresh?: (authoritative?: boolean) => Promise<void>;
 	} = $props();
 
 	let pending = $state<Toggle[]>([]);
@@ -83,7 +77,14 @@
 	const writers: Record<Toggle, (selected: boolean) => Promise<unknown>> = {
 		watched: (watched) => setWatchedStatus({ media: media(), watched }),
 		liked: (liked) => setLikedStatus({ media: media(), liked }),
-		watchlisted: (selected) => setWatchlistStatus({ media: media(), selected })
+		watchlisted: async (selected) => {
+			const result = await setWatchlistStatus({
+				media: media(),
+				selected,
+				expected: mediaState?.watchlistTargets ?? []
+			});
+			update({ watchlisted: selected, watchlistTargets: result.targets });
+		}
 	};
 
 	async function toggle(key: Toggle) {
@@ -109,6 +110,7 @@
 		} catch (cause) {
 			update({ [key]: previous });
 			actionError = errorMessage(cause, 'Could not save. Try again.');
+			if (key === 'watchlisted') await onRefresh(true);
 		} finally {
 			pending = pending.filter((entry) => entry !== key);
 		}
@@ -127,12 +129,19 @@
 		update({ rating: next, ...(next > 0 ? { watched: true } : {}) });
 		ratingSaving = true;
 		try {
-			await rateMedia({ media: media(), rating: next, today: localToday() });
-			// The diary entry count may have changed; reload quietly.
-			await onRefresh();
+			await rateMedia({
+				media: media(),
+				rating: next,
+				today: localToday(),
+				expected: (next ? previous.latestTarget : previous.ratingTarget) ?? null
+			});
 		} catch (cause) {
 			onStateChange(previous);
 			actionError = errorMessage(cause, 'Could not save the rating.');
+		}
+		// Even a failed conversion may have changed the diary. Never repeat the clear.
+		try {
+			await onRefresh(Boolean(actionError));
 		} finally {
 			ratingSaving = false;
 		}
@@ -252,10 +261,10 @@
 	{:else if shownActionError || stateError}
 		<p class="border-t border-white/10 px-4 py-3 text-xs leading-5 text-red-300" role="alert">
 			{shownActionError || stateError}
-			{#if !shownActionError && !mediaState}
+			{#if !mediaState}
 				<button
 					type="button"
-					onclick={() => void onRefresh()}
+					onclick={() => void onRefresh(true)}
 					class="font-semibold text-base-100 underline underline-offset-2 hover:text-white"
 				>
 					retry

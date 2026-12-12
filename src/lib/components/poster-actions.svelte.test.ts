@@ -71,6 +71,7 @@ it('reverts a failed toggle and refuses to unmark a film with diary entries', as
 		'movie:348': { ...off, watched: true, diaryEntries: 2 }
 	});
 	lists.setWatchlistStatus.mockRejectedValue(new Error('Could not save'));
+	lists.loadMediaListState.mockResolvedValue({ ...off, watched: true, diaryEntries: 2 });
 	posterStates.setViewer('did:plc:me');
 	render(PosterCards, { item, showTitle: false });
 
@@ -79,6 +80,13 @@ it('reverts a failed toggle and refuses to unmark a film with diary entries', as
 	await watchlist.click();
 	await expect.element(page.getByRole('status')).toHaveTextContent('Could not save');
 	await expect.element(watchlist).toHaveAttribute('aria-pressed', 'false');
+	await expect
+		.poll(() => lists.loadMediaListState.mock.calls[0]?.[0])
+		.toEqual({
+			creativeWorkType: 'movie',
+			tmdbId: 348,
+			authoritative: true
+		});
 
 	await page.getByRole('button', { name: 'Mark as unwatched' }).click();
 	await expect.element(page.getByRole('status')).toHaveTextContent(DIARY_HINT);

@@ -21,6 +21,7 @@ export const MAX_POSTER_STATES = 100;
 type ListRow = { uri: string; name: string | null; list_type: string | null };
 type ItemRow = {
 	uri: string;
+	cid: string;
 	creative_work_type: string;
 	tmdb_id: string;
 	list_uri: string;
@@ -104,7 +105,7 @@ export async function loadPosterStates(
 			const itemQuery = listUris.length
 				? db
 						.prepare(
-							`SELECT li.uri, ${field('li', 'creativeWorkType')} AS creative_work_type,
+							`SELECT li.uri, li.cid, ${field('li', 'creativeWorkType')} AS creative_work_type,
 							        ${field('li', 'identifiers.tmdbId')} AS tmdb_id,
 							        ${field('li', 'listUri')} AS list_uri,
 							        ${field('li', 'addedAt')} AS added_at,
@@ -121,6 +122,7 @@ export async function loadPosterStates(
 							for (const row of result.results) {
 								push(items, `${row.creative_work_type}:${row.tmdb_id}`, {
 									uri: row.uri,
+									cid: row.cid,
 									value: {
 										listUri: row.list_uri,
 										addedAt: row.added_at ?? undefined,
@@ -167,6 +169,7 @@ export async function loadPosterStates(
 			watched: state.watched,
 			liked: state.liked,
 			watchlisted: state.watchlisted,
+			watchlistTargets: state.watchlistTargets,
 			diaryEntries: state.diaryEntries
 		};
 	}
