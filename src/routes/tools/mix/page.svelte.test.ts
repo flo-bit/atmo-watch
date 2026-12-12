@@ -3,7 +3,11 @@ import { expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import type { MediaSummary } from '@atmo-dev/kit/watch-data';
 const mocks = vi.hoisted(() => ({ goto: vi.fn() }));
-vi.mock('$app/navigation', () => ({ goto: mocks.goto }));
+vi.mock('$app/navigation', () => ({
+	goto: mocks.goto,
+	preloadCode: vi.fn(),
+	preloadData: vi.fn()
+}));
 
 import MixPage from './+page.svelte';
 import '../../layout.css';

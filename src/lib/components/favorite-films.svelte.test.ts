@@ -10,7 +10,12 @@ const { saveFavorites, loadFavoriteDraft, invalidateAll } = vi.hoisted(() => ({
 	invalidateAll: vi.fn()
 }));
 vi.mock('$lib/list-write.remote', () => ({ saveFavorites, loadFavoriteDraft }));
-vi.mock('$app/navigation', () => ({ invalidateAll, goto: vi.fn() }));
+vi.mock('$app/navigation', () => ({
+	invalidateAll,
+	goto: vi.fn(),
+	preloadCode: vi.fn(),
+	preloadData: vi.fn()
+}));
 
 const poster = (id: number) => ({
 	source: 'remote' as const,

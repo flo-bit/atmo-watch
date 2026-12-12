@@ -1,3 +1,22 @@
+<script lang="ts" module>
+	// Browser-only hints, never page data. Reopening search or switching menu
+	// variants shouldn't repeatedly run a title's (possibly signed-in) loader.
+	let lastHint = '';
+	let nextHintAt = 0;
+
+	function canWarm() {
+		const { connection } = navigator as Navigator & {
+			connection?: { saveData?: boolean; effectiveType?: string };
+		};
+		return (
+			document.visibilityState === 'visible' &&
+			navigator.onLine &&
+			!connection?.saveData &&
+			(!connection?.effectiveType || connection.effectiveType === '4g')
+		);
+	}
+</script>
+
 <script lang="ts">
 	import {
 		mediaKey,
@@ -6,7 +25,8 @@
 		slugify,
 		toMediaRouteKind
 	} from '@atmo-dev/kit/watch-data';
-	import { goto } from '$app/navigation';
+	import { goto, preloadCode, preloadData } from '$app/navigation';
+	import { navigating } from '$app/state';
 	import { resolve } from '$app/paths';
 	import { Command } from 'bits-ui';
 	import { Button, Icon } from '@atmo-dev/kit';
@@ -79,6 +99,59 @@
 			kind: toMediaRouteKind(item.creativeWorkType),
 			id: `${item.tmdbId}-${slugify(item.title)}`
 		});
+	}
+
+	let warmedCode = false;
+	let hinted = false;
+
+	// Movies and shows share a route. Only speculate on its data for one
+	// unambiguous exact match after the user stops typing, never for pickers.
+	function warmFirst(node: HTMLElement) {
+		const first = results[0];
+		if (onSelect || !first || !resultsOpen || !autofocus || !canWarm()) return;
+		const url = itemUrl(first);
+		const term = query.trim().toLowerCase();
+		const exact =
+			term.length >= 4 &&
+			first.title.toLowerCase() === term &&
+			!results.slice(1).some((item) => item.title.toLowerCase() === term);
+		if (warmedCode && (!exact || hinted)) return;
+
+		function hint() {
+			if (
+				!canWarm() ||
+				navigating.to ||
+				!node.isConnected ||
+				!resultsOpen ||
+				!autofocus ||
+				query.trim().toLowerCase() !== term ||
+				!node.closest('[aria-selected="true"]') ||
+				location.pathname === url ||
+				lastHint === url ||
+				Date.now() < nextHintAt
+			)
+				return;
+			hinted = true;
+			lastHint = url;
+			nextHintAt = Date.now() + 60_000;
+			void preloadData(url).catch(() => {});
+		}
+
+		let timer: number | undefined;
+		const observer = new IntersectionObserver(([entry]) => {
+			window.clearTimeout(timer);
+			if (!entry.isIntersecting || !canWarm() || !node.isConnected) return;
+			if (!warmedCode) {
+				warmedCode = true;
+				void preloadCode(url).catch(() => {});
+			}
+			if (exact && !hinted) timer = window.setTimeout(hint, 350);
+		});
+		observer.observe(node);
+		return () => {
+			observer.disconnect();
+			window.clearTimeout(timer);
+		};
 	}
 
 	function handleFocusOut(event: FocusEvent) {
@@ -241,7 +314,7 @@
 					<Command.Group value="Search results">
 						<Command.GroupHeading class="sr-only">Search results</Command.GroupHeading>
 						<Command.GroupItems class="flex flex-col gap-1">
-							{#each results as item (mediaKey(item))}
+							{#each results as item, index (mediaKey(item))}
 								<Command.Item
 									onSelect={() => selectItem(item)}
 									value={`${item.title} ${item.creativeWorkType} ${item.tmdbId}`}
@@ -249,6 +322,7 @@
 									class="flex cursor-pointer items-center gap-3 rounded-xl p-2 transition-colors outline-none data-selected:bg-white/10"
 								>
 									<div
+										{@attach index === 0 ? warmFirst : undefined}
 										class="h-18 w-12 shrink-0 overflow-hidden rounded-md border border-white/10 bg-base-900"
 									>
 										{#if item.poster}

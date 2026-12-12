@@ -12,8 +12,13 @@ const mocks = vi.hoisted(() => ({
 	oauthLogout: vi.fn(),
 	invalidateAll: vi.fn()
 }));
-vi.mock('$app/state', () => ({ page: mocks.page }));
-vi.mock('$app/navigation', () => ({ invalidateAll: mocks.invalidateAll, goto: vi.fn() }));
+vi.mock('$app/state', () => ({ page: mocks.page, navigating: { to: null } }));
+vi.mock('$app/navigation', () => ({
+	invalidateAll: mocks.invalidateAll,
+	goto: vi.fn(),
+	preloadCode: vi.fn(),
+	preloadData: vi.fn()
+}));
 vi.mock('$lib/atproto/oauth.remote', () => ({ oauthLogout: mocks.oauthLogout }));
 vi.mock('$lib/poster-state.remote', () => ({ loadPosterStatesFor: vi.fn() }));
 

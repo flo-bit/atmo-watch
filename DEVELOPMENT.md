@@ -248,6 +248,8 @@ The lifecycle command replaces the bucket's whole policy; only apply it to this 
 
 The layout preloads code on hover and data on tap, not hover. Horizontal rows opt out of data preload because touchstart also begins swipes. The Kit 0.45 patch removes PosterCard's explicit hover override; drop it when Kit inherits the page setting. Native image lazy loading can fetch a whole horizontal row, so `rowImages` also gates distant images relative to the scroller without removing links.
 
+Search navigation warms shared title code when results appear. Only an unambiguous exact first result (at least four characters, still visible and selected after 350 ms) can preload route data, at most once per opening and once a minute per tab. This runs the actual page loader, including friends for a viewer; no second data cache is maintained. Pickers and connections reporting Save-Data or below 4G skip both hints.
+
 - TMDB media-detail and theaters GETs use a cancellable direct transport with a **2.5-second** deadline, avoiding the SDK retry loop.
 - Contrail server reads execute in-process against D1, with no separate API transport. D1 operations are not cancellable by the page's network deadline.
 - OMDb fetches have a **1.8-second** deadline inside a **3.5-second** total enrichment budget. Title pages stream these optional ratings alongside friends; catalog validation and community robots decisions still precede SSR. Failures retain the transient-failure/quota backoff.
