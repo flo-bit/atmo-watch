@@ -8,6 +8,9 @@ patchedDependencies:
   '@atmo-dev/contrail@0.41.0':
     hash: f75e6d32416ffde91df94662ea5456b2de7fce4ce977029f1e0b7fbe119b46f9
     path: patches/@atmo-dev__contrail@0.41.0.patch
+  '@atmo-dev/kit@0.45.0':
+    hash: 3014695ed4f307ccf097644487f68bd2048045556c5f0aa9f819f8b78eae3559
+    path: patches/@atmo-dev__kit@0.45.0.patch
   '@svelte-atproto/oauth@0.3.0':
     hash: f1c6a2a859db4f30522328230e46ccf59bfa0cf90993cbb54682cafd16a07694
     path: patches/@svelte-atproto__oauth@0.3.0.patch
@@ -36,7 +39,7 @@ importers:
         version: 0.41.0(patch_hash=f75e6d32416ffde91df94662ea5456b2de7fce4ce977029f1e0b7fbe119b46f9)(@atproto/lex@0.3.8)(typescript@6.0.3)(wrangler@4.123.0(@cloudflare/workers-types@5.20260815.1))
       '@atmo-dev/kit':
         specifier: 0.45.0
-        version: 0.45.0(@atcute/cbor@2.3.8(@atcute/cid@2.5.0))(@sveltejs/kit@2.70.2(@opentelemetry/api@1.9.0)(@sveltejs/vite-plugin-svelte@7.3.0(svelte@5.56.9(@typescript-eslint/types@8.67.0))(vite@8.2.1(@types/node@24.13.3)(esbuild@0.28.1)(jiti@2.7.0)(yaml@2.9.0)))(svelte@5.56.9(@typescript-eslint/types@8.67.0))(typescript@6.0.3)(vite@8.2.1(@types/node@24.13.3)(esbuild@0.28.1)(jiti@2.7.0)(yaml@2.9.0)))(@tiptap/extensions@3.35.2(@tiptap/core@3.35.2(@tiptap/pm@3.35.2))(@tiptap/pm@3.35.2))(svelte@5.56.9(@typescript-eslint/types@8.67.0))(tailwindcss@4.3.3)(typescript@6.0.3)
+        version: 0.45.0(patch_hash=3014695ed4f307ccf097644487f68bd2048045556c5f0aa9f819f8b78eae3559)(@atcute/cbor@2.3.8(@atcute/cid@2.5.0))(@sveltejs/kit@2.70.2(@opentelemetry/api@1.9.0)(@sveltejs/vite-plugin-svelte@7.3.0(svelte@5.56.9(@typescript-eslint/types@8.67.0))(vite@8.2.1(@types/node@24.13.3)(esbuild@0.28.1)(jiti@2.7.0)(yaml@2.9.0)))(svelte@5.56.9(@typescript-eslint/types@8.67.0))(typescript@6.0.3)(vite@8.2.1(@types/node@24.13.3)(esbuild@0.28.1)(jiti@2.7.0)(yaml@2.9.0)))(@tiptap/extensions@3.35.2(@tiptap/core@3.35.2(@tiptap/pm@3.35.2))(@tiptap/pm@3.35.2))(svelte@5.56.9(@typescript-eslint/types@8.67.0))(tailwindcss@4.3.3)(typescript@6.0.3)
       '@earendil-works/pi-coding-agent':
         specifier: ^0.84.2
         version: 0.84.2(ws@8.21.3)(zod@3.25.76)
@@ -3991,7 +3994,7 @@ snapshots:
       - typescript
       - utf-8-validate
 
-  '@atmo-dev/kit@0.45.0(@atcute/cbor@2.3.8(@atcute/cid@2.5.0))(@sveltejs/kit@2.70.2(@opentelemetry/api@1.9.0)(@sveltejs/vite-plugin-svelte@7.3.0(svelte@5.56.9(@typescript-eslint/types@8.67.0))(vite@8.2.1(@types/node@24.13.3)(esbuild@0.28.1)(jiti@2.7.0)(yaml@2.9.0)))(svelte@5.56.9(@typescript-eslint/types@8.67.0))(typescript@6.0.3)(vite@8.2.1(@types/node@24.13.3)(esbuild@0.28.1)(jiti@2.7.0)(yaml@2.9.0)))(@tiptap/extensions@3.35.2(@tiptap/core@3.35.2(@tiptap/pm@3.35.2))(@tiptap/pm@3.35.2))(svelte@5.56.9(@typescript-eslint/types@8.67.0))(tailwindcss@4.3.3)(typescript@6.0.3)':
+  '@atmo-dev/kit@0.45.0(patch_hash=3014695ed4f307ccf097644487f68bd2048045556c5f0aa9f819f8b78eae3559)(@atcute/cbor@2.3.8(@atcute/cid@2.5.0))(@sveltejs/kit@2.70.2(@opentelemetry/api@1.9.0)(@sveltejs/vite-plugin-svelte@7.3.0(svelte@5.56.9(@typescript-eslint/types@8.67.0))(vite@8.2.1(@types/node@24.13.3)(esbuild@0.28.1)(jiti@2.7.0)(yaml@2.9.0)))(svelte@5.56.9(@typescript-eslint/types@8.67.0))(typescript@6.0.3)(vite@8.2.1(@types/node@24.13.3)(esbuild@0.28.1)(jiti@2.7.0)(yaml@2.9.0)))(@tiptap/extensions@3.35.2(@tiptap/core@3.35.2(@tiptap/pm@3.35.2))(@tiptap/pm@3.35.2))(svelte@5.56.9(@typescript-eslint/types@8.67.0))(tailwindcss@4.3.3)(typescript@6.0.3)':
     dependencies:
       '@atcute/atproto': 5.0.0(@atcute/lexicons@3.0.0)
       '@atcute/bluesky': 5.0.1(@atcute/lexicons@3.0.0)

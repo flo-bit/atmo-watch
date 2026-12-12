@@ -22,6 +22,7 @@ such as a poster's hidden quick actions; the page should get those wheel gesture
 		className
 	)}
 	aria-label={label}
+	data-sveltekit-preload-data="off"
 	{@attach horizontalWheel}
 >
 	{@render children()}

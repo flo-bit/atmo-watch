@@ -5,10 +5,6 @@
 	import AppMenu from '$lib/components/AppMenu.svelte';
 	import Footer from '$lib/components/Footer.svelte';
 	import LoginDialog from '$lib/components/LoginDialog.svelte';
-	import ReviewDialog from '$lib/components/ReviewDialog.svelte';
-	import VideoDialog from '$lib/components/VideoDialog.svelte';
-	import CreateListDialog from '$lib/components/CreateListDialog.svelte';
-	import PosterSheet from '$lib/components/PosterSheet.svelte';
 	import NavigationProgress from '$lib/components/NavigationProgress.svelte';
 	import { isRepeatedClick } from '$lib/navigation';
 	import { posterStates } from '$lib/poster-state.svelte';
@@ -54,9 +50,10 @@
 
 <AppMenu did={data.did} avatarUrl={data.avatarUrl} />
 <LoginDialog />
-<ReviewDialog />
-<VideoDialog />
-<CreateListDialog />
 {#if data.did}
-	<PosterSheet />
+	<!-- These actions require a viewer. Load together on sign-in, not on the
+	     first click: each dialog reads its existing open state on mount. -->
+	{#await import('$lib/components/ViewerDialogs.svelte') then { default: ViewerDialogs }}
+		<ViewerDialogs />
+	{/await}
 {/if}

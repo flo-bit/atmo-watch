@@ -1,0 +1,21 @@
+diff --git a/dist/watch/PosterCard.svelte b/dist/watch/PosterCard.svelte
+index afe8a029d2a8eaca519329ee172cab0634c735ce..8fee8afee02b62009c80f942a0544b522f96d896 100644
+--- a/dist/watch/PosterCard.svelte
++++ b/dist/watch/PosterCard.svelte
+@@ -63,7 +63,7 @@
+ 
+ 		{#if showTitle}
+ 			<h3 class="mt-2 text-sm font-medium text-base-900 sm:text-base dark:text-base-50">
+-				<a href={itemUrl} {...target} data-sveltekit-preload-data="hover">
++				<a href={itemUrl} {...target}>
+ 					<span aria-hidden="true" class="absolute inset-0"></span>
+ 					<span class="line-clamp-2">{item.title}</span>
+ 				</a>
+@@ -74,7 +74,6 @@
+ 				{...target}
+ 				aria-label={item.title}
+ 				class="absolute inset-0 z-30"
+-				data-sveltekit-preload-data="hover"
+ 			></a>
+ 		{/if}
+ 	</div>
