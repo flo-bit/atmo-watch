@@ -9,7 +9,7 @@
 	import { PosterPlaceholder, Rating } from '@atmo-dev/kit/watch';
 	import type { FriendActivity } from '$lib/home-signed-in.server';
 
-	let { entry }: { entry: FriendActivity } = $props();
+	let { entry, showImages = true }: { entry: FriendActivity; showImages?: boolean } = $props();
 
 	let name = $derived(entry.author.displayName || handleLabel(entry.author.handle));
 	// A written review opens the review; anything else opens the title.
@@ -54,7 +54,7 @@
 		<div
 			class="relative aspect-2/3 overflow-hidden rounded-md border border-base-800 bg-base-900/50 transition-opacity group-hover:opacity-75 group-focus-visible:outline-2 group-focus-visible:outline-offset-2 group-focus-visible:outline-accent-400"
 		>
-			{#if entry.media.poster}
+			{#if entry.media.poster && showImages}
 				<img
 					src={posterUrl(entry.media.poster, 'w342')}
 					alt=""
@@ -67,7 +67,11 @@
 			{/if}
 		</div>
 		<div class="mt-2 flex items-center gap-1.5" aria-hidden="true">
-			<Avatar src={entry.author.avatarUrl} alt={name} class="size-5 shrink-0" />
+			<Avatar
+				src={showImages ? entry.author.avatarUrl : undefined}
+				alt={name}
+				class="size-5 shrink-0"
+			/>
 			{#if entry.rating}
 				<Rating rating={entry.rating} size="size-3" />
 			{:else}

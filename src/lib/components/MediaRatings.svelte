@@ -11,8 +11,7 @@
 		friendsScore = null,
 		friendsCount = 0,
 		imdbId,
-		imdbVotes,
-		ratings,
+		externalRatings,
 		tmdbScore,
 		tmdbRatingCount,
 		tmdbUrl,
@@ -22,13 +21,29 @@
 		friendsScore?: number | null;
 		friendsCount?: number;
 		imdbId: string | null;
-		imdbVotes: string | null;
-		ratings: ExternalRating[];
+		externalRatings: Promise<{ imdbVotes: string | null; ratings: ExternalRating[] }>;
 		tmdbScore: number | null;
 		tmdbRatingCount: number | null;
 		tmdbUrl: string;
 		class?: string;
 	} = $props();
+
+	// Keep the TMDB link mounted (including keyboard focus) as scores arrive.
+	// Never apply results from a previous title after client-side navigation.
+	let scores = $state.raw<Awaited<typeof externalRatings>>();
+	$effect(() => {
+		let active = true;
+		scores = undefined;
+		void externalRatings.then(
+			(result) => {
+				if (active) scores = result;
+			},
+			() => {}
+		);
+		return () => {
+			active = false;
+		};
+	});
 </script>
 
 <div class={`flex flex-col items-center gap-3 ${className}`}>
@@ -39,13 +54,13 @@
 		{friendsScore}
 		{friendsCount}
 	/>
-	<div class="opacity-70 transition-opacity hover:opacity-100">
+	<div class="min-h-4 opacity-70 transition-opacity hover:opacity-100">
 		<ExternalRatings
 			popfeedScore={null}
 			popfeedRatingCount={0}
 			{imdbId}
-			{imdbVotes}
-			{ratings}
+			imdbVotes={scores?.imdbVotes ?? null}
+			ratings={scores?.ratings ?? []}
 			{tmdbScore}
 			{tmdbRatingCount}
 			{tmdbUrl}

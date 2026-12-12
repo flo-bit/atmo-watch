@@ -13,6 +13,7 @@
 	import HorizontalScroller from '$lib/components/HorizontalScroller.svelte';
 	import MediaCollection from '$lib/components/MediaCollection.svelte';
 	import { PosterPlaceholder, ReviewCard } from '@atmo-dev/kit/watch';
+	import { rowImages } from '$lib/row-images';
 	import { links, likes } from '$lib/watch-cards';
 	import { loginDialog } from '$lib/login.svelte';
 	import type { FriendsHome, loadViewerHome } from '$lib/home-signed-in.server';
@@ -32,6 +33,8 @@
 		};
 	} = $props();
 
+	const activityImages = rowImages();
+	const watchlistImages = rowImages();
 	let viewer = $derived(data.viewer);
 	let watchlist = $derived(viewer?.watchlist ?? []);
 	let popular = $derived(data.popularThisWeek ?? []);
@@ -118,18 +121,19 @@
 					{#if friends.activity.length > 0}
 						<section aria-labelledby="friends-activity" class="mt-8">
 							<h2 id="friends-activity" class={headingClass}>New from friends</h2>
-							<HorizontalScroller class="mt-4 gap-3 pb-1 sm:hidden" label="New from friends">
-								{#each friends.activity as entry (entry.uri)}
-									<div class="w-28 shrink-0 snap-start">
-										<FriendActivityCard {entry} />
+							<HorizontalScroller
+								class="mt-4 gap-3 pb-1 sm:grid sm:grid-cols-4 sm:gap-4 sm:overflow-visible sm:pb-0 lg:grid-cols-6"
+								label="New from friends"
+							>
+								{#each friends.activity as entry, index (entry.uri)}
+									<div
+										class="w-28 shrink-0 snap-start sm:w-auto sm:min-w-0"
+										{@attach activityImages.observe(index)}
+									>
+										<FriendActivityCard {entry} showImages={activityImages.ready(index)} />
 									</div>
 								{/each}
 							</HorizontalScroller>
-							<div class="mt-4 hidden grid-cols-4 gap-4 sm:grid lg:grid-cols-6">
-								{#each friends.activity as entry (entry.uri)}
-									<FriendActivityCard {entry} />
-								{/each}
-							</div>
 						</section>
 					{/if}
 
@@ -194,28 +198,30 @@
 				</div>
 				<!-- eslint-enable svelte/no-navigation-without-resolve -->
 				<HorizontalScroller class="mt-4 gap-3 pb-1" label="Your watchlist">
-					{#each watchlist as item (mediaKey(item))}
-						<PosterActions {item} class="w-24 shrink-0 snap-start sm:w-28">
-							<a
-								href={mediaUrl(item)}
-								aria-label={item.title}
-								class="block overflow-hidden rounded-md border border-base-800 bg-base-900/50 transition-opacity hover:opacity-75"
-							>
-								<span class="block aspect-2/3">
-									{#if item.poster}
-										<img
-											src={posterUrl(item.poster, 'w185')}
-											alt=""
-											class="size-full object-cover"
-											loading="lazy"
-											draggable="false"
-										/>
-									{:else}
-										<PosterPlaceholder title={item.title} year={item.year} />
-									{/if}
-								</span>
-							</a>
-						</PosterActions>
+					{#each watchlist as item, index (mediaKey(item))}
+						<div class="w-24 shrink-0 snap-start sm:w-28" {@attach watchlistImages.observe(index)}>
+							<PosterActions {item}>
+								<a
+									href={mediaUrl(item)}
+									aria-label={item.title}
+									class="block overflow-hidden rounded-md border border-base-800 bg-base-900/50 transition-opacity hover:opacity-75"
+								>
+									<span class="block aspect-2/3">
+										{#if item.poster && watchlistImages.ready(index)}
+											<img
+												src={posterUrl(item.poster, 'w185')}
+												alt=""
+												class="size-full object-cover"
+												loading="lazy"
+												draggable="false"
+											/>
+										{:else}
+											<PosterPlaceholder title={item.title} year={item.year} />
+										{/if}
+									</span>
+								</a>
+							</PosterActions>
+						</div>
 					{/each}
 				</HorizontalScroller>
 			</section>

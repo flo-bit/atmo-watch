@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock('$lib/media-friends.server', () => ({ loadMediaFriends: mocks.loadMediaFriends }));
 vi.mock('$lib/tmdb.server', () => ({
-	getMediaPage: mocks.getMediaPage,
+	getStreamingMediaPage: mocks.getMediaPage,
 	getTvSeasonPage: mocks.getTvSeasonPage,
 	getMediaVideosPage: mocks.getMediaVideosPage,
 	TMDBError: class extends Error {
@@ -61,7 +61,8 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	mocks.getMediaPage.mockResolvedValue({
 		item: { tmdbId: 123, creativeWorkType: 'movie', title: 'The Example' },
-		videos: [{ id: 'tmdb-trailer' }]
+		videos: [{ id: 'tmdb-trailer' }],
+		externalRatings: new Promise(() => {})
 	});
 	mocks.getMediaCommunity.mockResolvedValue({ ...community });
 	mocks.getCommunityPresence.mockResolvedValue({
@@ -79,7 +80,10 @@ describe('friends on the title page', () => {
 	it('loads friends only for a signed-in viewer, without awaiting them', async () => {
 		mocks.loadMediaFriends.mockReturnValue(new Promise(() => {}));
 		const signedIn = await titleLoad(event('movie', '123', 'did:plc:viewer'));
-		expect(signedIn).toMatchObject({ friends: expect.any(Promise) });
+		expect(signedIn).toMatchObject({
+			friends: expect.any(Promise),
+			externalRatings: expect.any(Promise)
+		});
 		// They start once the page's response is on its way.
 		expect(mocks.loadMediaFriends).not.toHaveBeenCalled();
 		await new Promise((resolve) => setTimeout(resolve, 0));

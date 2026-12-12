@@ -2,7 +2,7 @@ import { error } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
 import { getMediaCommunity } from '$lib/community.server';
 import { loadMediaFriends } from '$lib/media-friends.server';
-import { getMediaPage, TMDBError } from '$lib/tmdb.server';
+import { getStreamingMediaPage, TMDBError } from '$lib/tmdb.server';
 import { mediaCanonicalPath, parseMediaRouteKind, parseTmdbId } from '@atmo-dev/kit/watch-data';
 import { wroteRecently } from '$lib/server/fresh';
 import { afterThisTask, timed } from '$lib/server/timing';
@@ -53,7 +53,7 @@ export const load: PageServerLoad = async ({
 	try {
 		// Resolve the catalog entry first: nonexistent IDs must not trigger community work.
 		const mediaPage = await timed('tmdb', () =>
-			getMediaPage(tmdbId, creativeWorkType, getStreamingRegion(url, request))
+			getStreamingMediaPage(tmdbId, creativeWorkType, getStreamingRegion(url, request))
 		);
 		const { submittedVideos, ...community } = await timed('community', () =>
 			getMediaCommunity({

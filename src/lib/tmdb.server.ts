@@ -547,7 +547,14 @@ export function getRatings(
 	return request;
 }
 
-export async function getMediaPage(
+/** Preserve the resolved shape for callers that need all ratings. */
+export async function getMediaPage(...args: Parameters<typeof getStreamingMediaPage>) {
+	const { externalRatings, ...page } = await getStreamingMediaPage(...args);
+	const { imdbVotes, ratings } = await externalRatings;
+	return { ...page, imdb_votes: imdbVotes, ratings };
+}
+
+export async function getStreamingMediaPage(
 	tmdbId: number,
 	creativeWorkType: SupportedCreativeWorkType,
 	region: string | null
@@ -566,9 +573,13 @@ export async function getMediaPage(
 			: Promise.resolve(null),
 		getMediaArtworkOverride(creativeWorkType, tmdbId)
 	]);
-	const omdb = details.external_ids.imdb_id
-		? await getRatings(details.external_ids.imdb_id, omdbCache, omdbFailureCache, omdbQuotaCache)
-		: EMPTY_OMDB_DATA;
+	// Start in parallel with community reads. A rejected promise must never
+	// escape while the route is still deciding its robots headers.
+	const externalRatings = details.external_ids.imdb_id
+		? getRatings(details.external_ids.imdb_id, omdbCache, omdbFailureCache, omdbQuotaCache).catch(
+				() => EMPTY_OMDB_DATA
+			)
+		: Promise.resolve(EMPTY_OMDB_DATA);
 	const tvDetails =
 		currentTvDetails ?? ('first_air_date' in details ? (details as TVSeriesDetails) : null);
 	const artwork = resolveMediaArtwork(details, override, (tvDetails ?? details).backdrop_path);
@@ -592,8 +603,7 @@ export async function getMediaPage(
 		lastEpisode: toTvEpisode(tvDetails?.last_episode_to_air),
 		network: tvDetails?.networks?.[0]?.name ?? null,
 		imdb_id: details.external_ids.imdb_id ?? null,
-		imdb_votes: omdb.imdbVotes,
-		ratings: omdb.ratings,
+		externalRatings,
 		trailer_url: getTrailerUrl(details.videos.results),
 		videos: toMediaVideos(details.videos.results),
 		streaming: region ? toStreamingAvailability(details['watch/providers'], region) : null

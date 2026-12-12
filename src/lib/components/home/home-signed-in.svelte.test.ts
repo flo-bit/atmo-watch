@@ -130,8 +130,8 @@ it('says what a friend did when there are no stars', async () => {
 		.toHaveTextContent('reviewed');
 	await expect.element(card('Film 13, liked by Ada')).toHaveTextContent('liked');
 	await expect.element(card("Film 14, added to Ada's watchlist")).toHaveTextContent('watchlisted');
-	// Stars replace the word.
-	expect(page.getByText('watched', { exact: true }).all()).toHaveLength(2);
+	// One responsive row (no duplicate hidden grid). Stars replace the word.
+	expect(page.getByText('watched', { exact: true }).all()).toHaveLength(1);
 });
 
 it('says so when nobody followed logs here, and offers the import to new people', async () => {

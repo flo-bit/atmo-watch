@@ -5,14 +5,15 @@
 		posterUrl,
 		type ReviewCardModel,
 		slugify,
-		tmdbProfileUrl,
 		toMediaRouteKind
 	} from '@atmo-dev/kit/watch-data';
 	import { resolve } from '$app/paths';
 	import { Modal, Icon } from '@atmo-dev/kit';
 	import { Plus, ChevronDown } from '@sketchyicons/svelte';
 	import { tick, untrack } from 'svelte';
-	import Avatar from './Avatar.svelte';
+	import { MediaQuery } from 'svelte/reactivity';
+	import { rowImages } from '$lib/row-images';
+	import CastPortrait from './CastPortrait.svelte';
 	import BackdropGallery from './BackdropGallery.svelte';
 	import Container from './Container.svelte';
 	import HorizontalScroller from './HorizontalScroller.svelte';
@@ -33,10 +34,10 @@
 	import { videoDialog } from '$lib/video.svelte';
 	import type { MediaFriends as MediaFriendsData } from '$lib/media-friends.server';
 	import type { MediaRatingSummary } from '$lib/reviews.server';
-	import type { getMediaPage } from '$lib/tmdb.server';
+	import type { getStreamingMediaPage } from '$lib/tmdb.server';
 	import type { ReviewFeedPage } from '$lib/types';
 
-	type ItemPageData = Awaited<ReturnType<typeof getMediaPage>> & {
+	type ItemPageData = Awaited<ReturnType<typeof getStreamingMediaPage>> & {
 		did: string | null;
 		reviews: ReviewCardModel[];
 		reviewCursor: string | null;
@@ -124,6 +125,10 @@
 	let reviewPopupOpen = $state(false);
 	let showAllRecommendations = $state(false);
 	let showAllCast = $state(false);
+	const narrow = new MediaQuery('(width < 64rem)');
+	const castImages = rowImages(5);
+	const similarImages = rowImages();
+	let shownCast = $derived(showAllCast || narrow.current ? data.cast : data.cast.slice(0, 5));
 	let writtenReviews = $derived(orderedReviews.filter((review) => review.text.trim()));
 	let displayedReviews = $derived(showAllReviews ? writtenReviews : writtenReviews.slice(0, 3));
 	let desktopRecommendations = $derived(
@@ -293,11 +298,13 @@
 	{#if data.item.backdrop}
 		<img
 			src={backdropUrl(data.item.backdrop, 'w300')}
+			loading="lazy"
 			alt=""
 			class="pointer-events-none fixed inset-0 z-0 hidden size-full scale-110 object-cover object-center blur-3xl lg:block"
 		/>
 	{:else if data.item.poster}
 		<img
+			loading="lazy"
 			src={posterUrl(data.item.poster, 'w342')}
 			alt=""
 			class="pointer-events-none fixed inset-0 z-0 hidden size-full scale-110 object-cover object-center blur-3xl lg:block"
@@ -309,6 +316,7 @@
 		<img
 			src={posterUrl(data.item.poster, 'w342')}
 			alt=""
+			loading="lazy"
 			class="pointer-events-none fixed inset-0 z-0 size-full scale-110 object-cover object-center blur-3xl lg:hidden"
 		/>
 		<div class="pointer-events-none fixed inset-0 z-0 bg-black/60 lg:hidden"></div>
@@ -353,8 +361,7 @@
 				friendsScore={friendsData?.score ?? null}
 				friendsCount={friendsData?.ratingCount ?? 0}
 				imdbId={data.imdb_id}
-				imdbVotes={data.imdb_votes}
-				ratings={data.ratings}
+				externalRatings={data.externalRatings}
 				tmdbScore={data.item.tmdbScore}
 				tmdbRatingCount={data.item.tmdbRatingCount}
 				{tmdbUrl}
@@ -522,10 +529,14 @@
 						<!-- eslint-enable svelte/no-navigation-without-resolve -->
 					</div>
 					<HorizontalScroller class="mt-4 gap-3 pb-3 lg:hidden" label="Similar titles">
-						{#each data.recommendations as item (`${item.creativeWorkType}:${item.tmdbId}`)}
-							<div class="w-32 shrink-0 snap-start sm:w-36">
-								<PosterCard {item} nofollow {links}>
-									{#snippet actions(card, item)}
+						{#each data.recommendations as item, index (`${item.creativeWorkType}:${item.tmdbId}`)}
+							<div class="w-32 shrink-0 snap-start sm:w-36" {@attach similarImages.observe(index)}>
+								<PosterCard
+									item={similarImages.ready(index) ? item : { ...item, poster: null }}
+									nofollow
+									{links}
+								>
+									{#snippet actions(card)}
 										<PosterActions {item} overlayClass="aspect-2/3">{@render card()}</PosterActions>
 									{/snippet}
 								</PosterCard>
@@ -560,20 +571,20 @@
 						class="mt-4 gap-4 pb-3 lg:grid lg:grid-cols-5 lg:gap-x-4 lg:gap-y-6 lg:overflow-visible lg:pb-0"
 						label="Cast"
 					>
-						{#each data.cast as castMember, index (castMember.creditId)}
+						{#each shownCast as castMember, index (castMember.creditId)}
 							<a
 								href={resolve('/cast/[id]', {
 									id: `${castMember.id}-${slugify(castMember.name)}`
 								})}
 								rel="nofollow"
-								class={`flex w-24 min-w-0 shrink-0 snap-start flex-col items-center gap-1.5 transition-opacity hover:opacity-75 sm:w-28 lg:w-auto ${showAllCast || index < 5 ? 'lg:flex' : 'lg:hidden'}`}
+								{@attach castImages.observe(index)}
+								class="flex w-24 min-w-0 shrink-0 snap-start flex-col items-center gap-1.5 transition-opacity hover:opacity-75 sm:w-28 lg:w-auto"
 							>
-								<Avatar
-									src={tmdbProfileUrl(castMember.profile_path, 'h632')}
-									alt={castMember.name}
-									shape="rounded"
-									class="aspect-4/5 w-full"
-								/>
+								{#if castImages.ready(index)}
+									<CastPortrait path={castMember.profile_path} name={castMember.name} />
+								{:else}
+									<span class="aspect-4/5 w-full rounded-ui bg-base-900"></span>
+								{/if}
 								<span class="line-clamp-2 text-center text-xs font-medium">{castMember.name}</span>
 								<span class="line-clamp-2 text-center text-xs text-base-400"
 									>{castMember.character}</span

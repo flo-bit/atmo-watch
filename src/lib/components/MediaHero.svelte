@@ -48,6 +48,11 @@
 				: backdropUrl(backdrop, 'original')
 			: posterUrl(fallbackPoster, 'original')
 	);
+	let backdropSources = $derived(
+		backdrop && backdropVariant === 'backdrop'
+			? `${backdropUrl(backdrop, 'w780')} 780w, ${imageUrl} 1280w`
+			: undefined
+	);
 	let titleLogoUrl = $derived(logoUrl(logo?.path, 'w500'));
 	let titleLogoOriginalUrl = $derived(logoUrl(logo?.path, 'original'));
 	// The backdrop ends at the bottom of the title, with or without an aside.
@@ -83,7 +88,6 @@
 				alt=""
 				width={logo?.width}
 				height={logo?.height}
-				fetchpriority="high"
 				class="media-page-wordmark mx-auto max-h-36 w-full max-w-[20rem] object-contain drop-shadow-[0_4px_16px_rgba(0,0,0,0.8)] sm:max-w-sm"
 			/>
 		</picture>
@@ -112,6 +116,8 @@
 						{/if}
 						<img
 							src={imageUrl}
+							srcset={backdropSources}
+							fetchpriority="high"
 							alt=""
 							class="media-page-backdrop size-full object-cover object-center"
 							style="-webkit-mask-image: linear-gradient(to bottom, black 0%, black 40%, transparent 100%); mask-image: linear-gradient(to bottom, black 0%, black 40%, transparent 100%);"
@@ -122,10 +128,17 @@
 				<div class={`pointer-events-none z-0 ${backdropArea}`}>
 					<picture class="contents">
 						{#if originalImageUrl}
-							<source media="(min-width: 1024px)" srcset={originalImageUrl} />
+							<source
+								media={backdropSources
+									? '(min-width: 1024px) and (min-resolution: 1.5dppx), (min-width: 1536px)'
+									: '(min-width: 1024px)'}
+								srcset={originalImageUrl}
+							/>
 						{/if}
 						<img
 							src={imageUrl}
+							srcset={backdropSources}
+							fetchpriority="high"
 							alt=""
 							class="media-page-backdrop absolute inset-0 size-full object-cover object-center"
 							style="-webkit-mask-image: linear-gradient(to bottom, black 0%, black 40%, transparent 100%); mask-image: linear-gradient(to bottom, black 0%, black 40%, transparent 100%);"

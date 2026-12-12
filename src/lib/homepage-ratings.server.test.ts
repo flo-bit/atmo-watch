@@ -238,6 +238,38 @@ describe('homepage Popfeed ratings', () => {
 		expect(movieDetails).toHaveBeenCalledTimes(2);
 	});
 
+	it('returns the title and region before OMDb, and preserves resolved callers on timeout', async () => {
+		environment.OMDB_API_KEY = 'test-omdb-key';
+		movieDetails.mockResolvedValue({
+			...media(123),
+			title: 'Movie',
+			release_date: '2026-01-01',
+			external_ids: { imdb_id: 'tt1234567' },
+			credits: { cast: [], crew: [] },
+			recommendations: { results: [] },
+			videos: { results: [] },
+			'watch/providers': { results: { DE: { link: 'germany' }, US: { link: 'us' } } }
+		});
+		const fetcher = vi.fn(() => new Promise<Response>(() => {}));
+		vi.stubGlobal('fetch', fetcher);
+		const { getStreamingMediaPage, getMediaPage } = await import('./tmdb.server');
+		const title = await getStreamingMediaPage(123, 'movie', 'DE');
+		expect(title).toMatchObject({
+			item: { title: 'Movie' },
+			streaming: { link: 'germany' },
+			externalRatings: expect.any(Promise)
+		});
+		await vi.waitFor(() => expect(fetcher).toHaveBeenCalledOnce(), { interval: 1 });
+		await vi.advanceTimersByTimeAsync(1_800);
+		expect(await title.externalRatings).toMatchObject({ ratings: [], imdbVotes: null });
+		expect(await getMediaPage(123, 'movie', 'US')).toMatchObject({
+			ratings: [],
+			imdb_votes: null,
+			streaming: { link: 'us' }
+		});
+		expect(fetcher).toHaveBeenCalledOnce();
+	});
+
 	it('aborts stalled OMDb fetches, keeps titles, and releases in-flight rating reads', async () => {
 		environment.OMDB_API_KEY = 'test-omdb-key';
 		movieDetails.mockResolvedValue({
