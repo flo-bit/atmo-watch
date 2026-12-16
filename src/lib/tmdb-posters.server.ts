@@ -12,6 +12,7 @@ const BUDGET_MS = 3_000;
 
 type TmdbPoster = { path: string | null; title: string | null; year: string | null };
 type TmdbTitle = {
+	adult?: boolean;
 	title?: string;
 	name?: string;
 	poster_path?: string | null;
@@ -24,10 +25,12 @@ async function getTmdbTitle(item: MediaSummary, signal: AbortSignal): Promise<Tm
 	try {
 		return await cachePublicData(
 			getPublicDataCache(POSTER_TTL),
-			`tmdb:title-art:v1:${item.creativeWorkType}:${item.tmdbId}`,
+			`tmdb:title-art:v2:${item.creativeWorkType}:${item.tmdbId}`,
 			async () => {
 				try {
 					const title = await getTmdbJson<TmdbTitle>(path, {}, signal);
+					// Adult titles are treated as missing, as on their own pages.
+					if (title.adult) return { path: null, title: null, year: null };
 					return {
 						path: title.poster_path || null,
 						title: title.title || title.name || null,

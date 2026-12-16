@@ -242,7 +242,7 @@ function toCastMember(person: Cast): CastMember {
 function toMainCrew(details: MediaDetailsSource): CrewCredit[] {
 	const people =
 		'release_date' in details
-			? details.credits.crew.filter((credit) => credit.job === 'Director')
+			? details.credits.crew.filter((credit) => credit.job === 'Director' && !credit.adult)
 			: (details.created_by ?? []);
 	const seen = new Set<number>();
 	return people.flatMap((person) => {
@@ -889,6 +889,16 @@ export async function getDetails(
 	return { ...toMediaDetails(details, creativeWorkType), backdrop: artwork.backdrop };
 }
 
+/** True when TMDB no longer offers the title here: unknown, or adult. */
+export async function isMediaMissing(tmdbId: number, creativeWorkType: SupportedCreativeWorkType) {
+	try {
+		await getMediaSource(tmdbId, creativeWorkType, getPublicDataCache(MEDIA_DATA_TTL));
+		return false;
+	} catch (cause) {
+		return cause instanceof TMDBError && cause.http_status_code === 404;
+	}
+}
+
 export async function getMediaHeader(tmdbId: number, creativeWorkType: SupportedCreativeWorkType) {
 	const cache = getPublicDataCache(MEDIA_DATA_TTL);
 	const [details, override] = await Promise.all([
@@ -1032,7 +1042,9 @@ export async function getReviewRecordMetadata(
 
 	if ('release_date' in details) {
 		releaseDate = toRecordDate(details.release_date);
-		const director = details.credits.crew.find((credit) => credit.job === 'Director');
+		const director = details.credits.crew.find(
+			(credit) => credit.job === 'Director' && !credit.adult
+		);
 		const studio = details.production_companies[0];
 		mainCredit = director?.name ?? studio?.name;
 		mainCreditRole = director ? 'director' : studio ? 'studio' : undefined;

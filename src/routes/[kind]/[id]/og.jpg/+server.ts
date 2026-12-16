@@ -6,7 +6,7 @@ import { imageVersion } from '$lib/server/og/cache';
 import { respondWithOgImage } from '$lib/server/og/respond';
 import { IMAGE_PLACEHOLDERS, OG_SIZE, withOgRenderer } from '$lib/server/og/takumi';
 import { loadThumbnail, LOGO_TYPES } from '$lib/server/og/thumbnail';
-import { getMediaOpenGraph } from '$lib/tmdb.server';
+import { getMediaOpenGraph, isMediaMissing } from '$lib/tmdb.server';
 import type { ExternalRating, MediaDetails, MediaLogo } from '$lib/types';
 
 function safeText(value: string) {
@@ -144,6 +144,9 @@ export const GET: RequestHandler = async (event) => {
 		error(404, 'Not found');
 	}
 
+	// Checked before the stored image, which may predate the title going missing.
+	if (await isMediaMissing(tmdbId, creativeWorkType)) error(404, 'Not found');
+
 	// Use trusted media identity, not slugs or arbitrary query strings. The saved
 	// artwork revision and the community score give an edited or newly rated
 	// title a new image; the other scores refresh when the stored image expires.
@@ -159,7 +162,6 @@ export const GET: RequestHandler = async (event) => {
 		popfeed?.score?.toFixed(1) ?? null
 	]);
 	return respondWithOgImage(event, version, 'public, max-age=86400', async () => {
-		// TMDB 404s also end here and serve the static preview.
 		const { item, logo, popfeedScore, ratings } = await getMediaOpenGraph(
 			tmdbId,
 			creativeWorkType,

@@ -53,13 +53,16 @@ describe('fillMissingPosters', () => {
 			vi.fn(async (url: URL) => {
 				if (url.pathname.endsWith('/2001')) return Response.json({ poster_path: null });
 				if (url.pathname.endsWith('/2002')) return Response.json({}, { status: 404 });
+				if (url.pathname.endsWith('/2004'))
+					return Response.json({ adult: true, title: 'Adult', poster_path: '/adult.jpg' });
 				throw new Error('offline');
 			})
 		);
-		const items = [item(2001), item(2002), item(2003)];
+		const items = [item(2001), item(2002), item(2003), item(2004, { title: '' })];
 
 		await expect(fillMissingPosters(items)).resolves.toBeUndefined();
-		expect(items.map((entry) => entry.poster)).toEqual([null, null, null]);
+		expect(items.map((entry) => entry.poster)).toEqual([null, null, null, null]);
+		expect(items[3].title).toBe('');
 	});
 
 	it('does nothing when every title has a poster', async () => {
