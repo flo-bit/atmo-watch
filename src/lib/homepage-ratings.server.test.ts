@@ -270,6 +270,39 @@ describe('homepage Popfeed ratings', () => {
 		expect(fetcher).toHaveBeenCalledOnce();
 	});
 
+	it('treats adult titles as missing and leaves adult people and titles out of other pages', async () => {
+		const details = {
+			...media(123),
+			title: 'Movie',
+			release_date: '2026-01-01',
+			credits: {
+				cast: [
+					{ id: 1, name: 'Shown', adult: false },
+					{ id: 2, name: 'Hidden', adult: true }
+				],
+				crew: []
+			},
+			recommendations: {
+				results: [
+					{ id: 7, title: 'Shown', poster_path: null, adult: false },
+					{ id: 8, title: 'Hidden', poster_path: null, adult: true }
+				]
+			},
+			videos: { results: [] },
+			'watch/providers': { results: {} }
+		};
+		movieDetails.mockImplementation(async () =>
+			movieDetails.mock.calls.length === 1 ? details : { ...details, id: 456, adult: true }
+		);
+		const { getStreamingMediaPage, getDetails } = await import('./tmdb.server');
+		const page = await getStreamingMediaPage(123, 'movie', null);
+		expect(page.cast.map((person) => person.name)).toEqual(['Shown']);
+		expect(page.recommendations.map((item) => item.title)).toEqual(['Shown']);
+		// Rejected on the first read and again from the cache.
+		await expect(getStreamingMediaPage(456, 'movie', null)).rejects.toThrow('Adult');
+		await expect(getDetails(456, 'movie')).rejects.toThrow('Adult');
+	});
+
 	it('isolates same-title reads when the first caller aborts, but shares settled results', async () => {
 		environment.OMDB_API_KEY = 'test-omdb-key';
 		const entries = new Map<string, unknown>();

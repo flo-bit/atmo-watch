@@ -131,6 +131,11 @@ function getClient() {
 	return client;
 }
 
+/** Adult titles and people are treated as missing everywhere, like in search. */
+function adultNotFound() {
+	return new TMDBError('Adult catalog entries are not available', 404);
+}
+
 function getMediaSource(
 	tmdbId: number,
 	creativeWorkType: SupportedCreativeWorkType,
@@ -146,7 +151,10 @@ function getMediaSource(
 			},
 			signal
 		)
-	);
+	).then((details) => {
+		if (details.adult) throw adultNotFound();
+		return details;
+	});
 }
 
 function getTvScheduleSource(
@@ -580,10 +588,10 @@ export async function getStreamingMediaPage(
 			...toMediaDetails(tvDetails ?? details, creativeWorkType),
 			backdrop: artwork.backdrop
 		},
-		recommendations: details.recommendations.results.map((item) =>
-			toMediaSummary(item, creativeWorkType)
-		),
-		cast: details.credits.cast.map(toCastMember),
+		recommendations: details.recommendations.results
+			.filter((item) => !item.adult)
+			.map((item) => toMediaSummary(item, creativeWorkType)),
+		cast: details.credits.cast.filter((person) => !person.adult).map(toCastMember),
 		mainCrew: toMainCrew(details),
 		mainCrewRole: creativeWorkType === 'movie' ? ('director' as const) : ('creator' as const),
 		backdrops: toBackdropGallery(details),
@@ -716,6 +724,7 @@ async function loadHomePage(
 						ratings: omdb.ratings
 					} satisfies MediaFeature;
 				} catch (cause) {
+					if (cause instanceof TMDBError && cause.http_status_code === 404) return null;
 					degraded = true;
 					console.warn(`Could not load top-rated ${creativeWorkType} ${tmdbId} from TMDB`, cause);
 					return null;
@@ -1071,10 +1080,12 @@ export async function getMixSources(picks: readonly MediaIdentity[]) {
 			}
 			sources.push({
 				pick: toMediaSummary(result.value, creativeWorkType),
-				recommendations: result.value.recommendations.results.map((item) => ({
-					...toMediaSummary(item, creativeWorkType),
-					voteCount: item.vote_count
-				}))
+				recommendations: result.value.recommendations.results
+					.filter((item) => !item.adult)
+					.map((item) => ({
+						...toMediaSummary(item, creativeWorkType),
+						voteCount: item.vote_count
+					}))
 			});
 		});
 	}
@@ -1084,11 +1095,12 @@ export async function getMixSources(picks: readonly MediaIdentity[]) {
 
 export function getPersonPage(personId: number) {
 	const cache = getPublicDataCache(MEDIA_DATA_TTL);
-	return cachePublicData(cache, `tmdb:person:v4:${personId}`, async () => {
+	return cachePublicData(cache, `tmdb:person:v5:${personId}`, async () => {
 		const person = await getClient().people.details({
 			person_id: personId,
 			append_to_response: PERSON_APPENDS
 		});
+		if (person.adult) throw adultNotFound();
 
 		return {
 			personDetails: toPersonDetails(person),
@@ -1098,7 +1110,9 @@ export function getPersonPage(personId: number) {
 				...person.combined_credits.crew.filter(
 					(credit) => credit.job === 'Director' || credit.job === 'Creator'
 				)
-			].map(toMediaCredit)
+			]
+				.filter((credit) => !credit.adult)
+				.map(toMediaCredit)
 		};
 	});
 }
