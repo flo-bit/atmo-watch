@@ -889,16 +889,6 @@ export async function getDetails(
 	return { ...toMediaDetails(details, creativeWorkType), backdrop: artwork.backdrop };
 }
 
-/** True when TMDB no longer offers the title here: unknown, or adult. */
-export async function isMediaMissing(tmdbId: number, creativeWorkType: SupportedCreativeWorkType) {
-	try {
-		await getMediaSource(tmdbId, creativeWorkType, getPublicDataCache(MEDIA_DATA_TTL));
-		return false;
-	} catch (cause) {
-		return cause instanceof TMDBError && cause.http_status_code === 404;
-	}
-}
-
 export async function getMediaHeader(tmdbId: number, creativeWorkType: SupportedCreativeWorkType) {
 	const cache = getPublicDataCache(MEDIA_DATA_TTL);
 	const [details, override] = await Promise.all([

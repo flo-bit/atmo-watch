@@ -9,10 +9,7 @@ const { artwork, media, summary, render } = vi.hoisted(() => ({
 }));
 
 vi.mock('$lib/media-curation.server', () => ({ getMediaArtworkOverride: artwork }));
-vi.mock('$lib/tmdb.server', () => ({
-	getMediaOpenGraph: media,
-	isMediaMissing: async () => false
-}));
+vi.mock('$lib/tmdb.server', () => ({ getMediaOpenGraph: media }));
 vi.mock('$lib/reviews.server', () => ({ getMediaRatingSummary: summary }));
 vi.mock('$lib/server/og/takumi', () => ({
 	IMAGE_PLACEHOLDERS: { backdrop: 'backdrop', logo: 'logo', avatar: 'avatar' },
