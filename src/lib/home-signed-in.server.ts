@@ -27,7 +27,7 @@ const REFRESH_DEADLINE_MS = 15_000;
 export const FOLLOWS_FRESH_MS = 10 * 60 * 1000;
 /** Up to 2,500 DIDs each: keep this isolate's share of memory small. */
 const MAX_CACHED_VIEWERS = 100;
-const ACTIVITY_LIMIT = 12;
+const ACTIVITY_LIMIT = 30;
 const FRIEND_REVIEW_LIMIT = 3;
 const WATCHLIST_LIMIT = 8;
 const FOLLOW_COLLECTION = 'app.bsky.graph.follow';
@@ -227,7 +227,7 @@ export async function getFriendActivity(actors: Did[]): Promise<FriendActivity[]
  */
 export async function getFriendReviewsPage(
 	actors: Did[],
-	viewer: Did,
+	viewer: Did | null,
 	{ limit, cursor }: { limit: number; cursor?: string }
 ): Promise<ReviewFeedPage> {
 	if (!actors.length) return { reviews: [], cursor: null };
@@ -317,7 +317,11 @@ export type FriendsHome = {
 };
 
 /** What the people the viewer follows have logged and written. */
-export async function loadFriends(viewer: Did, client: Client | null): Promise<FriendsHome> {
+export async function loadFriends(
+	viewer: Did,
+	client: Client | null,
+	mixed = false
+): Promise<FriendsHome> {
 	if (!client)
 		return { activity: [], reviews: [], moreReviews: false, followsCount: 0, error: true };
 	let error = false;
@@ -331,9 +335,13 @@ export async function loadFriends(viewer: Did, client: Client | null): Promise<F
 	const follows = await getFollowedDids(client, viewer).catch(fail('follows', [] as Did[]));
 	const [activity, reviews] = await Promise.all([
 		getFriendActivity(follows).catch(fail('activity', [] as FriendActivity[])),
-		getFriendReviews(follows, viewer).catch(
-			fail('reviews', { reviews: [] as ReviewCardModel[], more: false })
-		)
+		(mixed
+			? getFriendReviewsPage(follows, viewer, { limit: FRIEND_REVIEWS_PAGE_SIZE }).then((page) => ({
+					reviews: page.reviews,
+					more: !!page.cursor
+				}))
+			: getFriendReviews(follows, viewer)
+		).catch(fail('reviews', { reviews: [] as ReviewCardModel[], more: false }))
 	]);
 	return {
 		activity,

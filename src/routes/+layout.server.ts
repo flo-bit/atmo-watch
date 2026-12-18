@@ -1,3 +1,4 @@
+import { publisher } from '$lib/server/mentions';
 import type { Did } from '@atcute/lexicons';
 import { getCachedActorProfile } from '$lib/profiles.server';
 import { wroteRecently } from '$lib/server/fresh';
@@ -19,6 +20,7 @@ export const load: LayoutServerLoad = async ({ cookies, locals, url }) => {
 	void url.pathname;
 	return {
 		did: locals.did,
+		...(publisher() ? { bluesky: true } : {}),
 		// The same cached lookup as profile pages and the home page's greeting.
 		avatarUrl: locals.did
 			? await timed('avatar', () => getViewerAvatar(locals.did!, wroteRecently(cookies), locals))

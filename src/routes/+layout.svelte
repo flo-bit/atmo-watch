@@ -1,6 +1,7 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { onNavigate } from '$app/navigation';
-	import { navigating } from '$app/state';
+	import { navigating, page } from '$app/state';
 	import './layout.css';
 	import AppMenu from '$lib/components/AppMenu.svelte';
 	import Footer from '$lib/components/Footer.svelte';
@@ -9,11 +10,18 @@
 	import { isRepeatedClick } from '$lib/navigation';
 	import { setViewer } from '$lib/sign-out';
 	import { checkViewer } from '$lib/viewer';
+	import { preferredClientCache } from '$lib/atproto/preferred-client.svelte';
 
 	let { data, children } = $props();
 
 	// Per viewer, in the browser only: posters show quick actions once hydrated.
 	$effect.pre(() => setViewer(data.did ?? null));
+
+	// Background, browser only: links use the default client until this resolves.
+	$effect.pre(() => {
+		const did = data.did ?? null;
+		untrack(() => void preferredClientCache.load(did));
+	});
 
 	// Runs before SvelteKit's own click handler, which skips prevented clicks.
 	function keepLoading(event: MouseEvent) {
@@ -58,6 +66,12 @@
 
 <AppMenu did={data.did} avatarUrl={data.avatarUrl} />
 <LoginDialog />
+{#if data.bluesky && page.state.conversation && page.state.conversation.viewer === data.did}
+	{@const current = page.state.conversation}
+	{#await import('$lib/components/sky/ConversationModal.svelte') then { default: ConversationModal }}
+		{#key current.uri}<ConversationModal {...current} />{/key}
+	{/await}
+{/if}
 {#if data.did}
 	<!-- These actions require a viewer. Load together on sign-in, not on the
 	     first click: each dialog reads its existing open state on mount. -->

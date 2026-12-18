@@ -2,6 +2,7 @@ import { Contrail } from '@atmo-dev/contrail';
 import { getRequestEvent } from '$app/server';
 import { createHandler } from '@atmo-dev/contrail/server';
 import { config } from '$lib/contrail.config';
+import { collection, publisher, withMentions, mentionIndexes } from '../mentions';
 import { lexicons } from '../../../../lexicons/generated';
 import type { Database } from '@atmo-dev/contrail';
 import { resolveAccount } from './identity';
@@ -24,7 +25,7 @@ const instances = new WeakMap<
 function instance(db: D1Database) {
 	let state = instances.get(db);
 	if (!state) {
-		const contrail = new Contrail({ ...config, lexicons });
+		const contrail = new Contrail({ ...withMentions(config, publisher()), lexicons });
 		state = { contrail, handle: createHandler(contrail, { lexicons }), pending: new WeakMap() };
 		instances.set(db, state);
 	}
@@ -55,7 +56,34 @@ export async function ensureInit(db: D1Database): Promise<Contrail> {
 	const request = currentRequest();
 	let init = request && state.pending.get(request.locals);
 	if (!init) {
-		init = state.contrail.init(db).then(() => applyWatchIndexes(db as unknown as Database));
+		init = (async () => {
+			try {
+				await state.contrail.init(db);
+			} catch (cause) {
+				// Contrail pins repository scopes for the lifetime of the projection. Never
+				// rewrite its metadata or accept either publisher after a mismatch. Only
+				// recover from this specific error, not schema or cursor failures.
+				if (
+					!publisher() ||
+					!(cause instanceof Error) ||
+					cause.message !==
+						`Repository scope changed for ${collection}; rebuild the projection database before changing repos`
+				)
+					throw cause;
+				console.error(
+					'Bluesky reviews disabled: publisher differs from the pinned repository scope.'
+				);
+				if (state.contrail.config.collections.mention) {
+					const native = new Contrail({ ...config, lexicons });
+					state.contrail = native;
+					state.handle = createHandler(native, { lexicons });
+				}
+				await state.contrail.init(db);
+			}
+			await applyWatchIndexes(db as unknown as Database);
+			if (state.contrail.config.collections.mention)
+				await db.batch(mentionIndexes.map((sql) => db.prepare(sql)));
+		})();
 		if (request) {
 			state.pending.set(request.locals, init);
 			// Contrail keeps the init promise for its own entry points (ingest,

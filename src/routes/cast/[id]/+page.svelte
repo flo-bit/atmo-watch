@@ -2,6 +2,7 @@
 	import { page } from '$app/state';
 	import type { PageData } from './$types';
 	import Avatar from '$lib/components/Avatar.svelte';
+	import SectionToggle from '$lib/components/SectionToggle.svelte';
 	import Container from '$lib/components/Container.svelte';
 	import DefaultOpenGraphImage from '$lib/components/DefaultOpenGraphImage.svelte';
 	import { PosterGrid } from '@atmo-dev/kit/watch';
@@ -11,6 +12,12 @@
 
 	let { data }: { data: PageData } = $props();
 	let showFullBiography = $state(false);
+	let truncated = $state(false);
+	function measureBiography(el: HTMLElement) {
+		const observer = new ResizeObserver(() => (truncated = el.scrollHeight > el.clientHeight + 1));
+		observer.observe(el);
+		return () => observer.disconnect();
+	}
 	let canonicalUrl = $derived(`${page.url.origin}${page.url.pathname}`);
 	let description = $derived(
 		data.personDetails.biography || `Movies and TV shows featuring ${data.personDetails.name}`
@@ -71,14 +78,11 @@
 		{#if data.personDetails.biography}
 			<section class="mb-8 max-w-2xl">
 				<h2 class="mb-2 text-lg font-semibold">overview</h2>
-				<p class={showFullBiography ? '' : 'line-clamp-4'}>{data.personDetails.biography}</p>
-				{#if !showFullBiography}
-					<button
-						class="mt-1 font-semibold text-accent-400"
-						onclick={() => (showFullBiography = true)}
-					>
-						show more
-					</button>
+				<p {@attach measureBiography} class={showFullBiography ? '' : 'line-clamp-4'}>
+					{data.personDetails.biography}
+				</p>
+				{#if showFullBiography || truncated}
+					<SectionToggle bind:expanded={showFullBiography} section="Biography" />
 				{/if}
 			</section>
 		{/if}

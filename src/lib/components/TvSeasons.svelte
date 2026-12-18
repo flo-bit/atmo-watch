@@ -1,8 +1,7 @@
 <script lang="ts">
 	import { posterUrl, slugify } from '@atmo-dev/kit/watch-data';
 	import { resolve } from '$app/paths';
-	import { Button, Icon } from '@atmo-dev/kit';
-	import { ChevronDown } from '@sketchyicons/svelte';
+	import SectionToggle from './SectionToggle.svelte';
 	import HorizontalScroller from './HorizontalScroller.svelte';
 	import { calendarDayDifference, formatCalendarDate } from '$lib/dates';
 	import type { MediaDetails, TvEpisodeSummary, TvSeasonSummary } from '$lib/types';
@@ -107,17 +106,8 @@
 			{/each}
 		</HorizontalScroller>
 
-		{#if !showAllSeasons && orderedSeasons.length > 10}
-			<Button
-				variant="secondary"
-				size="sm"
-				type="button"
-				onclick={() => (showAllSeasons = true)}
-				class="mt-5 hidden h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 lg:inline-flex dark:border-white/15 dark:bg-white/[0.07] dark:text-white dark:hover:bg-white/[0.12] dark:focus-visible:outline-white/70"
-			>
-				show all seasons
-				<Icon img={ChevronDown} class="size-3.5" />
-			</Button>
+		{#if orderedSeasons.length > 10}
+			<SectionToggle bind:expanded={showAllSeasons} section="Seasons" desktopOnly />
 		{/if}
 	</section>
 {/if}

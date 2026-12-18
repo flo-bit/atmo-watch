@@ -5,14 +5,22 @@ import { cloudflareKV } from '@svelte-atproto/oauth/server/stores/cloudflare';
 import { building } from '$app/environment';
 import { env } from '$env/dynamic/private';
 
+import { publisher } from '$lib/server/mentions';
+import { loginScope } from './login-scopes';
+
+const bluesky = Boolean(publisher());
+export function requestedLoginScope(interact = false) {
+	return loginScope(bluesky && interact);
+}
+
 // To enable signup, add: signupPDS: 'https://your-pds.example/'
 export const atproto = createAtprotoAuth({
 	origin: env.ORIGIN,
 	// Cloudflare runtime secrets are unavailable while SvelteKit analyses the build.
 	cookieSecret: env.COOKIE_SECRET || (building ? 'build-only-cookie-secret' : undefined),
 	clientAssertionKey: env.CLIENT_ASSERTION_KEY,
-	scope:
-		'atproto repo:social.popfeed.feed.review repo:social.popfeed.feed.comment repo:social.popfeed.feed.like repo:social.popfeed.feed.list repo:social.popfeed.feed.listItem repo:watch.atmo.alpha.video repo:social.popfeed.actor.profile blob:*/*',
+	// Metadata declares the maximum; each sign-in supplies its own selection.
+	scope: requestedLoginScope(true),
 	sessions: cloudflareKV('OAUTH_SESSIONS'),
 	states: cloudflareKV('OAUTH_STATES', { ttl: 600 })
 });

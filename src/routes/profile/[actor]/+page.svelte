@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { handleLabel, mediaKey } from '@atmo-dev/kit/watch-data';
 	import { resolve } from '$app/paths';
-	import { Button, UserProfile } from '@atmo-dev/kit';
+	import { Button, Icon, UserProfile } from '@atmo-dev/kit';
+	import { preferredClient } from '$lib/atproto/preferred-client.svelte';
+	import { ExternalLink } from '@sketchyicons/svelte';
 	import Container from '$lib/components/Container.svelte';
 	import DefaultOpenGraphImage from '$lib/components/DefaultOpenGraphImage.svelte';
 	import FavoriteFilms from '$lib/components/FavoriteFilms.svelte';
@@ -11,6 +13,7 @@
 	import { loginDialog } from '$lib/login.svelte';
 	import ProfileCoverPicker from '$lib/components/ProfileCoverPicker.svelte';
 	import type { ProfileFilmSort, ProfileTab } from '$lib/profile';
+	import MixedReviews from '$lib/components/sky/MixedReviews.svelte';
 	import type { ReviewFeedPage } from '$lib/types';
 	import { horizontalWheel } from '$lib/horizontal-wheel';
 	import { cn } from '$lib/utils';
@@ -128,10 +131,11 @@
 {/snippet}
 
 <main class="min-h-dvh bg-base-950 pb-12 text-base-50">
-	<Container class="px-4 sm:pt-8">
+	<Container class="px-4 pt-4 sm:pt-6">
 		<div class="mx-auto max-w-3xl">
-			<div class="relative">
+			<div class="profile-heading relative">
 				<UserProfile
+					socialClient={preferredClient.current}
 					class="not-prose pb-2"
 					metrics={[]}
 					profile={{
@@ -144,6 +148,11 @@
 					}}
 				>
 					{#snippet actions()}
+						<!-- Keep Kit's external link, including its accessible name and navigation. -->
+						<span
+							class="pointer-events-none absolute grid size-9 place-items-center text-base-300"
+							aria-hidden="true"><Icon img={ExternalLink} size={17} /></span
+						>
 						{#if data.isOwnProfile && !data.profile.bannerUrl}
 							<Button size="sm" variant="secondary" onclick={() => (coverOpen = true)}>
 								Add cover
@@ -206,7 +215,7 @@
 			without overflowing: overflow-x-auto also scrolls vertically. -->
 			<nav
 				aria-label="Profile sections"
-				class="-mx-4 mt-8 flex gap-5 overflow-x-auto px-4 text-sm shadow-[inset_0_-1px_0_rgb(255_255_255/0.1)] sm:mx-0 sm:px-0"
+				class="-mx-4 mt-4 flex gap-5 overflow-x-auto px-4 text-sm shadow-[inset_0_-1px_0_rgb(255_255_255/0.1)] sm:mx-0 sm:px-0"
 				{@attach horizontalWheel}
 			>
 				{#each tabs as tab (tab.value)}
@@ -268,13 +277,22 @@
 					<p class="mt-6 text-sm text-red-300">Could not load watched titles.</p>
 				{/if}
 			{:else if data.tab === 'reviews'}
-				{#if reviews.length > 0}
+				{#if data.bluesky}
+					{#key data.profile.did}<MixedReviews
+							viewer={data.did}
+							actor={data.profile.did}
+							native={reviews}
+							more={!!reviewCursor}
+							loadMore={loadMoreReviews}
+							nativeError={!data.reviews || !!loadError}
+						/>{/key}
+				{:else if reviews.length > 0}
 					<div class="mt-6 flex flex-col gap-4 text-sm text-white">
 						{#each reviews as review (review.uri)}
 							<ReviewCard
 								{review}
 								viewerDid={data.did}
-								class="px-0 sm:px-0"
+								class="px-0 sm:px-0 [&_header_a:has(>[role=img])]:hidden"
 								{links}
 								{likes}
 								onsignin={loginDialog.show}
@@ -288,14 +306,13 @@
 					{#if reviewCursor || loadError}
 						<div class="mt-8 flex items-center gap-3">
 							{#if reviewCursor}
-								<button
-									type="button"
+								<Button
+									variant="secondary"
+									size="sm"
+									aria-label="Show more reviews"
 									onclick={loadMoreReviews}
-									disabled={loadingMore}
-									class="inline-flex h-8 items-center rounded-full border border-white/15 bg-white/[0.07] px-3 text-xs font-semibold text-white transition-colors hover:bg-white/[0.12] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70 disabled:cursor-wait disabled:opacity-60"
+									loading={loadingMore}>Show more</Button
 								>
-									{loadingMore ? 'loading…' : 'load more reviews'}
-								</button>
 							{/if}
 							{#if loadError}
 								<span class="text-xs text-red-300" role="status">{loadError}</span>
@@ -361,3 +378,36 @@
 		</div>
 	</Container>
 </main>
+
+<style>
+	.profile-heading :global([data-slot='profile-banner']) {
+		aspect-ratio: 5 / 1;
+		min-height: 6rem;
+	}
+	.profile-heading :global([role='img']) {
+		width: 4rem;
+		height: 4rem;
+		color: var(--base-400);
+		background: var(--base-900);
+	}
+	.profile-heading :global([data-slot='profile-banner'] + div > [role='img']) {
+		margin-top: -2rem;
+	}
+	.profile-heading :global(section > div:has(> h1)) {
+		margin-top: 0.5rem;
+	}
+	.profile-heading :global(h1) {
+		font-size: 1.5rem;
+		line-height: 1.25;
+	}
+	.profile-heading :global(div:has(> a[data-variant])) {
+		position: relative;
+		padding-top: 0.25rem;
+	}
+	.profile-heading :global(a[data-variant]) {
+		width: 2.25rem;
+		height: 2.25rem;
+		padding: 0;
+		font-size: 0;
+	}
+</style>

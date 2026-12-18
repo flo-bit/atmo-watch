@@ -58,6 +58,24 @@ it('shows the pitch, sign-in and import actions, and popular titles', async () =
 	expect(loginDialog.open).toBe(true);
 });
 
+it('expands and collapses the popular grid without affecting review pagination', async () => {
+	await page.viewport(1280, 900);
+	render(HomeSignedOut, {
+		data: {
+			popularThisWeek: Array.from({ length: 6 }, (_, index) => review(index + 1).media),
+			recentReviews: { reviews: [review(7)], cursor: 'next' }
+		}
+	});
+	const more = page.getByRole('button', { name: 'Show more: Popular this week' });
+	await expect.element(more).toHaveAttribute('aria-expanded', 'false');
+	await more.click();
+	const less = page.getByRole('button', { name: 'Show less: Popular this week' });
+	await expect.element(less).toHaveAttribute('aria-expanded', 'true');
+	await less.click();
+	await expect.element(more).toHaveAttribute('aria-expanded', 'false');
+	await expect.element(page.getByRole('button', { name: 'Show more reviews' })).toBeVisible();
+});
+
 it('shows empty states without trending titles or reviews', async () => {
 	render(HomeSignedOut, {
 		data: { popularThisWeek: [], recentReviews: { reviews: [], cursor: null } }

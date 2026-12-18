@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { Button } from '@atmo-dev/kit';
+	import MixedReviews from '$lib/components/sky/MixedReviews.svelte';
 	import Container from '$lib/components/Container.svelte';
 	import { ReviewCard } from '@atmo-dev/kit/watch';
 	import { links, likes } from '$lib/watch-cards';
@@ -67,7 +68,15 @@
 					{/each}
 				</div>
 			{:then first}
-				{#if first.reviews.length > 0}
+				{#if data.bluesky && !first.error && first.followsCount > 0}
+					{#key first}<MixedReviews
+							viewer={data.did}
+							native={[...first.reviews, ...more]}
+							more={!!(cursor === undefined ? first.cursor : cursor)}
+							loadMore={() => loadMore(first)}
+							nativeError={first.error || !!loadError}
+						/>{/key}
+				{:else if first.reviews.length > 0}
 					<div class="mt-8 flex flex-col gap-4 text-sm">
 						{#each [...first.reviews, ...more] as review (review.uri)}
 							<ReviewCard
@@ -86,8 +95,14 @@
 					</div>
 					{#if cursor === undefined ? first.cursor : cursor}
 						<div class="mt-6 flex items-center gap-3 text-xs text-base-400" aria-live="polite">
-							<Button variant="secondary" size="sm" {loading} onclick={() => loadMore(first)}>
-								More reviews
+							<Button
+								variant="secondary"
+								size="sm"
+								{loading}
+								onclick={() => loadMore(first)}
+								aria-label="Show more reviews"
+							>
+								Show more
 							</Button>
 							{#if loadError}<span>{loadError}</span>{/if}
 						</div>

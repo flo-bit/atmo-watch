@@ -4,6 +4,24 @@
 
 @import '@atmo-dev/kit/theme.css';
 
+/* Compact Watch and Bluesky cards share a poster header and full-width body. */
+article.home-review {
+	position: relative;
+	min-height: 18.375rem;
+}
+article.home-review > div:first-child {
+	position: absolute;
+	width: 3rem;
+}
+article.home-review header {
+	padding-left: 3.75rem;
+	min-height: 4.5rem;
+}
+article.home-review header a:first-child {
+	-webkit-line-clamp: 1;
+	line-clamp: 1;
+}
+
 .media-page-backdrop {
 	view-transition-name: media-backdrop;
 }

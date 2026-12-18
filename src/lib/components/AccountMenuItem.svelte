@@ -24,7 +24,7 @@
 		profileHref={resolve('/profile/[actor]', { actor: did })}
 		onsignout={() => void signOut()}
 		class={variant === 'sidebar'
-			? 'size-10 rounded-lg bg-base-950/60 shadow-lg shadow-black/20 backdrop-blur-md md:mt-auto dark:hover:bg-base-950/80 dark:data-[state=open]:bg-base-950/80'
+			? 'size-10 rounded-lg bg-base-950/60 shadow-lg shadow-black/20 backdrop-blur-md dark:hover:bg-base-950/80 dark:data-[state=open]:bg-base-950/80'
 			: 'size-10 justify-self-center rounded-xl dark:hover:bg-white/10 dark:data-[state=open]:bg-white/10'}
 	/>
 {:else}

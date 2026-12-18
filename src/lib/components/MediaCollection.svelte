@@ -4,9 +4,9 @@
 	import { PosterCard, PosterGrid } from '@atmo-dev/kit/watch';
 	import { links } from '$lib/watch-cards';
 	import PosterActions from './PosterActions.svelte';
-	import { Button, Icon, cn } from '@atmo-dev/kit';
+	import { cn } from '@atmo-dev/kit';
 	import { rowImages } from '$lib/row-images';
-	import { ChevronDown } from '@sketchyicons/svelte';
+	import SectionToggle from './SectionToggle.svelte';
 
 	let {
 		title,
@@ -49,18 +49,7 @@
 		</PosterGrid>
 	</div>
 
-	{#if !expanded && items.length > 5}
-		<Button
-			variant="secondary"
-			size="sm"
-			type="button"
-			onclick={() => (expanded = true)}
-			class={cn(
-				'mt-5 hidden h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 lg:inline-flex dark:border-white/15 dark:bg-white/[0.07] dark:text-white dark:hover:bg-white/[0.12] dark:focus-visible:outline-white/70'
-			)}
-		>
-			show more
-			<Icon img={ChevronDown} class="size-3.5" />
-		</Button>
+	{#if items.length > 5}
+		<SectionToggle bind:expanded section={title} desktopOnly />
 	{/if}
 </section>

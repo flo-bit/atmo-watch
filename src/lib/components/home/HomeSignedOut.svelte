@@ -4,6 +4,7 @@
 	import { Button } from '@atmo-dev/kit';
 	import Container from '$lib/components/Container.svelte';
 	import MediaCollection from '$lib/components/MediaCollection.svelte';
+	import HomePosts from '../sky/HomePosts.svelte';
 	import { ReviewCard } from '@atmo-dev/kit/watch';
 	import { links, likes } from '$lib/watch-cards';
 	import PosterActions from '$lib/components/PosterActions.svelte';
@@ -14,6 +15,7 @@
 		data
 	}: {
 		data: {
+			bluesky?: boolean;
 			popularThisWeek?: readonly MediaSummary[];
 			recentReviews: ReviewFeedPage;
 		};
@@ -74,6 +76,7 @@
 			<MediaCollection title="Popular this week" items={popular} class="mt-14 sm:mt-20" />
 		{/if}
 
+		{#if data.bluesky}<HomePosts viewer={null} class="mt-12" />{/if}
 		<section
 			class={`mt-12 text-sm text-white ${popular.length > 0 ? 'border-t border-white/10 pt-8' : ''}`}
 		>
@@ -92,7 +95,13 @@
 
 				{#if cursor}
 					<div class="mt-6 flex items-center gap-3 text-xs text-base-400" aria-live="polite">
-						<Button variant="secondary" size="sm" {loading} onclick={loadMore}>More reviews</Button>
+						<Button
+							variant="secondary"
+							size="sm"
+							{loading}
+							onclick={loadMore}
+							aria-label="Show more reviews">Show more</Button
+						>
 						{#if loadError}<span>{loadError}</span>{/if}
 					</div>
 				{/if}

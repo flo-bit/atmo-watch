@@ -1,4 +1,5 @@
 import type { PageServerLoad } from './$types';
+import { publisher } from '$lib/server/mentions';
 import { getCommunityReviews, getPopularThisWeek } from '$lib/home.server';
 import { loadFriends, loadViewerHome } from '$lib/home-signed-in.server';
 import { wroteRecently } from '$lib/server/fresh';
@@ -20,7 +21,9 @@ export const load: PageServerLoad = async ({ cookies, locals, platform }) => {
 	const friends = locals.did
 		? timed('friends', async () => {
 				await afterThisTask();
-				return loadFriends(locals.did!, locals.client);
+				return publisher()
+					? loadFriends(locals.did!, locals.client, true)
+					: loadFriends(locals.did!, locals.client);
 			})
 		: null;
 

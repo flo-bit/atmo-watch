@@ -2,6 +2,9 @@ import { page } from 'vitest/browser';
 import { afterEach, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 
+vi.mock('$lib/bluesky.remote', () => ({
+	loadPosts: async () => ({ reviews: [], cursor: null, critics: false })
+}));
 vi.mock('$lib/review-interactions.remote', () => ({ likeReview: vi.fn(), unlikeReview: vi.fn() }));
 
 import type { FriendReviewsPage } from '$lib/home-signed-in.server';
@@ -26,9 +29,13 @@ function review(n: number): ReviewCardModel {
 	};
 }
 
-function show(reviews: Promise<FriendReviewsPage> | null, did: string | null = VIEWER) {
+function show(
+	reviews: Promise<FriendReviewsPage> | null,
+	did: string | null = VIEWER,
+	bluesky = false
+) {
 	render(FriendReviews, {
-		data: { did, avatarUrl: undefined, reviews } as never
+		data: { did, avatarUrl: undefined, reviews, bluesky } as never
 	});
 }
 
@@ -55,19 +62,27 @@ it('says so when loading more fails', async () => {
 	await expect.element(page.getByText('Could not load more reviews.')).toBeVisible();
 });
 
-it('has empty, error and signed-out states', async () => {
-	show(Promise.resolve({ reviews: [], cursor: null, followsCount: 3, error: false }));
+it.each([false, true])('has empty, error and signed-out states (Bluesky %s)', async (bluesky) => {
+	show(
+		Promise.resolve({ reviews: [], cursor: null, followsCount: 3, error: false }),
+		VIEWER,
+		bluesky
+	);
 	await expect
 		.element(page.getByText('None of the people you follow have written a review here yet.'))
 		.toBeVisible();
 	document.body.innerHTML = '';
 
-	show(Promise.resolve({ reviews: [], cursor: null, followsCount: 0, error: true }));
+	show(
+		Promise.resolve({ reviews: [], cursor: null, followsCount: 0, error: true }),
+		VIEWER,
+		bluesky
+	);
 	await expect
 		.element(page.getByText('Could not load reviews from the people you follow.'))
 		.toBeVisible();
 	document.body.innerHTML = '';
 
-	show(null, null);
+	show(null, null, bluesky);
 	await expect.element(page.getByRole('button', { name: 'Log in' })).toBeVisible();
 });

@@ -69,7 +69,18 @@ it('offers to log in when signed out, without a profile', async () => {
 	await nav().getByRole('button', { name: 'Log in' }).click();
 	expect(loginDialog.open).toBe(true);
 	expect(nav().getByRole('link', { name: 'Profile' }).elements()).toHaveLength(0);
+	expect(nav().getByRole('link', { name: 'Settings' }).elements()).toHaveLength(0);
 	expect(nav().getByRole('button', { name: 'Account menu' }).elements()).toHaveLength(0);
+});
+
+it.each([390, 1440])('links to settings beside the account at %ipx', async (width) => {
+	await browser.viewport(width, 900);
+	at('/settings', '/settings');
+	render(AppMenu, { did: VIEWER });
+	const settings = browser.getByRole('link', { name: 'Settings' });
+	await expect.element(settings).toHaveAttribute('href', '/settings');
+	await expect.element(settings).toHaveAttribute('aria-current', 'page');
+	await expect.element(browser.getByRole('button', { name: 'Account menu' })).toBeVisible();
 });
 
 it('links to the viewer’s profile, marked current on its tabs', async () => {
@@ -199,7 +210,7 @@ it('fits the profile into the bottom bar on a phone', async () => {
 	render(AppMenu, { did: VIEWER });
 	const bar = nav().element() as HTMLElement;
 	await expect.element(nav().getByRole('button', { name: 'Account menu' })).toBeVisible();
-	expect(getComputedStyle(bar).gridTemplateColumns.split(' ')).toHaveLength(4);
+	expect(getComputedStyle(bar).gridTemplateColumns.split(' ')).toHaveLength(5);
 	for (const item of bar.querySelectorAll<HTMLElement>(':scope > a, :scope > button')) {
 		const box = item.getBoundingClientRect();
 		expect(box.right).toBeLessThanOrEqual(bar.getBoundingClientRect().right);

@@ -4,6 +4,7 @@ import { getMediaCommunity } from '$lib/community.server';
 import { loadMediaFriends } from '$lib/media-friends.server';
 import { getStreamingMediaPage, TMDBError } from '$lib/tmdb.server';
 import { mediaCanonicalPath, parseMediaRouteKind, parseTmdbId } from '@atmo-dev/kit/watch-data';
+import { hasMovieMentions } from '$lib/server/movie-mentions';
 import { wroteRecently } from '$lib/server/fresh';
 import { afterThisTask, timed } from '$lib/server/timing';
 
@@ -39,6 +40,7 @@ export const load: PageServerLoad = async ({
 	cookies,
 	locals,
 	params,
+	platform,
 	request,
 	setHeaders,
 	url
@@ -55,14 +57,17 @@ export const load: PageServerLoad = async ({
 		const mediaPage = await timed('tmdb', () =>
 			getStreamingMediaPage(tmdbId, creativeWorkType, getStreamingRegion(url, request))
 		);
-		const { submittedVideos, ...community } = await timed('community', () =>
-			getMediaCommunity({
-				tmdbId,
-				creativeWorkType,
-				viewerDid: locals.did,
-				fresh: Boolean(locals.did) && wroteRecently(cookies)
-			})
-		);
+		const [{ submittedVideos, ...community }, hasBlueskyPosts] = await Promise.all([
+			timed('community', () =>
+				getMediaCommunity({
+					tmdbId,
+					creativeWorkType,
+					viewerDid: locals.did,
+					fresh: Boolean(locals.did) && wroteRecently(cookies)
+				})
+			),
+			creativeWorkType === 'movie' && hasMovieMentions(platform?.env.DB, tmdbId)
+		]);
 		// Per viewer and not awaited: friends stream in after the rest of the page.
 		// Started only now, and after the response is on its way, so their queries
 		// (over up to 2,500 people) do not hold up the page's own in D1, which runs
@@ -81,6 +86,7 @@ export const load: PageServerLoad = async ({
 			...mediaPage,
 			videos: [...mediaPage.videos, ...submittedVideos],
 			...community,
+			...(hasBlueskyPosts ? { hasBlueskyPosts } : {}),
 			friends,
 			canonicalUrl: new URL(mediaCanonicalPath(mediaPage.item), url.origin).href,
 			today: new Date().toISOString().slice(0, 10)

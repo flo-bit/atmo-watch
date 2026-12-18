@@ -13,6 +13,9 @@
 	},
 	"vars": {
 		"ORIGIN": "https://atmo.watch",
+		"BLUESKY_REVIEWS": "true",
+		"BLUESKY_REVIEW_PUBLISHER": "did:plc:vtoxifxivaabq2pw3x5srqt6",
+		"BLUESKY_CRITIC_LIST": "at://did:plc:vtoxifxivaabq2pw3x5srqt6/app.bsky.graph.list/3n4xluvqiako2",
 		// Preview-image renders, not requests. See DEVELOPMENT.md before raising.
 		"OG_DAILY_GENERATION_LIMIT": "300",
 		"OG_DAILY_SOCIAL_RESERVE": "100",

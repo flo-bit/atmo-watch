@@ -8,8 +8,9 @@
 		toMediaRouteKind
 	} from '@atmo-dev/kit/watch-data';
 	import { resolve } from '$app/paths';
-	import { Modal, Icon } from '@atmo-dev/kit';
-	import { Plus, ChevronDown } from '@sketchyicons/svelte';
+	import { Button, Modal, Icon } from '@atmo-dev/kit';
+	import { Plus } from '@sketchyicons/svelte';
+	import SectionToggle from './SectionToggle.svelte';
 	import { tick, untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { rowImages } from '$lib/row-images';
@@ -30,6 +31,7 @@
 	import { loadMediaListState, type MediaListState } from '$lib/list-write.remote';
 	import { loginDialog } from '$lib/login.svelte';
 	import { mixSearch } from '$lib/mix';
+	import MoviePostsSkeleton from './sky/MoviePostsSkeleton.svelte';
 	import { posterStates } from '$lib/poster-state.svelte';
 	import { videoDialog } from '$lib/video.svelte';
 	import { viewerError } from '$lib/viewer';
@@ -40,6 +42,7 @@
 
 	type ItemPageData = Awaited<ReturnType<typeof getStreamingMediaPage>> & {
 		did: string | null;
+		hasBlueskyPosts?: boolean;
 		reviews: ReviewCardModel[];
 		reviewCursor: string | null;
 		ratingSummary: MediaRatingSummary;
@@ -456,30 +459,25 @@
 					</div>
 
 					{#if reviewCursor}
-						<button
-							type="button"
+						<Button
+							variant="secondary"
+							size="sm"
+							class="mt-5 lg:hidden"
+							loading={reviewsLoading}
 							onclick={loadMoreReviews}
-							disabled={reviewsLoading}
-							class="mt-4 inline-flex h-8 items-center rounded-full border border-white/15 bg-white/[0.07] px-3 text-xs font-semibold text-white transition-colors hover:bg-white/[0.12] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70 disabled:cursor-wait disabled:opacity-60 lg:hidden"
+							aria-label="Show more reviews">Show more</Button
 						>
-							{reviewsLoading ? 'loading…' : 'load more reviews'}
-						</button>
 					{/if}
 
 					{#if (!showAllReviews && writtenReviews.length > 3) || reviewCursor}
-						<button
-							type="button"
+						<Button
+							variant="secondary"
+							size="sm"
+							class="mt-5 hidden lg:inline-flex"
+							loading={reviewsLoading}
 							onclick={revealOrLoadReviews}
-							disabled={reviewsLoading}
-							class="mt-5 hidden h-8 items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.07] px-3 text-xs font-semibold text-white transition-colors hover:bg-white/[0.12] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70 disabled:cursor-wait disabled:opacity-60 lg:inline-flex"
+							aria-label="Show more reviews">Show more</Button
 						>
-							{reviewsLoading
-								? 'loading…'
-								: !showAllReviews && writtenReviews.length > 3
-									? 'see more reviews'
-									: 'load more reviews'}
-							<Icon img={ChevronDown} class="size-3.5" />
-						</button>
 					{/if}
 
 					{#if reviewsError}
@@ -488,28 +486,32 @@
 				</section>
 			{/if}
 
+			{#if data.hasBlueskyPosts}
+				{#await import('./sky/MoviePosts.svelte')}
+					<MoviePostsSkeleton />
+				{:then { default: MoviePosts }}
+					{#key data.item.tmdbId}<MoviePosts movieId={data.item.tmdbId} viewer={data.did} />{/key}
+				{/await}
+			{/if}
 			<section class="mt-10 border-t border-white/10 pt-6 text-sm text-white">
 				<div class="flex items-center justify-between gap-4">
 					<h2 class="text-lg font-semibold tracking-tight">Videos</h2>
-					<button
-						type="button"
-						onclick={startVideoSubmission}
-						class="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.07] px-3 text-xs font-semibold text-white transition-colors hover:bg-white/[0.12] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70"
-					>
+					<Button variant="secondary" size="sm" onclick={startVideoSubmission}>
 						<Icon img={Plus} class="size-3.5" strokeWidth={1.8} aria-hidden="true" />
-						submit video
-					</button>
+						Submit video
+					</Button>
 				</div>
 				{#if data.videos.length > 0}
 					<VideoGallery videos={data.videos.slice(0, 3)} title={data.item.title} />
 					{#if data.videos.length > 3}
-						<a
+						<Button
 							href={videosPageUrl}
 							rel="nofollow"
-							class="mt-5 inline-flex h-8 items-center rounded-full border border-white/15 bg-white/[0.07] px-3 text-xs font-semibold text-white transition-colors hover:bg-white/[0.12] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70"
+							variant="secondary"
+							size="sm"
+							class="mt-5"
+							aria-label="Show more videos">Show more</Button
 						>
-							see more
-						</a>
 					{/if}
 				{:else}
 					<p class="mt-4 text-sm text-base-400">No videos have been added yet.</p>
@@ -526,7 +528,7 @@
 							rel="nofollow"
 							class="text-xs font-semibold text-accent-400 hover:text-accent-300"
 						>
-							mix with other titles
+							Mix with other titles
 						</a>
 						<!-- eslint-enable svelte/no-navigation-without-resolve -->
 					</div>
@@ -553,15 +555,12 @@
 						</PosterGrid>
 					</div>
 
-					{#if !showAllRecommendations && data.recommendations.length > 5}
-						<button
-							type="button"
-							onclick={() => (showAllRecommendations = true)}
-							class="mt-5 hidden h-8 items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.07] px-3 text-xs font-semibold text-white transition-colors hover:bg-white/[0.12] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70 lg:inline-flex"
-						>
-							view more
-							<Icon img={ChevronDown} class="size-3.5" />
-						</button>
+					{#if data.recommendations.length > 5}
+						<SectionToggle
+							bind:expanded={showAllRecommendations}
+							section="Similar titles"
+							desktopOnly
+						/>
 					{/if}
 				</section>
 			{/if}
@@ -595,15 +594,8 @@
 						{/each}
 					</HorizontalScroller>
 
-					{#if !showAllCast && data.cast.length > 5}
-						<button
-							type="button"
-							onclick={() => (showAllCast = true)}
-							class="mt-5 hidden h-8 items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.07] px-3 text-xs font-semibold text-white transition-colors hover:bg-white/[0.12] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70 lg:inline-flex"
-						>
-							show more
-							<Icon img={ChevronDown} class="size-3.5" />
-						</button>
+					{#if data.cast.length > 5}
+						<SectionToggle bind:expanded={showAllCast} section="Cast" desktopOnly />
 					{/if}
 				</section>
 			{/if}

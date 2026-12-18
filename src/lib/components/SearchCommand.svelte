@@ -29,40 +29,43 @@
 	import { navigating } from '$app/state';
 	import { resolve } from '$app/paths';
 	import { Command } from 'bits-ui';
-	import { Button, Icon } from '@atmo-dev/kit';
-	import { Search, LoaderCircle, Star } from '@sketchyicons/svelte';
-	import { loginDialog } from '$lib/login.svelte';
-	import { reviewDialog } from '$lib/review.svelte';
+	import { Icon } from '@atmo-dev/kit';
+	import { Search, LoaderCircle } from '@sketchyicons/svelte';
 	import { cn } from '$lib/utils';
+	import type { Snippet } from 'svelte';
 
+	// `did` is still passed by existing pickers but no longer used.
+	// eslint-disable-next-line svelte/no-unused-props
 	let {
-		did,
 		autofocus = true,
 		class: className,
 		placeholder = 'Search movies and TV shows…',
 		inline = false,
+		dialog = false,
 		initialQuery = '',
 		mediaTypes,
 		onSelect,
 		onNavigate,
-		onReview = (item: MediaSummary) => reviewDialog.show(item),
-		onLoginRequired = () => loginDialog.show()
+		end
 	}: {
-		did: string | null;
+		/** Unused; still accepted from existing pickers. */
+		did?: string | null;
 		autofocus?: boolean;
 		class?: string;
 		placeholder?: string;
 		/** Show results below the field in the page flow instead of as a floating dropdown. */
 		inline?: boolean;
+		/** Fill a dialog: no surface of its own, results scroll in the remaining height. */
+		dialog?: boolean;
 		/** Text the field starts with. */
 		initialQuery?: string;
 		/** Only offer these kinds of titles. */
 		mediaTypes?: MediaSummary['creativeWorkType'][];
-		/** Pick a title instead of opening its page; hides the review shortcut. */
+		/** Pick a title instead of opening its page. */
 		onSelect?: (item: MediaSummary) => void;
 		onNavigate?: () => void;
-		onReview?: (item: MediaSummary) => void;
-		onLoginRequired?: () => void;
+		/** Shown at the end of the field, after the loading spinner. */
+		end?: Snippet;
 	} = $props();
 
 	// svelte-ignore state_referenced_locally
@@ -73,17 +76,18 @@
 	let searchError = $state('');
 	let resultsOpen = $state(false);
 	let rootElement = $state<HTMLElement | null>(null);
+	let inputElement = $state<HTMLInputElement | null>(null);
 	let resultsPlacement = $state<'above' | 'below'>('below');
 	let resultsMaxHeight = $state(384);
 
-	function reviewItem(item: MediaSummary) {
-		resultsOpen = false;
-		if (!did) {
-			onLoginRequired();
-			return;
-		}
+	function details(item: MediaSummary) {
+		const kind = item.creativeWorkType === 'tv_show' ? 'TV series' : 'Movie';
+		return item.year ? `${item.year} · ${kind}` : kind;
+	}
 
-		onReview(item);
+	// Scrolling results on a phone should reveal them, not leave half behind the keyboard.
+	function dismissKeyboard() {
+		if (document.activeElement === inputElement) inputElement?.blur();
 	}
 
 	function selectItem(item: MediaSummary) {
@@ -157,6 +161,7 @@
 	}
 
 	function handleFocusOut(event: FocusEvent) {
+		if (dialog) return;
 		const root = event.currentTarget as HTMLElement;
 		const next = event.relatedTarget;
 
@@ -209,7 +214,7 @@
 	}
 
 	$effect(() => {
-		if (inline || !resultsOpen || query.trim().length < 2 || !rootElement) return;
+		if (inline || dialog || !resultsOpen || query.trim().length < 2 || !rootElement) return;
 
 		const frame = window.requestAnimationFrame(updateResultsPlacement);
 		const viewport = window.visualViewport;
@@ -258,15 +263,18 @@
 	loop={true}
 	label="Search movies and TV shows"
 	class={cn(
-		'relative z-50 rounded-2xl border border-white/10 bg-black/40 shadow-2xl shadow-black/40 backdrop-blur-xl transition-colors focus-within:border-accent-500/50',
+		dialog
+			? 'flex min-h-0 flex-1 flex-col'
+			: 'relative z-50 rounded-2xl border border-white/10 bg-black/40 shadow-2xl shadow-black/40 backdrop-blur-xl transition-colors focus-within:border-accent-500/50',
 		className
 	)}
 >
-	<div class="flex h-16 items-center gap-3 px-4">
+	<div class={cn('flex shrink-0 items-center gap-3 px-4', dialog ? 'h-14' : 'h-16')}>
 		<Icon img={Search} class="size-5 shrink-0 text-base-400" />
 
 		<Command.Input
 			bind:value={query}
+			bind:ref={inputElement}
 			{autofocus}
 			data-autofocus={autofocus || undefined}
 			autocomplete="off"
@@ -282,19 +290,24 @@
 				label="Searching"
 			/>
 		{/if}
+		{@render end?.()}
 	</div>
 
 	{#if resultsOpen && query.trim().length >= 2}
 		<Command.List
+			ontouchmove={dialog ? dismissKeyboard : undefined}
 			class={cn(
 				'overflow-y-auto p-2',
-				inline
-					? 'max-h-[min(24rem,50dvh)] border-t border-white/10'
-					: 'absolute right-0 left-0 z-50 rounded-2xl border border-white/10 bg-base-950/95 shadow-2xl shadow-black/50 backdrop-blur-xl',
+				dialog
+					? 'min-h-0 flex-1 overscroll-contain border-t border-white/10'
+					: inline
+						? 'max-h-[min(24rem,50dvh)] border-t border-white/10'
+						: 'absolute right-0 left-0 z-50 rounded-2xl border border-white/10 bg-base-950/95 shadow-2xl shadow-black/50 backdrop-blur-xl',
 				!inline &&
+					!dialog &&
 					(resultsPlacement === 'above' ? 'bottom-[calc(100%+0.5rem)]' : 'top-[calc(100%+0.5rem)]')
 			)}
-			style={inline ? undefined : `max-height: ${resultsMaxHeight}px`}
+			style={inline || dialog ? undefined : `max-height: ${resultsMaxHeight}px`}
 		>
 			<Command.Viewport>
 				{#if searching}
@@ -325,7 +338,7 @@
 								>
 									<div
 										{@attach index === 0 ? warmFirst : undefined}
-										class="h-18 w-12 shrink-0 overflow-hidden rounded-md border border-white/10 bg-base-900"
+										class="h-15 w-10 shrink-0 overflow-hidden rounded-md border border-white/10 bg-base-900"
 									>
 										{#if item.poster}
 											<img
@@ -336,25 +349,10 @@
 										{/if}
 									</div>
 
-									<div class="min-w-0 flex-1 truncate text-base font-semibold text-white">
-										{item.title}
+									<div class="min-w-0 flex-1">
+										<div class="truncate text-base font-semibold text-white">{item.title}</div>
+										<div class="mt-0.5 text-sm text-base-400">{details(item)}</div>
 									</div>
-
-									{#if !onSelect}
-										<Button
-											variant="secondary"
-											size="sm"
-											type="button"
-											onclick={(event) => {
-												event.stopPropagation();
-												reviewItem(item);
-											}}
-											class="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 dark:border-white/15 dark:bg-white/10 dark:text-white dark:hover:bg-white/15 dark:focus-visible:outline-white/70"
-										>
-											<Icon img={Star} class="size-3.5" />
-											review
-										</Button>
-									{/if}
 								</Command.Item>
 							{/each}
 						</Command.GroupItems>

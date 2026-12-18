@@ -36,7 +36,8 @@ it('dismisses the results on selection before the keyboard resizes the viewport'
 	navigation.goto.mockReturnValueOnce(pending.promise);
 	const onNavigate = vi.fn();
 	render(SearchCommand, { did: null, onNavigate });
-	await input().fill('Fight');
+	// Stay below the data-preload threshold so a slow click cannot consume the shared hint budget.
+	await input().fill('Fig');
 	const result = page.getByRole('option');
 	await result.click();
 	try {
@@ -82,4 +83,33 @@ it('warms only the first of several partial matches and still navigates on faile
 	await userEvent.keyboard('{Enter}');
 	expect(navigation.goto).toHaveBeenCalledWith(url);
 	expect(navigation.preloadCode).toHaveBeenCalledOnce();
+});
+
+it('shows year and kind under each title without a per-row review button', async () => {
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async () =>
+			Response.json([
+				{ ...movie, title: 'Dune', tmdbId: 438631, year: '2021' },
+				{ ...movie, creativeWorkType: 'tv_show', title: 'Dune: Prophecy', tmdbId: 90228 }
+			])
+		)
+	);
+	render(SearchCommand, { dialog: true });
+	await input().fill('Dune');
+	await expect.element(page.getByRole('option', { name: /Dune 2021 · Movie/ })).toBeVisible();
+	await expect
+		.element(page.getByRole('option', { name: /Dune: Prophecy TV series/ }))
+		.toBeVisible();
+	expect(page.getByRole('button', { name: /review/i }).elements()).toHaveLength(0);
+});
+
+it('keeps dialog results in the same surface as the field and open after focus leaves', async () => {
+	render(SearchCommand, { dialog: true });
+	await input().fill('Fight');
+	const list = page.getByRole('listbox');
+	await expect.element(list).toBeVisible();
+	expect(getComputedStyle(list.element()).position).not.toBe('absolute');
+	(document.activeElement as HTMLElement | null)?.blur();
+	await expect.element(page.getByRole('option')).toBeVisible();
 });

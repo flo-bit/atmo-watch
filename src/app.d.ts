@@ -13,7 +13,9 @@ declare global {
 			did: Did | null;
 		}
 		// interface PageData {}
-		// interface PageState {}
+		interface PageState {
+			conversation?: { uri: string; viewer: string | null };
+		}
 		interface Platform {
 			env: {
 				DB: D1Database;

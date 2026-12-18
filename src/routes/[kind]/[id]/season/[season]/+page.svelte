@@ -2,7 +2,7 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import type { ResolvedPathname } from '$app/types';
-	import { Icon } from '@atmo-dev/kit';
+	import { Button, Icon } from '@atmo-dev/kit';
 	import { Clapperboard, ImagePlus } from '@sketchyicons/svelte';
 	import Container from '$lib/components/Container.svelte';
 	import DefaultOpenGraphImage from '$lib/components/DefaultOpenGraphImage.svelte';
@@ -236,12 +236,13 @@
 					title={`${data.show.title} ${data.season.name}`}
 				/>
 				{#if data.submittedVideos.length > 3}
-					<a
+					<Button
 						href={videosUrl}
-						class="mt-5 inline-flex h-8 items-center rounded-full border border-white/15 bg-white/[0.07] px-3 text-xs font-semibold text-white transition-colors hover:bg-white/[0.12] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70"
+						variant="secondary"
+						size="sm"
+						class="mt-5"
+						aria-label="Show more videos">Show more</Button
 					>
-						see more
-					</a>
 				{/if}
 			</section>
 		{/if}

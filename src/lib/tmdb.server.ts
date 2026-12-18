@@ -782,7 +782,7 @@ export function searchMedia(query: string): Promise<MediaSummary[]> {
 
 	return cachePublicData(
 		cache,
-		`tmdb:search:${normalizedQuery.toLocaleLowerCase('en-US')}`,
+		`tmdb:search:v2:${normalizedQuery.toLocaleLowerCase('en-US')}`,
 		async () => {
 			const response = await getClient().search.multi({
 				query: normalizedQuery,
@@ -793,7 +793,13 @@ export function searchMedia(query: string): Promise<MediaSummary[]> {
 			return response.results
 				.flatMap((result) => {
 					if (result.media_type !== 'movie' && result.media_type !== 'tv') return [];
-					return [toMediaSummary(result, fromTmdbMediaType(result.media_type))];
+					const date = 'release_date' in result ? result.release_date : result.first_air_date;
+					return [
+						{
+							...toMediaSummary(result, fromTmdbMediaType(result.media_type)),
+							year: date?.slice(0, 4) || null
+						}
+					];
 				})
 				.filter((item) => item.poster)
 				.slice(0, 12);

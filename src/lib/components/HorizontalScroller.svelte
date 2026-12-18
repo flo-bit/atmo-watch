@@ -5,10 +5,12 @@
 
 	let {
 		children,
+		row = $bindable(),
 		class: className,
 		label
 	}: {
 		children: Snippet;
+		row?: HTMLDivElement;
 		class?: string;
 		label?: string;
 	} = $props();
@@ -21,6 +23,7 @@ such as a poster's hidden quick actions; the page should get those wheel gesture
 		'flex snap-x snap-mandatory [scrollbar-width:none] overflow-x-auto overflow-y-hidden overscroll-x-contain [&::-webkit-scrollbar]:hidden',
 		className
 	)}
+	bind:this={row}
 	aria-label={label}
 	data-sveltekit-preload-data="off"
 	{@attach horizontalWheel}

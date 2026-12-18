@@ -7,8 +7,7 @@
 		toMediaRouteKind
 	} from '@atmo-dev/kit/watch-data';
 	import { resolve } from '$app/paths';
-	import { Button, Icon } from '@atmo-dev/kit';
-	import { ChevronRight } from '@sketchyicons/svelte';
+	import { Button } from '@atmo-dev/kit';
 	import Container from '$lib/components/Container.svelte';
 	import HorizontalScroller from '$lib/components/HorizontalScroller.svelte';
 	import MediaCollection from '$lib/components/MediaCollection.svelte';
@@ -18,7 +17,11 @@
 	import { loginDialog } from '$lib/login.svelte';
 	import type { FriendsHome, loadViewerHome } from '$lib/home-signed-in.server';
 	import type { ReviewFeedPage } from '$lib/types';
+	import MixedReviews from '../sky/MixedReviews.svelte';
+	import HomePosts from '../sky/HomePosts.svelte';
 	import FriendActivityCard from './FriendActivityCard.svelte';
+	import FriendsRow from './FriendsRow.svelte';
+	import ReviewArrows from '../ReviewArrows.svelte';
 	import PosterActions from '$lib/components/PosterActions.svelte';
 
 	let {
@@ -26,6 +29,7 @@
 	}: {
 		data: {
 			did: string | null;
+			bluesky?: boolean;
 			popularThisWeek?: readonly MediaSummary[];
 			recentReviews: ReviewFeedPage;
 			viewer: Awaited<ReturnType<typeof loadViewerHome>> | null;
@@ -34,12 +38,19 @@
 	} = $props();
 
 	const activityImages = rowImages();
+	let activityRow = $state<HTMLDivElement>();
+	const activityWidth =
+		'w-28 shrink-0 snap-start sm:w-[calc((100%-3rem)/4)] lg:w-[calc((100%-5rem)/6)]';
 	const watchlistImages = rowImages();
 	let viewer = $derived(data.viewer);
 	let watchlist = $derived(viewer?.watchlist ?? []);
 	let popular = $derived(data.popularThisWeek ?? []);
 	let friendReviewUris = $state(new Set<string>());
+	function setVisibleFriends(uris: string[]) {
+		friendReviewUris = new Set(uris);
+	}
 	$effect(() => {
+		if (data.bluesky) return;
 		let current = true;
 		void data.friends?.then((friends) => {
 			if (current) friendReviewUris = new Set(friends.reviews.map((review) => review.uri));
@@ -103,33 +114,42 @@
 
 			{#await data.friends}
 				<div aria-busy="true" aria-label="Loading what your friends watched" class="mt-8">
-					<div class="h-5 w-40 animate-pulse rounded bg-base-900"></div>
-					<div class="mt-4 grid grid-cols-3 gap-3 sm:grid-cols-4 sm:gap-4 lg:grid-cols-6">
+					<div class="flex h-8 items-center"><div class="h-5 w-40 rounded bg-base-900"></div></div>
+					<div class="mt-4 flex gap-3 overflow-hidden pb-1 sm:gap-4 sm:pb-0">
 						{#each [0, 1, 2, 3, 4, 5] as index (index)}
-							<div
-								class={[
-									'aspect-2/3 animate-pulse rounded-md bg-base-900',
-									index >= 3 && 'hidden sm:block',
-									index >= 4 && 'sm:hidden lg:block'
-								]}
-							></div>
+							<div class={activityWidth}>
+								<div class="aspect-2/3 rounded-md bg-base-900"></div>
+								<div class="mt-2 h-5 w-3/4 rounded bg-base-900"></div>
+							</div>
 						{/each}
 					</div>
 				</div>
+				{#if data.bluesky}<FriendsRow viewer={data.did} reviews={[]} more={false} loading />{/if}
 			{:then friends}
-				{#if friends && (friends.activity.length > 0 || friends.reviews.length > 0)}
+				{#snippet onboarding()}
+					<p class="mt-2 text-sm text-base-400">
+						{friends?.followsCount
+							? 'None of the people you follow log films here yet.'
+							: 'Follow people with your Atmosphere account to see what they watch.'}
+						{#if viewer && !viewer.hasLogged}<a href={resolve('/import')} class={linkClass}
+								>Import from Letterboxd</a
+							>{/if}
+					</p>
+				{/snippet}
+				{#if friends && (friends.activity.length > 0 || friends.reviews.length > 0 || (data.bluesky && !friends.error && friends.followsCount > 0))}
 					{#if friends.activity.length > 0}
 						<section aria-labelledby="friends-activity" class="mt-8">
-							<h2 id="friends-activity" class={headingClass}>New from friends</h2>
+							<div class="flex min-h-8 items-center justify-between">
+								<h2 id="friends-activity" class={headingClass}>New from friends</h2>
+								<ReviewArrows row={activityRow} label="activity from friends" />
+							</div>
 							<HorizontalScroller
-								class="mt-4 gap-3 pb-1 sm:grid sm:grid-cols-4 sm:gap-4 sm:overflow-visible sm:pb-0 lg:grid-cols-6"
+								bind:row={activityRow}
+								class="mt-4 gap-3 pb-1 sm:gap-4 sm:pb-0"
 								label="New from friends"
 							>
 								{#each friends.activity as entry, index (entry.uri)}
-									<div
-										class="w-28 shrink-0 snap-start sm:w-auto sm:min-w-0"
-										{@attach activityImages.observe(index)}
-									>
+									<div class={activityWidth} {@attach activityImages.observe(index)}>
 										<FriendActivityCard {entry} showImages={activityImages.ready(index)} />
 									</div>
 								{/each}
@@ -137,52 +157,24 @@
 						</section>
 					{/if}
 
-					{#if friends.reviews.length > 0}
-						<section
-							aria-labelledby="friends-reviews"
-							class={friends.activity.length > 0 ? `mt-12 ${sectionClass}` : 'mt-8'}
-						>
-							<h2 id="friends-reviews" class={headingClass}>Reviews from friends</h2>
-							<div class="mt-4 flex flex-col gap-4 text-sm">
-								{#each friends.reviews as review (review.uri)}
-									<ReviewCard
-										{review}
-										viewerDid={data.did}
-										class="px-0 sm:px-0"
-										{links}
-										{likes}
-										onsignin={loginDialog.show}
-									>
-										{#snippet posterActions(poster, media)}
-											<PosterActions item={media} variant="more">{@render poster()}</PosterActions>
-										{/snippet}
-									</ReviewCard>
-								{/each}
-							</div>
-							{#if friends.moreReviews}
-								<a
-									href={resolve('/friends/reviews')}
-									class="mt-5 inline-flex h-8 items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.07] px-3 text-xs font-semibold text-white transition-colors hover:bg-white/[0.12] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70"
-								>
-									show more
-									<Icon img={ChevronRight} class="size-3.5" />
-								</a>
-							{/if}
-						</section>
+					{#if data.bluesky}
+						<MixedReviews
+							home
+							viewer={data.did}
+							onVisibleReviews={setVisibleFriends}
+							native={friends.reviews}
+							more={friends.moreReviews}
+							empty={friends.activity.length ? undefined : onboarding}
+						/>
+					{:else if friends.reviews.length > 0}
+						<FriendsRow viewer={data.did} reviews={friends.reviews} more={friends.moreReviews} />
 					{/if}
 				{:else if friends?.error}
 					<p class="mt-2 text-sm text-base-400" role="status">
 						Could not load what the people you follow watched.
 					</p>
 				{:else}
-					<p class="mt-2 text-sm text-base-400">
-						{friends?.followsCount
-							? 'None of the people you follow log films here yet.'
-							: 'Follow people with your Atmosphere account to see what they watch.'}
-						{#if viewer && !viewer.hasLogged}
-							<a href={resolve('/import')} class={linkClass}>Import from Letterboxd</a>
-						{/if}
-					</p>
+					{@render onboarding()}
 				{/if}
 			{/await}
 		</div>
@@ -231,6 +223,7 @@
 			<MediaCollection title="Popular this week" items={popular} class={sectionClass} />
 		{/if}
 
+		{#if data.bluesky}{#key data.did}<HomePosts viewer={data.did} />{/key}{/if}
 		{#if communityReviews.length > 0}
 			<section aria-labelledby="recent-reviews" class={`text-sm ${sectionClass}`}>
 				<h2 id="recent-reviews" class={headingClass}>Recent reviews</h2>
@@ -252,7 +245,13 @@
 				</div>
 				{#if cursor}
 					<div class="mt-6 flex items-center gap-3 text-xs text-base-400" aria-live="polite">
-						<Button variant="secondary" size="sm" {loading} onclick={loadMore}>More reviews</Button>
+						<Button
+							variant="secondary"
+							size="sm"
+							{loading}
+							onclick={loadMore}
+							aria-label="Show more reviews">Show more</Button
+						>
 						{#if loadError}<span>{loadError}</span>{/if}
 					</div>
 				{/if}

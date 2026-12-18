@@ -222,7 +222,7 @@ describe('getFriendActivity', () => {
 		});
 		expect(mocks.contrailGet.mock.calls[0]).toEqual([
 			'watch.atmo.review.listActivity',
-			{ params: { actors: ['did:plc:a'], limit: 12 } }
+			{ params: { actors: ['did:plc:a'], limit: 30 } }
 		]);
 	});
 
