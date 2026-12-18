@@ -1,9 +1,9 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
-import { Camera } from '@sketchyicons/svelte/icons/camera';
+import { Clapperboard } from '@sketchyicons/svelte/icons/clapperboard';
 import sharp from 'sharp';
 
-// Sketchyicons camera, with Watch's fuchsia accent and a legible white drawing.
+// Sketchyicons clapperboard, with Watch's fuchsia accent and a legible white drawing.
 const background = '#c800de';
 const foreground = '#ffffff';
 const defaultOutput = new URL('../static/', import.meta.url);
@@ -15,7 +15,7 @@ function escapeAttribute(value) {
 function svg({ rounded = false, maskable = false } = {}) {
 	const size = maskable ? 36 : 44;
 	const inset = (64 - size) / 2;
-	const paths = Camera.map(
+	const paths = Clapperboard.map(
 		([tag, attributes]) =>
 			`<${tag} ${Object.entries(attributes)
 				.map(([name, value]) => `${name}="${escapeAttribute(value)}"`)
@@ -85,5 +85,5 @@ export async function generateFavicons(output = defaultOutput) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
 	await generateFavicons();
-	console.log('Generated camera favicon, Apple touch and web-app icons in static/.');
+	console.log('Generated clapperboard favicon, Apple touch and web-app icons in static/.');
 }

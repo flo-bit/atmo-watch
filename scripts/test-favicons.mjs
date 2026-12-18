@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { Camera } from '@sketchyicons/svelte/icons/camera';
+import { Clapperboard } from '@sketchyicons/svelte/icons/clapperboard';
 import sharp from 'sharp';
 import { generateFavicons } from './generate-favicons.mjs';
 
@@ -30,7 +30,7 @@ test('generated assets are deterministic and committed copies are current', asyn
 
 test('SVG uses the exact logo geometry and accent color', async () => {
 	const source = (await read('favicon.svg')).toString();
-	for (const [, attributes] of Camera) assert.ok(source.includes(attributes.d));
+	for (const [, attributes] of Clapperboard) assert.ok(source.includes(attributes.d));
 	assert.ok(source.includes('fill="#c800de"'));
 	assert.ok(source.includes('stroke="#ffffff"'));
 });
