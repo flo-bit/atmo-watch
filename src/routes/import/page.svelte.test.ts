@@ -54,10 +54,14 @@ async function pickFixture() {
 
 it('only resumes the original plan on confirmation and stops after unmount during a 429', async () => {
 	const key = `atmo-watch:letterboxd-import:${data.did}`;
-	const items = Array.from({ length: 26 }, (_, tmdbId) => ({ kind: 'watched', tmdbId }));
+	const items = Array.from({ length: 26 }, (_, tmdbId) => ({
+		kind: 'watched',
+		tmdbId,
+		source: `watched:${tmdbId}`
+	}));
 	localStorage.setItem(
 		key,
-		JSON.stringify({ did: data.did, items, done: 0, written: 0, failed: 0, lists: 0 })
+		JSON.stringify({ id: 'one', did: data.did, items, done: 0, written: 0, failed: 0, lists: 0 })
 	);
 	mocks.batch
 		.mockResolvedValueOnce({ ok: true, written: 25, updated: 0, failed: 0 })
@@ -73,6 +77,28 @@ it('only resumes the original plan on confirmation and stops after unmount durin
 	expect(mocks.batch).toHaveBeenLastCalledWith({ expectedDid: data.did, items: items.slice(25) });
 	expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ done: 25 });
 	await expect.element(page.getByRole('button', { name: 'Continue' })).not.toBeInTheDocument();
+});
+
+it('does not erase a newer same-account checkpoint while an older batch is in flight', async () => {
+	const key = `atmo-watch:letterboxd-import:${data.did}`;
+	const job = {
+		id: 'old',
+		did: data.did,
+		items: [{ kind: 'watched', source: 'watched:one' }],
+		done: 0,
+		written: 0,
+		failed: 0,
+		lists: 0
+	};
+	localStorage.setItem(key, JSON.stringify(job));
+	mocks.batch.mockImplementationOnce(async () => {
+		localStorage.setItem(key, JSON.stringify({ ...job, id: 'other' }));
+		return { ok: true, written: 1, updated: 0, failed: 0 };
+	});
+	render(ImportPage, { data });
+	await page.getByRole('button', { name: 'Continue' }).click();
+	await vi.waitFor(() => expect(mocks.batch).toHaveBeenCalledOnce());
+	expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ id: 'other' });
 });
 
 it('asks signed-out visitors to log in', async () => {
@@ -229,6 +255,7 @@ it('says how many earlier matches a re-run corrects and which changed ones it le
 		importedRecords: [
 			{
 				verified: true,
+				source: 'watched:1Zk8',
 				rkey: watched,
 				uri: `at://did:plc:viewer/social.popfeed.feed.listItem/${watched}`,
 				slot: 'watched',

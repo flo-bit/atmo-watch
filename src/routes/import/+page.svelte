@@ -39,7 +39,7 @@
 	let { data }: { data: PageData } = $props();
 
 	type Totals = { written: number; updated?: number; failed: number; lists: number };
-	type Job = Totals & { did: string; items: ImportItem[]; done: number };
+	type Job = Totals & { id: string; did: string; items: ImportItem[]; done: number };
 	type Loaded = {
 		parsed: LetterboxdExport;
 		films: LetterboxdFilm[];
@@ -135,7 +135,7 @@
 		mounted = true;
 		// Old jobs and choices have no trustworthy destination binding. Start from a fresh preview.
 		const job = readJson<Job>(JOB_KEY);
-		if (job && job.did === expectedDid && job.done < job.items.length) pending = job;
+		if (job?.id && job.did === expectedDid && job.done < job.items.length) pending = job;
 		skipped = readJson<string[]>(SKIP_KEY) ?? [];
 		const timer = setInterval(() => (now = Date.now()), 1000);
 		return () => {
@@ -283,20 +283,43 @@
 		return STEP_LABELS[item.kind];
 	}
 
-	async function run(job: Job) {
+	function changedJob() {
+		pending = null;
+		step = { name: 'pick' };
+		problem = { message: 'Another tab changed this import. Reload before continuing.' };
+	}
+
+	async function run(job: Job, fresh = false) {
 		if (!active() || job.did !== expectedDid) return;
+		if (!navigator.locks) return processJob(job, fresh);
+		await navigator.locks.request(JOB_KEY, { ifAvailable: true }, (lock) => {
+			if (!lock) return changedJob();
+			return processJob(job, fresh);
+		});
+	}
+
+	async function processJob(job: Job, fresh: boolean) {
 		pending = null;
 		problem = null;
+		let checkpoint = job.done;
+		function ownsCheckpoint() {
+			const saved = readJson<Job>(JOB_KEY);
+			return fresh ? !saved : saved?.id === job.id && saved.done === checkpoint;
+		}
 		while (job.done < job.items.length) {
 			if (!active()) return;
+			if (!ownsCheckpoint()) return changedJob();
 			if (!writeJson(JOB_KEY, job)) {
-				pending = job;
+				pending = fresh ? null : readJson<Job>(JOB_KEY);
 				step = { name: 'pick' };
 				problem = {
+					retry: () => run(job, fresh),
 					message: 'Progress could not be saved. Allow storage or free space before continuing.'
 				};
 				return;
 			}
+			fresh = false;
+			checkpoint = job.done;
 			const batch = job.items.slice(job.done, job.done + IMPORT_BATCH_SIZE);
 			const progress = {
 				name: 'importing' as const,
@@ -307,7 +330,12 @@
 			step = progress;
 			let result: Awaited<ReturnType<typeof importLetterboxdBatch>>;
 			try {
-				result = await importLetterboxdBatch({ expectedDid: job.did, items: batch });
+				const items = batch.map((item) => {
+					if (item.kind === 'list') return item;
+					if (!item.source) throw new Error('Missing import source');
+					return { ...item, source: item.source };
+				});
+				result = await importLetterboxdBatch({ expectedDid: job.did, items });
 				if (!active()) return;
 				if (!result) throw new Error('No answer');
 			} catch (cause) {
@@ -332,6 +360,7 @@
 			job.done += batch.length;
 		}
 
+		if (!ownsCheckpoint()) return changedJob();
 		localStorage.removeItem(JOB_KEY);
 		step = {
 			name: 'finished',
@@ -360,18 +389,24 @@
 			problem = { message: failure(cause, 'Could not save your import history. Try again.') };
 			return;
 		}
-		void run({
-			did: expectedDid,
-			items: current.items,
-			done: 0,
-			written: 0,
-			failed: 0,
-			lists: current.lists.length
-		});
+		void run(
+			{
+				id: crypto.randomUUID(),
+				did: expectedDid,
+				items: current.items,
+				done: 0,
+				written: 0,
+				failed: 0,
+				lists: current.lists.length
+			},
+			true
+		);
 	}
 
 	function discard() {
-		localStorage.removeItem(JOB_KEY);
+		const saved = readJson<Job>(JOB_KEY);
+		if (saved && (saved.id !== pending?.id || saved.done !== pending.done)) return changedJob();
+		if (saved) localStorage.removeItem(JOB_KEY);
 		pending = null;
 		problem = null;
 	}
