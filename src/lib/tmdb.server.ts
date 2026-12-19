@@ -140,6 +140,10 @@ function validDate(value: unknown) {
 	return value === null || typeof value === 'string';
 }
 
+function optionalDate(value: unknown) {
+	return typeof value === 'string' && value ? value : null;
+}
+
 function validSeries(source: TVSeriesDetails) {
 	return (
 		typeof source.name === 'string' &&
@@ -322,7 +326,7 @@ function toTvEpisode(source: TVEpisodeItem | null | undefined): TvEpisodeSummary
 		seasonNumber: source.season_number,
 		episodeNumber: source.episode_number,
 		episodeType: source.episode_type ?? null,
-		airDate: source.air_date || null,
+		airDate: optionalDate(source.air_date),
 		runtime: source.runtime ?? null,
 		still: toTmdbImage(source.still_path)
 	};
@@ -335,7 +339,7 @@ function toTvSeason(source: TVSeasonItem): TvSeasonSummary {
 		overview: source.overview ?? '',
 		seasonNumber: source.season_number,
 		episodeCount: source.episode_count,
-		airDate: source.air_date || null,
+		airDate: optionalDate(source.air_date),
 		poster: toTmdbImage(source.poster_path)
 	};
 }
@@ -848,7 +852,7 @@ export function searchMedia(query: string, signal?: AbortSignal): Promise<MediaS
 					return [
 						{
 							...toMediaSummary(result, fromTmdbMediaType(result.media_type)),
-							year: date?.slice(0, 4) || null
+							year: optionalDate(date)?.slice(0, 4) ?? null
 						}
 					];
 				})
@@ -1049,7 +1053,7 @@ export async function getTvSeasonPage(tmdbId: number, seasonNumber: number) {
 		overview: seasonSource.overview ?? '',
 		seasonNumber: seasonSource.season_number,
 		episodeCount: seasonSource.episodes.length,
-		airDate: seasonSource.air_date || null,
+		airDate: optionalDate(seasonSource.air_date),
 		poster: toTmdbImage(seasonSource.poster_path)
 	};
 

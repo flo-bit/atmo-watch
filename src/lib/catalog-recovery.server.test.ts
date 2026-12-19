@@ -230,6 +230,41 @@ it.each(['movie', 'tv', 'cast'])(
 	}
 );
 
+it('normalizes malformed optional dates on series, schedule, season, episodes and search', async () => {
+	const series = {
+		...show(65),
+		seasons: [{ season_number: 1, air_date: 2001 }],
+		next_episode_to_air: { air_date: 2002 }
+	};
+	fetcher.mockImplementation((input) => {
+		if (String(input).includes('/season/1'))
+			return Response.json({
+				id: 8,
+				season_number: 1,
+				air_date: 2003,
+				episodes: [{ air_date: 2004 }],
+				videos: { results: [] }
+			});
+		if (String(input).includes('/search/multi'))
+			return Response.json({
+				results: [{ ...media(65), poster_path: '/poster', media_type: 'movie', release_date: 2005 }]
+			});
+		return Response.json(series);
+	});
+	for (const time of [0, 10_800_000]) {
+		await vi.advanceTimersByTimeAsync(time);
+		const page = await getStreamingMediaPage(65, 'tv_show', null);
+		expect(page.seasons[0].airDate).toBeNull();
+		expect(page.nextEpisode?.airDate).toBeNull();
+	}
+	const page = await getTvSeasonPage(65, 1);
+	expect(page.season.airDate).toBeNull();
+	expect(page.episodes[0].airDate).toBeNull();
+	const input = event('search', 65);
+	input.url.searchParams.set('q', 'unknown-date');
+	expect(await (await search(input as never)).json()).toMatchObject([{ year: null }]);
+});
+
 it('loads season zero with videos without an extra series GET', async () => {
 	fetcher.mockImplementation((input) =>
 		String(input).includes('/season/0')
