@@ -2,7 +2,8 @@ import { error } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
 import { getMediaCommunity } from '$lib/community.server';
 import { loadMediaFriends } from '$lib/media-friends.server';
-import { getStreamingMediaPage, TMDBError } from '$lib/tmdb.server';
+import { getStreamingMediaPage } from '$lib/tmdb.server';
+import { catalogError } from '$lib/catalog-error.server';
 import { mediaCanonicalPath, parseMediaRouteKind, parseTmdbId } from '@atmo-dev/kit/watch-data';
 import { hasMovieMentions } from '$lib/server/movie-mentions';
 import { wroteRecently } from '$lib/server/fresh';
@@ -92,10 +93,6 @@ export const load: PageServerLoad = async ({
 			today: new Date().toISOString().slice(0, 10)
 		};
 	} catch (cause) {
-		if (cause instanceof TMDBError && cause.http_status_code === 404) {
-			error(404, 'Not found');
-		}
-
-		throw cause;
+		catalogError(cause, setHeaders);
 	}
 };

@@ -1,0 +1,193 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { installTestCache } from './testing/cache';
+
+const scope = vi.hoisted(() => ({ locals: {} }));
+vi.mock('$app/server', () => ({ getRequestEvent: () => scope }));
+vi.mock('$env/dynamic/private', () => ({ env: { TMDB_ACCESS_TOKEN: 'synthetic' } }));
+vi.mock('$lib/media-curation.server', () => ({ getMediaArtworkOverride: async () => null }));
+vi.mock('$lib/reviews.server', () => ({}));
+vi.mock('@svelte-atproto/oauth/server/stores/cloudflare', () => ({ cloudflareKV: vi.fn() }));
+vi.mock('$lib/community.server', () => ({ getMediaCommunity: vi.fn() }));
+vi.mock('$lib/media-friends.server', () => ({}));
+vi.mock('$lib/server/movie-mentions', () => ({}));
+vi.mock('$lib/server/timing', () => ({ timed: (_label: string, run: () => unknown) => run() }));
+import { getDetails, getStreamingMediaPage, getTvSeasonPage, getPersonPage } from './tmdb.server';
+import { load as title } from '../routes/[kind]/[id]/+page.server';
+import { load as cast } from '../routes/cast/[id]/+page.server';
+import { GET as search } from '../routes/api/search/+server';
+
+function media(id: number) {
+	return {
+		id,
+		title: 'Movie',
+		release_date: '2020-01-01',
+		adult: false,
+		genres: [],
+		images: { backdrops: [], logos: [] },
+		credits: { cast: [], crew: [] },
+		external_ids: {},
+		recommendations: { results: [] },
+		videos: { results: [] },
+		'watch/providers': { results: { DE: { link: 'de' }, US: { link: 'us' } } }
+	};
+}
+function show(id: number) {
+	const { title, release_date, ...rest } = media(id);
+	return {
+		...rest,
+		name: title,
+		first_air_date: release_date,
+		episode_run_time: [],
+		seasons: [],
+		number_of_episodes: 1
+	};
+}
+const fetcher = vi.fn();
+const stall = () => new Response(new ReadableStream({ start() {} }));
+const event = (kind: string, id: number) => {
+	const url = new URL(`https://test.invalid/${kind}/${id}?q=example`);
+	return { params: { kind, id: String(id) }, request: new Request(url), url, setHeaders: vi.fn() };
+};
+
+beforeEach(() => {
+	scope.locals = {};
+	vi.useFakeTimers();
+	installTestCache();
+	vi.stubGlobal('fetch', fetcher.mockReset());
+});
+afterEach(() => {
+	vi.useRealTimers();
+	vi.unstubAllGlobals();
+});
+
+it('coalesces six concurrent detail misses within one request, never across requests', async () => {
+	fetcher.mockImplementation(() => Response.json(media(10)));
+	const first = Promise.all(Array.from({ length: 6 }, () => getDetails(10, 'movie')));
+	scope.locals = {};
+	const second = getDetails(10, 'movie');
+	await Promise.all([first, second]);
+	expect(fetcher).toHaveBeenCalledTimes(2);
+	await getDetails(10, 'movie');
+	expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it('expires only confirmed misses quickly; retries 429, 5xx and malformed success immediately', async () => {
+	fetcher
+		.mockImplementationOnce(() => new Response('', { status: 404 }))
+		.mockImplementation(() => Response.json(media(11)));
+	for (let i = 0; i < 2; i++)
+		await expect(getDetails(11, 'movie')).rejects.toMatchObject({ http_status_code: 404 });
+	expect(fetcher).toHaveBeenCalledTimes(1);
+	await vi.advanceTimersByTimeAsync(120_000);
+	expect((await getDetails(11, 'movie')).tmdbId).toBe(11);
+	for (const status of [429, 503, 200]) {
+		fetcher
+			.mockImplementationOnce(() => Response.json({}, { status }))
+			.mockImplementationOnce(() => Response.json(media(status)));
+		await expect(getDetails(status, 'movie')).rejects.toThrow();
+		expect((await getDetails(status, 'movie')).tmdbId).toBe(status);
+	}
+});
+
+it('reuses cold TV details for three hours; bounds a stalled refresh and recovers without mixing regions', async () => {
+	fetcher.mockImplementation(() => Response.json(show(12)));
+	expect((await getStreamingMediaPage(12, 'tv_show', 'DE')).streaming?.link).toBe('de');
+	await vi.advanceTimersByTimeAsync(10_799_999);
+	expect((await getStreamingMediaPage(12, 'tv_show', 'US')).streaming?.link).toBe('us');
+	expect(fetcher).toHaveBeenCalledTimes(1);
+	await vi.advanceTimersByTimeAsync(1);
+	fetcher.mockImplementationOnce(stall);
+	const pending = getStreamingMediaPage(12, 'tv_show', null);
+	await vi.advanceTimersByTimeAsync(1000);
+	expect((await pending).item.numberOfEpisodes).toBe(1);
+	expect(fetcher.mock.calls[1][1].signal.aborted).toBe(true);
+	fetcher.mockImplementationOnce(() => Response.json({ ...show(12), number_of_episodes: 2 }));
+	expect((await getStreamingMediaPage(12, 'tv_show', null)).item.numberOfEpisodes).toBe(2);
+	expect(fetcher).toHaveBeenCalledTimes(3);
+});
+
+it('loads season zero with videos without an extra series GET', async () => {
+	fetcher.mockImplementation((input) =>
+		String(input).includes('/season/0')
+			? Response.json({
+					id: 8,
+					season_number: 0,
+					name: 'Specials',
+					episodes: [],
+					videos: { results: [] }
+				})
+			: Response.json(show(13))
+	);
+	expect((await getTvSeasonPage(13, 0)).season.name).toBe('Specials');
+	expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it.each(['movie', 'tv', 'cast'])(
+	'returns retryable no-store on a stalled %s body without retry',
+	async (kind) => {
+		fetcher.mockImplementation(stall);
+		const input = event(kind, 20);
+		const result = (kind === 'cast' ? cast : title)(input as never);
+		const failed = expect(result).rejects.toMatchObject({ status: 504 });
+		await vi.advanceTimersByTimeAsync(2500);
+		await failed;
+		expect(input.setHeaders).toHaveBeenCalledWith(
+			expect.objectContaining({ 'Cache-Control': 'no-store' })
+		);
+		expect(fetcher).toHaveBeenCalledTimes(1);
+	}
+);
+
+it('does not cache a throttled search and forwards abort', async () => {
+	fetcher
+		.mockImplementationOnce(() => new Response('', { status: 429 }))
+		.mockImplementationOnce(stall);
+	const input = event('search', 20);
+	const response = search(input as never);
+	await vi.advanceTimersByTimeAsync(2500);
+	expect((await response).status).toBe(503);
+	expect(input.setHeaders).toHaveBeenCalledWith(
+		expect.objectContaining({ 'Cache-Control': 'no-store' })
+	);
+	const controller = new AbortController();
+	input.request = new Request(input.url, { signal: controller.signal });
+	const pending = search(input as never);
+	await vi.advanceTimersByTimeAsync(1);
+	controller.abort();
+	await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+	expect(fetcher.mock.calls[1][1].signal.aborted).toBe(true);
+});
+
+it('filters, ranks and deduplicates cast credits on fill, not on every page render', async () => {
+	const credit = (id: number, vote_count: number) => ({
+		id,
+		media_type: 'movie',
+		title: 'Film',
+		poster_path: '/poster',
+		vote_count,
+		order: 0
+	});
+	fetcher.mockImplementation(() =>
+		Response.json({
+			id: 22,
+			name: 'Person',
+			combined_credits: {
+				cast: [
+					credit(1, 1),
+					credit(2, 20),
+					credit(1, 30),
+					{ ...credit(3, 10), adult: true },
+					{ ...credit(4, 10), poster_path: null }
+				],
+				crew: []
+			}
+		})
+	);
+	const page = await getPersonPage(22);
+	expect(page.combinedCredits.map((credit) => [credit.tmdbId, credit.voteCount])).toEqual([
+		[1, 30],
+		[2, 20]
+	]);
+	expect((await getPersonPage(22)).combinedCredits).toBe(page.combinedCredits);
+	expect(fetcher).toHaveBeenCalledTimes(1);
+});

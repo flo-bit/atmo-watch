@@ -59,7 +59,11 @@ function media(id: number) {
 		vote_average: 9,
 		vote_count: 100,
 		external_ids: { imdb_id: null },
-		images: { backdrops: [], logos: [] }
+		images: { backdrops: [], logos: [] },
+		credits: { cast: [], crew: [] },
+		recommendations: { results: [] },
+		videos: { results: [] },
+		'watch/providers': { results: {} }
 	};
 }
 
@@ -298,7 +302,7 @@ describe('homepage Popfeed ratings', () => {
 		const page = await getStreamingMediaPage(123, 'movie', null);
 		expect(page.cast.map((person) => person.name)).toEqual(['Shown']);
 		expect(page.recommendations.map((item) => item.title)).toEqual(['Shown']);
-		// Rejected on the first read and again from the cache.
+		// Rejected on the first read and again from the short negative cache.
 		await expect(getStreamingMediaPage(456, 'movie', null)).rejects.toThrow('Adult');
 		await expect(getDetails(456, 'movie')).rejects.toThrow('Adult');
 	});
@@ -330,6 +334,22 @@ describe('homepage Popfeed ratings', () => {
 		expect(await second).toMatchObject({ imdbVotes: '123' });
 		expect(await getRatings('tt1234567', cache)).toMatchObject({ imdbVotes: '123' });
 		expect(fetcher).toHaveBeenCalledTimes(2);
+	});
+
+	it('backs off different titles on a plain-text 429 while still serving cached scores', async () => {
+		environment.OMDB_API_KEY = 'test-omdb-key';
+		const fetcher = vi.fn(() => Promise.resolve(new Response('slow down', { status: 429 })));
+		vi.stubGlobal('fetch', fetcher);
+		vi.spyOn(console, 'warn').mockImplementation(() => {});
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		const { getRatings } = await import('./tmdb.server');
+		await getRatings('tt1234567');
+		await getRatings('tt1234568');
+		expect(fetcher).toHaveBeenCalledOnce();
+		const scores = { ratings: [], imdbVotes: '5' };
+		expect(await getRatings('tt1234569', { get: () => ({ data: scores }), set: vi.fn() })).toEqual(
+			scores
+		);
 	});
 
 	it('preserves OMDb quota backoff across separate title reads', async () => {

@@ -13,10 +13,15 @@ import {
 } from '$lib/media-curation.server';
 import { getMediaRatingSummary, getTopRatedMedia } from '$lib/reviews.server';
 import { getTmdbJson } from '$lib/tmdb-request.server';
+import { catalogRead } from './catalog-cache.server';
+import { mediaKey } from '@atmo-dev/kit/watch-data';
 import { DeadlineError, fetchWithDeadline, withTimeout } from '$lib/upstream.server';
 import {
-	TMDB,
 	TMDBError,
+	type TMDB,
+	type MultiSearchResultItem,
+	type TVSeasonDetailsWithAppends,
+	type PersonDetailsWithAppends,
 	type Cast,
 	type MediaWatchProviders,
 	type MovieDetails,
@@ -108,27 +113,10 @@ type MediaDetailsSource =
 type MediaCoreDetailsSource = MovieDetails | TVSeriesDetails;
 type TmdbMediaType = 'movie' | 'tv';
 
-let client: TMDB | undefined;
-let clientToken: string | undefined;
 let omdbBlock: { keyFingerprint: string; until: number } | undefined;
 
-function getClient() {
-	const token = env.TMDB_ACCESS_TOKEN ?? env.TMDB_API_KEY;
-
-	if (!token) {
-		throw new Error('TMDB_ACCESS_TOKEN is not configured');
-	}
-
-	if (!client || token !== clientToken) {
-		client = new TMDB(token, {
-			language: 'en-US',
-			region: 'US',
-			retry: true
-		});
-		clientToken = token;
-	}
-
-	return client;
+function invalidResponse(): never {
+	throw new TMDBError('Incomplete TMDB response', 502);
 }
 
 /** Adult titles and people are treated as missing everywhere, like in search. */
@@ -141,29 +129,72 @@ function getMediaSource(
 	creativeWorkType: SupportedCreativeWorkType,
 	cache: ReturnType<typeof getPublicDataCache>,
 	signal?: AbortSignal
-): Promise<MediaDetailsSource> {
-	return cachePublicData(cache, `tmdb:media:v2:${creativeWorkType}:${tmdbId}`, () =>
-		getTmdbJson<MediaDetailsSource>(
-			`${creativeWorkType === 'movie' ? 'movie' : 'tv'}/${tmdbId}`,
-			{
-				append_to_response: MEDIA_APPENDS.join(','),
-				include_image_language: 'en,null'
-			},
-			signal
-		)
-	).then((details) => {
-		if (details.adult) throw adultNotFound();
-		return details;
-	});
+) {
+	return catalogRead(
+		cache,
+		`tmdb:media:v3:${creativeWorkType}:${tmdbId}`,
+		async () => {
+			const details = await getTmdbJson<MediaDetailsSource>(
+				`${creativeWorkType === 'movie' ? 'movie' : 'tv'}/${tmdbId}`,
+				{ append_to_response: MEDIA_APPENDS.join(','), include_image_language: 'en,null' },
+				signal
+			);
+			if (details?.id !== tmdbId) invalidResponse();
+			if (details.adult) throw adultNotFound();
+			if (
+				!Array.isArray(details.genres) ||
+				!Array.isArray(details.images?.backdrops) ||
+				!Array.isArray(details.images?.logos) ||
+				!Array.isArray(details.credits?.cast) ||
+				!Array.isArray(details.credits?.crew) ||
+				!Array.isArray(details.recommendations?.results) ||
+				!Array.isArray(details.videos?.results) ||
+				!details.external_ids ||
+				!details['watch/providers']?.results ||
+				(creativeWorkType === 'movie'
+					? !('release_date' in details)
+					: !('first_air_date' in details) || !Array.isArray(details.episode_run_time))
+			)
+				invalidResponse();
+			return { ...details, fetchedAt: Date.now() };
+		},
+		signal
+	);
 }
 
-function getTvScheduleSource(
-	tmdbId: number,
-	cache = getPublicDataCache(TV_SCHEDULE_TTL)
-): Promise<TVSeriesDetails> {
-	return cachePublicData(cache, `tmdb:tv-schedule:v1:${tmdbId}`, () =>
-		getClient().tv_series.details({ series_id: tmdbId })
-	);
+/** A fresh expanded series response already contains the complete schedule. */
+async function getPageSource(tmdbId: number, type: SupportedCreativeWorkType) {
+	const started = Date.now();
+	const details = await getMediaSource(tmdbId, type, getPublicDataCache(MEDIA_DATA_TTL));
+	if (!('first_air_date' in details)) return { details, tvDetails: null };
+	const budget = Math.min(900, 2500 - (Date.now() - started));
+	if (budget <= 0 || Date.now() - details.fetchedAt < TV_SCHEDULE_TTL * 1000)
+		return { details, tvDetails: details };
+	try {
+		const tvDetails = await withTimeout('TV schedule', budget, (signal) =>
+			catalogRead(
+				getPublicDataCache(TV_SCHEDULE_TTL),
+				`tmdb:tv-schedule:v2:${tmdbId}`,
+				async () => {
+					const current = await getTmdbJson<TVSeriesDetails>(`tv/${tmdbId}`, {}, signal);
+					if (current?.id !== tmdbId) invalidResponse();
+					if (current.adult) throw adultNotFound();
+					if (
+						!Array.isArray(current.genres) ||
+						!Array.isArray(current.episode_run_time) ||
+						!Array.isArray(current.seasons)
+					)
+						invalidResponse();
+					return current;
+				},
+				signal
+			)
+		);
+		return { details, tvDetails };
+	} catch (cause) {
+		if (cause instanceof TMDBError && cause.http_status_code === 404) throw cause;
+		return { details, tvDetails: details };
+	}
 }
 
 function fromTmdbMediaType(mediaType: TmdbMediaType): SupportedCreativeWorkType {
@@ -487,7 +518,9 @@ async function loadRatings(
 
 	try {
 		response = await fetchWithDeadline(url, { signal }, 1_800);
-		data = (await response.json()) as OmdbResponse;
+		// Quota refusals can be plain text or empty, not OMDb JSON.
+		data =
+			response.status === 429 ? { Response: 'False' } : ((await response.json()) as OmdbResponse);
 	} catch (cause) {
 		console.error(`OMDb request for ${imdbId} failed`, cause);
 		await writePublicDataCache(failureCache, failureKey, true);
@@ -558,18 +591,11 @@ export async function getStreamingMediaPage(
 	creativeWorkType: SupportedCreativeWorkType,
 	region: string | null
 ) {
-	const cache = getPublicDataCache(MEDIA_DATA_TTL);
 	const omdbCache = getPersistentPublicDataCache(OMDB_DATA_TTL);
 	const omdbFailureCache = getPublicDataCache(OMDB_TRANSIENT_FAILURE_TTL);
 	const omdbQuotaCache = getPublicDataCache(getOmdbQuotaFailureTtl());
-	const [details, currentTvDetails, override] = await Promise.all([
-		getMediaSource(tmdbId, creativeWorkType, cache),
-		creativeWorkType === 'tv_show'
-			? getTvScheduleSource(tmdbId).catch((cause) => {
-					console.error('Could not refresh TV schedule data from TMDB', cause);
-					return null;
-				})
-			: Promise.resolve(null),
+	const [{ details, tvDetails }, override] = await Promise.all([
+		getPageSource(tmdbId, creativeWorkType),
 		getMediaArtworkOverride(creativeWorkType, tmdbId)
 	]);
 	// Start in parallel with community reads. A rejected promise must never
@@ -579,8 +605,6 @@ export async function getStreamingMediaPage(
 				() => EMPTY_OMDB_DATA
 			)
 		: Promise.resolve(EMPTY_OMDB_DATA);
-	const tvDetails =
-		currentTvDetails ?? ('first_air_date' in details ? (details as TVSeriesDetails) : null);
 	const artwork = resolveMediaArtwork(details, override, (tvDetails ?? details).backdrop_path);
 
 	return {
@@ -613,19 +637,10 @@ export async function getMediaVideosPage(
 	tmdbId: number,
 	creativeWorkType: SupportedCreativeWorkType
 ) {
-	const cache = getPublicDataCache(MEDIA_DATA_TTL);
-	const [details, currentTvDetails, override] = await Promise.all([
-		getMediaSource(tmdbId, creativeWorkType, cache),
-		creativeWorkType === 'tv_show'
-			? getTvScheduleSource(tmdbId).catch((cause) => {
-					console.error('Could not refresh TV schedule data from TMDB', cause);
-					return null;
-				})
-			: Promise.resolve(null),
+	const [{ details, tvDetails }, override] = await Promise.all([
+		getPageSource(tmdbId, creativeWorkType),
 		getMediaArtworkOverride(creativeWorkType, tmdbId)
 	]);
-	const tvDetails =
-		currentTvDetails ?? ('first_air_date' in details ? (details as TVSeriesDetails) : null);
 	const artwork = resolveMediaArtwork(details, override, (tvDetails ?? details).backdrop_path);
 
 	return {
@@ -776,23 +791,29 @@ export async function getHomePage() {
 	});
 }
 
-export function searchMedia(query: string): Promise<MediaSummary[]> {
+export function searchMedia(query: string, signal?: AbortSignal): Promise<MediaSummary[]> {
 	const normalizedQuery = query.trim();
 	const cache = getPublicDataCache(SEARCH_TTL);
 
 	return cachePublicData(
 		cache,
-		`tmdb:search:v2:${normalizedQuery.toLocaleLowerCase('en-US')}`,
+		`tmdb:search:v3:${normalizedQuery.toLocaleLowerCase('en-US')}`,
 		async () => {
-			const response = await getClient().search.multi({
-				query: normalizedQuery,
-				include_adult: false,
-				page: 1
-			});
+			const response = await getTmdbJson<{ results: MultiSearchResultItem[] }>(
+				'search/multi',
+				{
+					query: normalizedQuery,
+					include_adult: 'false',
+					page: 1
+				},
+				signal
+			);
+			if (!Array.isArray(response?.results)) invalidResponse();
 
 			return response.results
 				.flatMap((result) => {
-					if (result.media_type !== 'movie' && result.media_type !== 'tv') return [];
+					if ((result.media_type !== 'movie' && result.media_type !== 'tv') || result.adult)
+						return [];
 					const date = 'release_date' in result ? result.release_date : result.first_air_date;
 					return [
 						{
@@ -965,19 +986,24 @@ export async function getMediaArtworkEditor(
 
 export async function getTvSeasonPage(tmdbId: number, seasonNumber: number) {
 	const cache = getPublicDataCache(TV_SCHEDULE_TTL);
-	const mediaCache = getPublicDataCache(MEDIA_DATA_TTL);
-	const [show, seasonSource, mediaDetails, override] = await Promise.all([
-		getTvScheduleSource(tmdbId, cache),
-		cachePublicData(cache, `tmdb:tv-season:v2:${tmdbId}:${seasonNumber}`, () =>
-			getClient().tv_seasons.details({
-				series_id: tmdbId,
-				season_number: seasonNumber,
-				append_to_response: TV_SEASON_APPENDS
-			})
-		),
-		getMediaSource(tmdbId, 'tv_show', mediaCache),
+	const [{ tvDetails: show, details: mediaDetails }, seasonSource, override] = await Promise.all([
+		getPageSource(tmdbId, 'tv_show'),
+		catalogRead(cache, `tmdb:tv-season:v3:${tmdbId}:${seasonNumber}`, async () => {
+			const season = await getTmdbJson<TVSeasonDetailsWithAppends<typeof TV_SEASON_APPENDS>>(
+				`tv/${tmdbId}/season/${seasonNumber}`,
+				{ append_to_response: TV_SEASON_APPENDS.join(',') }
+			);
+			if (
+				season?.season_number !== seasonNumber ||
+				!Array.isArray(season.episodes) ||
+				!Array.isArray(season.videos?.results)
+			)
+				invalidResponse();
+			return season;
+		}),
 		getMediaArtworkOverride('tv_show', tmdbId)
 	]);
+	if (!show) invalidResponse();
 	const artwork = resolveMediaArtwork(mediaDetails, override, show.backdrop_path);
 	const seasons = (show.seasons ?? []).map(toTvSeason);
 	const navigableSeasons = seasons
@@ -1101,14 +1127,38 @@ export async function getMixSources(picks: readonly MediaIdentity[]) {
 	return { sources, unavailable };
 }
 
+function creditRelevanceScore(credit: MediaCredit) {
+	// Weight votes by billing or episode count, not current popularity.
+	const weight =
+		credit.creativeWorkType === 'tv_show'
+			? Math.sqrt(Math.min(Math.max(credit.episodeCount ?? 1, 1), 10))
+			: 1 / Math.sqrt(Math.max(credit.order + 1, 1));
+	return credit.voteCount * weight;
+}
+
+function compareCredits(left: MediaCredit, right: MediaCredit) {
+	return (
+		creditRelevanceScore(right) - creditRelevanceScore(left) ||
+		right.voteCount - left.voteCount ||
+		right.popularity - left.popularity
+	);
+}
+
 export function getPersonPage(personId: number) {
 	const cache = getPublicDataCache(MEDIA_DATA_TTL);
-	return cachePublicData(cache, `tmdb:person:v5:${personId}`, async () => {
-		const person = await getClient().people.details({
-			person_id: personId,
-			append_to_response: PERSON_APPENDS
-		});
+	return catalogRead(cache, `tmdb:person:v6:${personId}`, async () => {
+		const person = await getTmdbJson<PersonDetailsWithAppends<typeof PERSON_APPENDS>>(
+			`person/${personId}`,
+			{ append_to_response: PERSON_APPENDS.join(',') }
+		);
+		if (person?.id !== personId) invalidResponse();
 		if (person.adult) throw adultNotFound();
+		if (
+			!Array.isArray(person.combined_credits?.cast) ||
+			!Array.isArray(person.combined_credits?.crew)
+		)
+			invalidResponse();
+		const seen = new Set<string>();
 
 		return {
 			personDetails: toPersonDetails(person),
@@ -1119,8 +1169,15 @@ export function getPersonPage(personId: number) {
 					(credit) => credit.job === 'Director' || credit.job === 'Creator'
 				)
 			]
-				.filter((credit) => !credit.adult)
+				.filter((credit) => !credit.adult && credit.poster_path)
 				.map(toMediaCredit)
+				.sort(compareCredits)
+				.filter((credit) => {
+					const key = mediaKey(credit);
+					if (seen.has(key)) return false;
+					seen.add(key);
+					return true;
+				})
 		};
 	});
 }
