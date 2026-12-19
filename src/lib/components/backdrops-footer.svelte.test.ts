@@ -54,6 +54,9 @@ it('shows TMDB attribution above the Kit legal footer with working contact desti
 		.element(footer.getByRole('link', { name: 'Privacy' }))
 		.toHaveAttribute('href', '/privacy');
 	await expect
+		.element(footer.getByRole('link', { name: 'Opt out' }))
+		.toHaveAttribute('href', '/opt-out');
+	await expect
 		.element(footer.getByRole('link', { name: 'Imprint' }))
 		.toHaveAttribute('href', '/imprint');
 	await expect

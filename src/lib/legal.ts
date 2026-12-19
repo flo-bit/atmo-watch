@@ -145,6 +145,7 @@ export type LegalPage = keyof typeof legalDocuments;
 export const legalFooterLinks: LegalFooterLinks = {
 	terms: '/terms',
 	privacy: '/privacy',
+	data: { label: 'Opt out', href: '/opt-out' },
 	imprint: '/imprint',
 	report: { label: REPORT_EMAIL, href: `mailto:${REPORT_EMAIL}` },
 	source: { label: 'Source', href: 'https://github.com/flo-bit/atmo-watch' }
