@@ -185,7 +185,7 @@ function getMediaSource(
 				invalidResponse();
 			return { ...details, fetchedAt: Date.now() };
 		},
-		signal
+		{ signal }
 	);
 }
 
@@ -198,20 +198,17 @@ async function getPageSource(tmdbId: number, type: SupportedCreativeWorkType) {
 	if (budget <= 0 || Date.now() - details.fetchedAt < TV_SCHEDULE_TTL * 1000)
 		return { details, tvDetails: details };
 	try {
-		const tvDetails = await withTimeout('TV schedule', budget, (signal) =>
-			catalogRead(
-				getPublicDataCache(TV_SCHEDULE_TTL),
-				`tmdb:tv-schedule:v2:${tmdbId}`,
-				async (deadline) => {
-					const current = await getTmdbJson<TVSeriesDetails>(`tv/${tmdbId}`, {}, deadline);
-					if (current?.id !== tmdbId) invalidResponse();
-					if (current.adult) throw adultNotFound();
-					if (!validSeries(current) || !rows(current.seasons)) invalidResponse();
-					return current;
-				},
-				signal,
-				mediaCacheKey(type, tmdbId)
-			)
+		const tvDetails = await catalogRead(
+			getPublicDataCache(TV_SCHEDULE_TTL),
+			`tmdb:tv-schedule:v2:${tmdbId}`,
+			async (deadline) => {
+				const current = await getTmdbJson<TVSeriesDetails>(`tv/${tmdbId}`, {}, deadline);
+				if (current?.id !== tmdbId) invalidResponse();
+				if (current.adult) throw adultNotFound();
+				if (!validSeries(current) || !rows(current.seasons)) invalidResponse();
+				return current;
+			},
+			{ timeoutMs: budget, denyKey: mediaCacheKey(type, tmdbId) }
 		);
 		return { details, tvDetails };
 	} catch (cause) {

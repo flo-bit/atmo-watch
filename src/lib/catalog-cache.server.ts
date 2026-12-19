@@ -1,6 +1,6 @@
 import { getRequestEvent } from '$app/server';
 import { TMDBError } from '@lorenzopant/tmdb';
-import { withTimeout } from './upstream.server';
+import { DeadlineError, withTimeout } from './upstream.server';
 import { getPublicDataCache, readPublicDataCache, writePublicDataCache } from './cache.server';
 
 // Workers I/O cannot be shared across requests. Keep only the settled public
@@ -32,8 +32,11 @@ export function catalogRead<T extends object>(
 	cache: ReturnType<typeof getPublicDataCache>,
 	key: string,
 	load: (deadline: AbortSignal) => Promise<T>,
-	signal?: AbortSignal,
-	denyKey = key
+	{
+		signal,
+		denyKey = key,
+		timeoutMs = 2500
+	}: { signal?: AbortSignal; denyKey?: string; timeoutMs?: number } = {}
 ): Promise<T> {
 	const loads = signal ? undefined : currentLoads();
 	const pending = loads?.get(key);
@@ -55,7 +58,12 @@ export function catalogRead<T extends object>(
 			throw cause;
 		}
 	}
-	const result = withTimeout('Catalog read', 2500, read, signal).finally(() => loads?.delete(key));
+	const result = withTimeout('Catalog read', timeoutMs, read, signal)
+		.catch((cause) => {
+			if (cause instanceof DeadlineError) throw new TMDBError('Catalog read timed out', 504);
+			throw cause;
+		})
+		.finally(() => loads?.delete(key));
 	loads?.set(key, result);
 	return result;
 }

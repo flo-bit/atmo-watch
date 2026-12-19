@@ -106,6 +106,20 @@ it('reuses cold TV details for three hours; bounds a stalled refresh and recover
 	expect(fetcher).toHaveBeenCalledTimes(3);
 });
 
+it('coalesces expired schedule refreshes in one request without retaining a failed refresh', async () => {
+	fetcher.mockImplementationOnce(() => Response.json(show(42)));
+	await getStreamingMediaPage(42, 'tv_show', null);
+	await vi.advanceTimersByTimeAsync(10_800_000);
+	fetcher.mockImplementation(() => new Response('', { status: 429 }));
+	const pages = await Promise.all(
+		Array.from({ length: 6 }, () => getStreamingMediaPage(42, 'tv_show', null))
+	);
+	expect(fetcher).toHaveBeenCalledTimes(2);
+	expect(pages.every((page) => page.item.numberOfEpisodes === 1)).toBe(true);
+	fetcher.mockImplementationOnce(() => Response.json({ ...show(42), number_of_episodes: 2 }));
+	expect((await getStreamingMediaPage(42, 'tv_show', null)).item.numberOfEpisodes).toBe(2);
+});
+
 it('honors a known TV exclusion even when cache persistence outlasts the refresh', async () => {
 	const { cache } = installTestCache();
 	fetcher.mockImplementationOnce(() => Response.json(show(31)));
