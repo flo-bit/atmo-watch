@@ -106,6 +106,62 @@ it('reuses cold TV details for three hours; bounds a stalled refresh and recover
 	expect(fetcher).toHaveBeenCalledTimes(3);
 });
 
+it('honors a known TV exclusion even when cache persistence outlasts the refresh', async () => {
+	const { cache } = installTestCache();
+	fetcher.mockImplementationOnce(() => Response.json(show(31)));
+	await getStreamingMediaPage(31, 'tv_show', null);
+	await vi.advanceTimersByTimeAsync(10_800_000);
+	cache.put.mockImplementation(() => new Promise(() => {}));
+	fetcher.mockImplementationOnce(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 500));
+		return Response.json({ ...show(31), adult: true });
+	});
+	const result = expect(getStreamingMediaPage(31, 'tv_show', null)).rejects.toMatchObject({
+		http_status_code: 404
+	});
+	await vi.advanceTimersByTimeAsync(901);
+	await result;
+	await expect(getDetails(31, 'tv_show')).rejects.toMatchObject({ http_status_code: 404 });
+});
+
+it('bounds cache lookup and stalled body together', async () => {
+	const { cache } = installTestCache();
+	cache.match.mockImplementation(() => new Promise(() => {}));
+	fetcher.mockImplementationOnce(stall);
+	const failed = expect(getDetails(32, 'movie')).rejects.toThrow('timed out');
+	await vi.advanceTimersByTimeAsync(2500);
+	expect(fetcher.mock.calls[0][1].signal.aborted).toBe(true);
+	await failed;
+});
+
+it.each(['movie', 'tv', 'cast'])(
+	'rejects malformed %s rows before caching and recovers immediately',
+	async (kind) => {
+		const input = event(kind, 33);
+		const invalid =
+			kind === 'cast'
+				? { id: 33, combined_credits: { cast: [null], crew: [] } }
+				: kind === 'movie'
+					? { ...media(33), credits: { cast: [null], crew: [] } }
+					: { ...show(33), seasons: {} };
+		const valid =
+			kind === 'cast'
+				? { id: 33, name: 'Person', combined_credits: { cast: [], crew: [] } }
+				: kind === 'movie'
+					? media(33)
+					: show(33);
+		fetcher
+			.mockImplementationOnce(() => Response.json(invalid))
+			.mockImplementationOnce(() => Response.json(valid));
+		await expect((kind === 'cast' ? cast : title)(input as never)).rejects.toMatchObject({
+			status: 502
+		});
+		if (kind === 'cast') await getPersonPage(33);
+		else await getDetails(33, kind === 'movie' ? 'movie' : 'tv_show');
+		expect(fetcher).toHaveBeenCalledTimes(2);
+	}
+);
+
 it('loads season zero with videos without an extra series GET', async () => {
 	fetcher.mockImplementation((input) =>
 		String(input).includes('/season/0')

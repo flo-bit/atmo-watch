@@ -1,5 +1,6 @@
 import { getRequestEvent } from '$app/server';
 import { TMDBError } from '@lorenzopant/tmdb';
+import { withTimeout } from './upstream.server';
 import { getPublicDataCache, readPublicDataCache, writePublicDataCache } from './cache.server';
 
 // Workers I/O cannot be shared across requests. Keep only the settled public
@@ -16,33 +17,45 @@ function currentLoads() {
 	}
 }
 
+// Edge persistence must never hide an already known exclusion or consume the
+// remainder of the page deadline. writePublicDataCache absorbs cache failures.
+function persist(write: Promise<void>) {
+	try {
+		getRequestEvent().platform?.context.waitUntil(write);
+	} catch {
+		// No Worker lifetime extension outside Kit.
+	}
+}
+
 /** Only for public, non-null catalog objects addressed by ID. */
 export function catalogRead<T extends object>(
 	cache: ReturnType<typeof getPublicDataCache>,
 	key: string,
-	load: () => Promise<T>,
-	signal?: AbortSignal
+	load: (deadline: AbortSignal) => Promise<T>,
+	signal?: AbortSignal,
+	denyKey = key
 ): Promise<T> {
 	const loads = signal ? undefined : currentLoads();
 	const pending = loads?.get(key);
 	if (pending) return pending as Promise<T>;
-	async function read() {
+	async function read(deadline: AbortSignal) {
 		const cached = await readPublicDataCache<T | null>(cache, key);
 		if (cached === null) throw new TMDBError('Catalog entry not found', 404);
 		if (cached !== undefined) return cached;
 		try {
-			signal?.throwIfAborted();
-			const value = await load();
-			await writePublicDataCache(cache, key, value);
+			deadline.throwIfAborted();
+			const value = await load(deadline);
+			deadline.throwIfAborted();
+			persist(writePublicDataCache(cache, key, value));
 			return value;
 		} catch (cause) {
 			if (cause instanceof TMDBError && cause.http_status_code === 404) {
-				await writePublicDataCache(getPublicDataCache(120), key, null);
+				persist(writePublicDataCache(getPublicDataCache(120), denyKey, null));
 			}
 			throw cause;
 		}
 	}
-	const result = read().finally(() => loads?.delete(key));
+	const result = withTimeout('Catalog read', 2500, read, signal).finally(() => loads?.delete(key));
 	loads?.set(key, result);
 	return result;
 }

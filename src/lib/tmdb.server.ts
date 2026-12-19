@@ -124,6 +124,28 @@ function adultNotFound() {
 	return new TMDBError('Adult catalog entries are not available', 404);
 }
 
+function rows(value: unknown) {
+	return (
+		Array.isArray(value) &&
+		value.every((row) => row !== null && typeof row === 'object' && !Array.isArray(row))
+	);
+}
+
+function mediaCacheKey(type: SupportedCreativeWorkType, id: number) {
+	return `tmdb:media:v4:${type}:${id}`;
+}
+
+function validSeries(source: TVSeriesDetails) {
+	return (
+		typeof source.name === 'string' &&
+		Array.isArray(source.episode_run_time) &&
+		rows(source.genres) &&
+		rows(source.seasons ?? []) &&
+		rows(source.created_by ?? []) &&
+		rows(source.networks ?? [])
+	);
+}
+
 function getMediaSource(
 	tmdbId: number,
 	creativeWorkType: SupportedCreativeWorkType,
@@ -132,28 +154,33 @@ function getMediaSource(
 ) {
 	return catalogRead(
 		cache,
-		`tmdb:media:v3:${creativeWorkType}:${tmdbId}`,
-		async () => {
+		mediaCacheKey(creativeWorkType, tmdbId),
+		async (deadline) => {
 			const details = await getTmdbJson<MediaDetailsSource>(
 				`${creativeWorkType === 'movie' ? 'movie' : 'tv'}/${tmdbId}`,
 				{ append_to_response: MEDIA_APPENDS.join(','), include_image_language: 'en,null' },
-				signal
+				deadline
 			);
 			if (details?.id !== tmdbId) invalidResponse();
 			if (details.adult) throw adultNotFound();
 			if (
-				!Array.isArray(details.genres) ||
-				!Array.isArray(details.images?.backdrops) ||
-				!Array.isArray(details.images?.logos) ||
-				!Array.isArray(details.credits?.cast) ||
-				!Array.isArray(details.credits?.crew) ||
-				!Array.isArray(details.recommendations?.results) ||
-				!Array.isArray(details.videos?.results) ||
+				!rows(details.genres) ||
+				!rows(details.images?.backdrops) ||
+				!rows(details.images?.logos) ||
+				!rows(details.credits?.cast) ||
+				!rows(details.credits?.crew) ||
+				!rows(details.recommendations?.results) ||
+				!rows(details.videos?.results) ||
 				!details.external_ids ||
 				!details['watch/providers']?.results ||
+				Object.values(details['watch/providers'].results).some(
+					(region) => !rows(region?.flatrate ?? [])
+				) ||
 				(creativeWorkType === 'movie'
-					? !('release_date' in details)
-					: !('first_air_date' in details) || !Array.isArray(details.episode_run_time))
+					? !('release_date' in details) ||
+						typeof details.title !== 'string' ||
+						!rows(details.production_companies ?? [])
+					: !('first_air_date' in details) || !validSeries(details))
 			)
 				invalidResponse();
 			return { ...details, fetchedAt: Date.now() };
@@ -175,19 +202,15 @@ async function getPageSource(tmdbId: number, type: SupportedCreativeWorkType) {
 			catalogRead(
 				getPublicDataCache(TV_SCHEDULE_TTL),
 				`tmdb:tv-schedule:v2:${tmdbId}`,
-				async () => {
-					const current = await getTmdbJson<TVSeriesDetails>(`tv/${tmdbId}`, {}, signal);
+				async (deadline) => {
+					const current = await getTmdbJson<TVSeriesDetails>(`tv/${tmdbId}`, {}, deadline);
 					if (current?.id !== tmdbId) invalidResponse();
 					if (current.adult) throw adultNotFound();
-					if (
-						!Array.isArray(current.genres) ||
-						!Array.isArray(current.episode_run_time) ||
-						!Array.isArray(current.seasons)
-					)
-						invalidResponse();
+					if (!validSeries(current) || !rows(current.seasons)) invalidResponse();
 					return current;
 				},
-				signal
+				signal,
+				mediaCacheKey(type, tmdbId)
 			)
 		);
 		return { details, tvDetails };
@@ -431,7 +454,7 @@ function toMediaVideos(videos: VideoItem[]): MediaVideo[] {
 			(left, right) =>
 				Number(right.official) - Number(left.official) ||
 				(typeOrder.get(left.type) ?? 99) - (typeOrder.get(right.type) ?? 99) ||
-				right.published_at.localeCompare(left.published_at)
+				String(right.published_at ?? '').localeCompare(String(left.published_at ?? ''))
 		)
 		.slice(0, 12)
 		.map((video) => ({
@@ -808,7 +831,7 @@ export function searchMedia(query: string, signal?: AbortSignal): Promise<MediaS
 				},
 				signal
 			);
-			if (!Array.isArray(response?.results)) invalidResponse();
+			if (!rows(response?.results)) invalidResponse();
 
 			return response.results
 				.flatMap((result) => {
@@ -988,15 +1011,16 @@ export async function getTvSeasonPage(tmdbId: number, seasonNumber: number) {
 	const cache = getPublicDataCache(TV_SCHEDULE_TTL);
 	const [{ tvDetails: show, details: mediaDetails }, seasonSource, override] = await Promise.all([
 		getPageSource(tmdbId, 'tv_show'),
-		catalogRead(cache, `tmdb:tv-season:v3:${tmdbId}:${seasonNumber}`, async () => {
+		catalogRead(cache, `tmdb:tv-season:v3:${tmdbId}:${seasonNumber}`, async (deadline) => {
 			const season = await getTmdbJson<TVSeasonDetailsWithAppends<typeof TV_SEASON_APPENDS>>(
 				`tv/${tmdbId}/season/${seasonNumber}`,
-				{ append_to_response: TV_SEASON_APPENDS.join(',') }
+				{ append_to_response: TV_SEASON_APPENDS.join(',') },
+				deadline
 			);
 			if (
 				season?.season_number !== seasonNumber ||
-				!Array.isArray(season.episodes) ||
-				!Array.isArray(season.videos?.results)
+				!rows(season.episodes) ||
+				!rows(season.videos?.results)
 			)
 				invalidResponse();
 			return season;
@@ -1067,7 +1091,7 @@ export async function getReviewRecordMetadata(
 		const director = details.credits.crew.find(
 			(credit) => credit.job === 'Director' && !credit.adult
 		);
-		const studio = details.production_companies[0];
+		const studio = details.production_companies?.[0];
 		mainCredit = director?.name ?? studio?.name;
 		mainCreditRole = director ? 'director' : studio ? 'studio' : undefined;
 	} else {
@@ -1146,16 +1170,18 @@ function compareCredits(left: MediaCredit, right: MediaCredit) {
 
 export function getPersonPage(personId: number) {
 	const cache = getPublicDataCache(MEDIA_DATA_TTL);
-	return catalogRead(cache, `tmdb:person:v6:${personId}`, async () => {
+	return catalogRead(cache, `tmdb:person:v6:${personId}`, async (deadline) => {
 		const person = await getTmdbJson<PersonDetailsWithAppends<typeof PERSON_APPENDS>>(
 			`person/${personId}`,
-			{ append_to_response: PERSON_APPENDS.join(',') }
+			{ append_to_response: PERSON_APPENDS.join(',') },
+			deadline
 		);
 		if (person?.id !== personId) invalidResponse();
 		if (person.adult) throw adultNotFound();
 		if (
-			!Array.isArray(person.combined_credits?.cast) ||
-			!Array.isArray(person.combined_credits?.crew)
+			typeof person.name !== 'string' ||
+			!rows(person.combined_credits?.cast) ||
+			!rows(person.combined_credits?.crew)
 		)
 			invalidResponse();
 		const seen = new Set<string>();
