@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { Button, Icon } from '@atmo-dev/kit';
 	import { FileArchive, LoaderCircle } from '@sketchyicons/svelte';
@@ -54,11 +54,13 @@
 		| { name: 'importing'; done: number; total: number; current: string; waitUntil?: number }
 		| { name: 'finished'; totals: Totals };
 
-	const JOB_KEY = 'atmo-watch:letterboxd-import';
-	/** Matches from before shows and better matching are found again; picks by hand are kept. */
-	const OLD_MATCH_KEY = 'atmo-watch:letterboxd-matches';
-	const MATCH_KEY = 'atmo-watch:letterboxd-matches-v2';
-	const SKIP_KEY = 'atmo-watch:letterboxd-skipped';
+	// The layout remounts on account changes. Never retarget work already in flight.
+	const expectedDid = untrack(() => data.did);
+	const JOB_KEY = `atmo-watch:letterboxd-import:${expectedDid}`;
+	const MATCH_KEY = `atmo-watch:letterboxd-matches-v2:${expectedDid}`;
+	const SKIP_KEY = `atmo-watch:letterboxd-skipped:${expectedDid}`;
+	let mounted = false;
+	const active = () => mounted && expectedDid === data.did;
 	/** Matching batches in flight at once. */
 	const MATCH_PARALLEL = 3;
 
@@ -123,28 +125,29 @@
 	function writeJson(key: string, value: unknown) {
 		try {
 			localStorage.setItem(key, JSON.stringify(value));
+			return true;
 		} catch {
-			// Storage is full or blocked: the import still works, it just can't resume.
+			return false;
 		}
 	}
 
 	onMount(() => {
-		const old = readJson<Record<string, FilmMatch | null>>(OLD_MATCH_KEY);
-		if (old) {
-			const hand = Object.fromEntries(Object.entries(old).filter(([, match]) => match?.manual));
-			writeJson(MATCH_KEY, { ...hand, ...(readJson(MATCH_KEY) ?? {}) });
-			localStorage.removeItem(OLD_MATCH_KEY);
-		}
+		mounted = true;
+		// Old jobs and choices have no trustworthy destination binding. Start from a fresh preview.
 		const job = readJson<Job>(JOB_KEY);
-		if (job && job.did === data.did && job.done < job.items.length) pending = job;
+		if (job && job.did === expectedDid && job.done < job.items.length) pending = job;
 		skipped = readJson<string[]>(SKIP_KEY) ?? [];
 		const timer = setInterval(() => (now = Date.now()), 1000);
-		return () => clearInterval(timer);
+		return () => {
+			mounted = false;
+			clearInterval(timer);
+		};
 	});
 
 	function failure(cause: unknown, fallback: string) {
 		if (cause instanceof LetterboxdExportError) return cause.message;
 		const status = (cause as { status?: unknown })?.status;
+		if (status === 409) return 'Check your account and library before continuing.';
 		if (status === 401) return 'Your session ended. Log in again, then retry.';
 		return fallback;
 	}
@@ -170,6 +173,7 @@
 	}
 
 	async function match(parsed: LetterboxdExport) {
+		if (!expectedDid || !active()) return;
 		problem = null;
 		const films = exportFilms(parsed);
 		const cached = readJson<Record<string, FilmMatch | null>>(MATCH_KEY) ?? {};
@@ -193,9 +197,10 @@
 			let next = 0;
 			await Promise.all(
 				Array.from({ length: Math.min(MATCH_PARALLEL, batches.length) }, async () => {
-					while (next < batches.length) {
+					while (active() && next < batches.length) {
 						const batch = batches[next++];
-						Object.assign(matches, await matchLetterboxdFilms(batch));
+						Object.assign(matches, await matchLetterboxdFilms({ expectedDid, films: batch }));
+						if (!active()) return;
 						done += batch.length;
 						step = { name: 'matching', done, total: films.length };
 						writeJson(MATCH_KEY, { ...cached, ...matches });
@@ -203,7 +208,9 @@
 				})
 			);
 
-			const existing = await loadImportState();
+			if (!active()) return;
+			const existing = await loadImportState({ expectedDid });
+			if (!active()) return;
 			picked = hand;
 			fixing = null;
 			loaded = { parsed, films, matches, existing };
@@ -277,11 +284,19 @@
 	}
 
 	async function run(job: Job) {
+		if (!active() || job.did !== expectedDid) return;
 		pending = null;
 		problem = null;
-		writeJson(JOB_KEY, job);
-
 		while (job.done < job.items.length) {
+			if (!active()) return;
+			if (!writeJson(JOB_KEY, job)) {
+				pending = job;
+				step = { name: 'pick' };
+				problem = {
+					message: 'Progress could not be saved. Allow storage or free space before continuing.'
+				};
+				return;
+			}
 			const batch = job.items.slice(job.done, job.done + IMPORT_BATCH_SIZE);
 			const progress = {
 				name: 'importing' as const,
@@ -292,7 +307,8 @@
 			step = progress;
 			let result: Awaited<ReturnType<typeof importLetterboxdBatch>>;
 			try {
-				result = await importLetterboxdBatch(batch);
+				result = await importLetterboxdBatch({ expectedDid: job.did, items: batch });
+				if (!active()) return;
 				if (!result) throw new Error('No answer');
 			} catch (cause) {
 				pending = job;
@@ -314,7 +330,6 @@
 			job.updated = (job.updated ?? 0) + result.updated;
 			job.failed += result.failed;
 			job.done += batch.length;
-			writeJson(JOB_KEY, job);
 		}
 
 		localStorage.removeItem(JOB_KEY);
@@ -330,15 +345,23 @@
 	}
 
 	async function start(current: ImportPlan) {
-		if (!data.did) return;
-		// Things an import wrote before imports were remembered: remember them now.
-		for (let index = 0; index < current.known.length; index += REMEMBER_BATCH_SIZE) {
-			await rememberImported(current.known.slice(index, index + REMEMBER_BATCH_SIZE)).catch(
-				() => {}
-			);
+		if (!expectedDid || !active() || step.name !== 'review') return;
+		step = { name: 'importing', done: 0, total: current.items.length, current: '' };
+		try {
+			for (let index = 0; index < current.known.length; index += REMEMBER_BATCH_SIZE) {
+				if (!active()) return;
+				await rememberImported({
+					expectedDid,
+					keys: current.known.slice(index, index + REMEMBER_BATCH_SIZE)
+				});
+			}
+		} catch (cause) {
+			step = { name: 'pick' };
+			problem = { message: failure(cause, 'Could not save your import history. Try again.') };
+			return;
 		}
 		void run({
-			did: data.did,
+			did: expectedDid,
 			items: current.items,
 			done: 0,
 			written: 0,

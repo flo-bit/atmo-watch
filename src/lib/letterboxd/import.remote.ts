@@ -11,11 +11,15 @@ import {
 import { d1Ledger } from './ledger.server';
 import { IMPORT_BATCH_SIZE, MATCH_BATCH_SIZE, MAX_LIST_ITEMS, REMEMBER_BATCH_SIZE } from './plan';
 
-function requireSession() {
+const expectedDid = v.pipe(v.string(), v.maxLength(2048));
+
+function requireSession(destination: string) {
 	const { locals, platform } = getRequestEvent();
 	if (!locals.client || !locals.did) error(401, 'Log in to import');
+	if (locals.did !== destination) error(409, 'Sign back in to the original account to import.');
 	const db = platform?.env.DB;
-	return { client: locals.client, did: locals.did, ledger: db ? d1Ledger(db) : undefined };
+	if (!db) error(503, 'Import history is unavailable. Try again later.');
+	return { client: locals.client, did: locals.did, ledger: d1Ledger(db) };
 }
 
 const filmSchema = v.object({
@@ -113,15 +117,15 @@ const itemSchema = v.variant('kind', [
 ]);
 
 export const matchLetterboxdFilms = command(
-	v.pipe(v.array(filmSchema), v.maxLength(MATCH_BATCH_SIZE)),
-	async (films) => {
-		requireSession();
+	v.object({ expectedDid, films: v.pipe(v.array(filmSchema), v.maxLength(MATCH_BATCH_SIZE)) }),
+	async ({ expectedDid, films }) => {
+		requireSession(expectedDid);
 		return matchFilms(films);
 	}
 );
 
-export const loadImportState = command(async () => {
-	const { client, did, ledger } = requireSession();
+export const loadImportState = command(v.object({ expectedDid }), async ({ expectedDid }) => {
+	const { client, did, ledger } = requireSession(expectedDid);
 	try {
 		return await loadExistingState(client, did, ledger);
 	} catch (cause) {
@@ -131,9 +135,12 @@ export const loadImportState = command(async () => {
 });
 
 export const importLetterboxdBatch = command(
-	v.pipe(v.array(itemSchema), v.minLength(1), v.maxLength(IMPORT_BATCH_SIZE)),
-	async (items) => {
-		const { client, did, ledger } = requireSession();
+	v.object({
+		expectedDid,
+		items: v.pipe(v.array(itemSchema), v.minLength(1), v.maxLength(IMPORT_BATCH_SIZE))
+	}),
+	async ({ expectedDid, items }) => {
+		const { client, did, ledger } = requireSession(expectedDid);
 		try {
 			return { ok: true as const, ...(await writeImportBatch(client, did, items, ledger)) };
 		} catch (cause) {
@@ -148,9 +155,12 @@ export const importLetterboxdBatch = command(
 
 /** Remembers records an earlier import wrote (see `ImportPlan.known`). */
 export const rememberImported = command(
-	v.pipe(v.array(v.pipe(v.string(), v.regex(RKEY))), v.maxLength(REMEMBER_BATCH_SIZE)),
-	async (keys) => {
-		const { did, ledger } = requireSession();
-		await ledger?.add(did, keys);
+	v.object({
+		expectedDid,
+		keys: v.pipe(v.array(v.pipe(v.string(), v.regex(RKEY))), v.maxLength(REMEMBER_BATCH_SIZE))
+	}),
+	async ({ expectedDid, keys }) => {
+		const { did, ledger } = requireSession(expectedDid);
+		await ledger.add(did, keys);
 	}
 );
