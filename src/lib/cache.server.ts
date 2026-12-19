@@ -9,6 +9,7 @@ type PublicDataCache = {
 };
 
 type MemoryEntry = {
+	bytes: number;
 	expiresAt: number;
 	value: unknown;
 };
@@ -22,7 +23,15 @@ const CACHE_VERSION = 'v1';
 const CACHE_URL_BASE = 'https://atmo.watch/__data-cache/';
 const CACHE_EXPIRY_HEADER = 'X-Atmo-Cache-Expires-At';
 const MAX_MEMORY_ENTRIES = 500;
+// Serialized payload budget, not an estimate of JS heap usage.
+const MAX_MEMORY_BYTES = 16 * 1024 * 1024;
 const memoryCache = new Map<string, MemoryEntry>();
+let memoryBytes = 0;
+
+function evict(key: string) {
+	memoryBytes -= memoryCache.get(key)?.bytes ?? 0;
+	memoryCache.delete(key);
+}
 
 function versionedKey(key: string) {
 	return `${CACHE_VERSION}:${key}`;
@@ -44,7 +53,7 @@ function readMemoryCache(key: string) {
 	const entry = memoryCache.get(key);
 	if (!entry) return undefined;
 	if (entry.expiresAt <= Date.now()) {
-		memoryCache.delete(key);
+		evict(key);
 		return undefined;
 	}
 
@@ -54,14 +63,15 @@ function readMemoryCache(key: string) {
 	return entry.value;
 }
 
-function writeMemoryCache(key: string, value: unknown, ttl: number) {
-	memoryCache.delete(key);
-	memoryCache.set(key, { expiresAt: Date.now() + ttl * 1000, value });
-
-	while (memoryCache.size > MAX_MEMORY_ENTRIES) {
+function writeMemoryCache(key: string, value: unknown, expiresAt: number, bytes: number) {
+	evict(key);
+	if (bytes > MAX_MEMORY_BYTES) return;
+	memoryCache.set(key, { expiresAt, value, bytes });
+	memoryBytes += bytes;
+	while (memoryCache.size > MAX_MEMORY_ENTRIES || memoryBytes > MAX_MEMORY_BYTES) {
 		const oldestKey = memoryCache.keys().next().value;
 		if (oldestKey === undefined) break;
-		memoryCache.delete(oldestKey);
+		evict(oldestKey);
 	}
 }
 
@@ -83,28 +93,36 @@ export function getPublicDataCache(ttl: number): PublicDataCache {
 
 			// Do not restart the TTL when an almost-expired edge entry warms an isolate.
 			// Older entries without this header keep their existing behavior.
-			const expiresAt = response.headers.get(CACHE_EXPIRY_HEADER);
-			const remainingTtl =
-				expiresAt === null ? ttl : Math.min(ttl, (Number(expiresAt) - Date.now()) / 1000);
-			if (!Number.isFinite(remainingTtl) || remainingTtl <= 0) return undefined;
-
-			const value = (await response.json()) as unknown;
-			writeMemoryCache(key, value, remainingTtl);
+			const header = response.headers.get(CACHE_EXPIRY_HEADER);
+			const expiresAt = Math.min(
+				Date.now() + ttl * 1000,
+				header === null ? Infinity : Number(header)
+			);
+			if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) return undefined;
+			const bytes = await response.arrayBuffer();
+			// A non-cancellable edge read may finish after a timeout and a newer fill.
+			const newer = readMemoryCache(key);
+			if (newer !== undefined) return newer;
+			if (expiresAt <= Date.now()) return undefined;
+			const value: unknown = JSON.parse(new TextDecoder().decode(bytes));
+			writeMemoryCache(key, value, expiresAt, bytes.byteLength);
 			return value;
 		},
 		async set(key, value) {
-			writeMemoryCache(key, value, ttl);
+			const expiresAt = Date.now() + ttl * 1000;
+			const bytes = new TextEncoder().encode(JSON.stringify(value));
+			writeMemoryCache(key, value, expiresAt, bytes.byteLength);
 
 			const cloudflareCache = getCloudflareCache();
 			if (!cloudflareCache) return;
 
 			await cloudflareCache.put(
 				cacheRequest(key),
-				new Response(JSON.stringify(value), {
+				new Response(bytes, {
 					headers: {
 						'Cache-Control': `public, max-age=${ttl}`,
 						'Content-Type': 'application/json; charset=utf-8',
-						[CACHE_EXPIRY_HEADER]: String(Date.now() + ttl * 1000)
+						[CACHE_EXPIRY_HEADER]: String(expiresAt)
 					}
 				})
 			);
