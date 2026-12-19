@@ -221,7 +221,7 @@ The Worker has three dedicated KV bindings:
 - `OAUTH_SESSIONS` and `OAUTH_STATES` store AT Protocol OAuth sessions and state.
 - `MEDIA_CACHE` stores the small, slow-changing OMDb ratings dataset and site-wide TMDB artwork overrides.
 
-General TMDB data uses Cloudflare's Cache API with a small per-isolate memory cache, avoiding high-volume KV writes for media and search caching.
+General TMDB data uses Cloudflare's Cache API with a per-isolate LRU limited to 500 entries and 16 MiB of serialized payloads (not a JS heap limit). Title details and ranked, deduplicated person credits are cached for a week. Expanded TV details supply the first three hours of schedule data, then a short refresh can replace that view; on transient failure the page uses the still-valid weekly snapshot. Confirmed missing or excluded IDs get a two-minute negative entry. A schedule exclusion masks the expanded title, not just its schedule. Never cache transient catalog errors or share in-flight I/O between Worker requests.
 
 Posters on profiles, lists, the diary, reviews and friends' activity come from the records. popfeed.social's own list items (and some of its reviews) carry only the TMDB id, without a poster or title. `fillMissingPosters` (`src/lib/tmdb-posters.server.ts`) looks those up per page in the loaders, at most six at a time within three seconds, and caches each title's poster, title and year for a week. Anything still without a poster shows Kit's `PosterPlaceholder` (title and year). A record's `posterUrl` is used only on `https://image.tmdb.org/` (Kit's `recordPoster`); other hosts count as no poster, so the title gets TMDB's.
 
@@ -272,7 +272,7 @@ The layout preloads code on hover and data on tap, not hover. Horizontal rows op
 
 Search navigation warms shared title code when results appear. Only an unambiguous exact first result (at least four characters, still visible and selected after 350 ms) can preload route data, at most once per opening and once a minute per tab. This runs the actual page loader, including friends for a viewer; no second data cache is maintained. Pickers and connections reporting Save-Data or below 4G skip both hints.
 
-- TMDB media-detail and theaters GETs use a cancellable direct transport with a **2.5-second** deadline, avoiding the SDK retry loop.
+- TMDB GETs use a cancellable direct transport with a **2.5-second** deadline, avoiding the SDK retry loop. ID-based catalog reads include cache lookup in this budget. Optional schedule refreshes get at most **900 ms** of the remaining detail budget. Catalog fills use `waitUntil` for edge persistence. These are not end-to-end page deadlines.
 - Contrail server reads execute in-process against D1, with no separate API transport. D1 operations are not cancellable by the page's network deadline.
 - OMDb fetches have a **1.8-second** deadline inside a **3.5-second** total enrichment budget. Title pages stream these optional ratings alongside friends; catalog validation and community robots decisions still precede SSR. Failures retain the transient-failure/quota backoff.
 - Public cache reads/writes have **750 ms** bounded awaits; artwork KV reads have **one-second** bounded awaits. These platform operations are not cancellable, so the limits stop waiting rather than aborting the operation.
