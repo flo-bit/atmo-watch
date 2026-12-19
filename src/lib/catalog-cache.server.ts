@@ -1,7 +1,12 @@
 import { getRequestEvent } from '$app/server';
 import { TMDBError } from '@lorenzopant/tmdb';
 import { DeadlineError, withTimeout } from './upstream.server';
-import { getPublicDataCache, readPublicDataCache, writePublicDataCache } from './cache.server';
+import {
+	getPublicDataCache,
+	hasLocalNegative,
+	readPublicDataCache,
+	writePublicDataCache
+} from './cache.server';
 
 // Workers I/O cannot be shared across requests. Keep only the settled public
 // value in shared caches; never join work owned by another request or signal.
@@ -43,20 +48,24 @@ export function catalogRead<T extends object>(
 	if (pending) return pending as Promise<T>;
 	async function read(deadline: AbortSignal) {
 		const cached = await readPublicDataCache<T | null>(cache, key);
-		if (cached === null) throw new TMDBError('Catalog entry not found', 404);
+		if (cached === null || hasLocalNegative(denyKey))
+			throw new TMDBError('Catalog entry not found', 404);
 		if (cached !== undefined) return cached;
+		let value: T;
 		try {
 			deadline.throwIfAborted();
-			const value = await load(deadline);
+			value = await load(deadline);
 			deadline.throwIfAborted();
-			persist(writePublicDataCache(cache, key, value));
-			return value;
 		} catch (cause) {
 			if (cause instanceof TMDBError && cause.http_status_code === 404) {
 				persist(writePublicDataCache(getPublicDataCache(120), denyKey, null));
 			}
 			throw cause;
 		}
+		// A second request may have learned this entry is now excluded.
+		if (hasLocalNegative(denyKey)) throw new TMDBError('Catalog entry not found', 404);
+		persist(writePublicDataCache(cache, key, value));
+		return value;
 	}
 	const result = withTimeout('Catalog read', timeoutMs, read, signal)
 		.catch((cause) => {

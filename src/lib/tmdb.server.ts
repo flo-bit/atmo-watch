@@ -3,6 +3,7 @@ import {
 	cachePublicData,
 	getPersistentPublicDataCache,
 	getPublicDataCache,
+	hasLocalNegative,
 	readPublicDataCache,
 	writePublicDataCache
 } from '$lib/cache.server';
@@ -135,9 +136,14 @@ function mediaCacheKey(type: SupportedCreativeWorkType, id: number) {
 	return `tmdb:media:v4:${type}:${id}`;
 }
 
+function validDate(value: unknown) {
+	return value === null || typeof value === 'string';
+}
+
 function validSeries(source: TVSeriesDetails) {
 	return (
 		typeof source.name === 'string' &&
+		validDate(source.first_air_date) &&
 		Array.isArray(source.episode_run_time) &&
 		rows(source.genres) &&
 		rows(source.seasons ?? []) &&
@@ -178,6 +184,7 @@ function getMediaSource(
 				) ||
 				(creativeWorkType === 'movie'
 					? !('release_date' in details) ||
+						!validDate(details.release_date) ||
 						typeof details.title !== 'string' ||
 						!rows(details.production_companies ?? [])
 					: !('first_air_date' in details) || !validSeries(details))
@@ -194,27 +201,30 @@ async function getPageSource(tmdbId: number, type: SupportedCreativeWorkType) {
 	const started = Date.now();
 	const details = await getMediaSource(tmdbId, type, getPublicDataCache(MEDIA_DATA_TTL));
 	if (!('first_air_date' in details)) return { details, tvDetails: null };
+	const denyKey = mediaCacheKey(type, tmdbId);
 	const budget = Math.min(900, 2500 - (Date.now() - started));
-	if (budget <= 0 || Date.now() - details.fetchedAt < TV_SCHEDULE_TTL * 1000)
-		return { details, tvDetails: details };
-	try {
-		const tvDetails = await catalogRead(
-			getPublicDataCache(TV_SCHEDULE_TTL),
-			`tmdb:tv-schedule:v2:${tmdbId}`,
-			async (deadline) => {
-				const current = await getTmdbJson<TVSeriesDetails>(`tv/${tmdbId}`, {}, deadline);
-				if (current?.id !== tmdbId) invalidResponse();
-				if (current.adult) throw adultNotFound();
-				if (!validSeries(current) || !rows(current.seasons)) invalidResponse();
-				return current;
-			},
-			{ timeoutMs: budget, denyKey: mediaCacheKey(type, tmdbId) }
-		);
-		return { details, tvDetails };
-	} catch (cause) {
-		if (cause instanceof TMDBError && cause.http_status_code === 404) throw cause;
-		return { details, tvDetails: details };
+	let tvDetails: TVSeriesDetails = details;
+	if (budget > 0 && Date.now() - details.fetchedAt >= TV_SCHEDULE_TTL * 1000) {
+		try {
+			tvDetails = await catalogRead(
+				getPublicDataCache(TV_SCHEDULE_TTL),
+				`tmdb:tv-schedule:v2:${tmdbId}`,
+				async (deadline) => {
+					const current = await getTmdbJson<TVSeriesDetails>(`tv/${tmdbId}`, {}, deadline);
+					if (current?.id !== tmdbId) invalidResponse();
+					if (current.adult) throw adultNotFound();
+					if (!validSeries(current) || !rows(current.seasons)) invalidResponse();
+					return current;
+				},
+				{ timeoutMs: budget, denyKey }
+			);
+		} catch (cause) {
+			if (cause instanceof TMDBError && cause.http_status_code === 404) throw cause;
+		}
 	}
+	// Never serve an already-captured snapshot over a concurrent exclusion.
+	if (hasLocalNegative(denyKey)) throw new TMDBError('Catalog entry not found', 404);
+	return { details, tvDetails };
 }
 
 function fromTmdbMediaType(mediaType: TmdbMediaType): SupportedCreativeWorkType {

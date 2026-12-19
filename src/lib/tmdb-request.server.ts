@@ -1,6 +1,6 @@
 import { env } from '$env/dynamic/private';
 import { TMDBError } from '@lorenzopant/tmdb';
-import { DeadlineError, fetchWithDeadline } from '$lib/upstream.server';
+import { DeadlineError, withTimeout } from '$lib/upstream.server';
 
 /**
  * The TMDB SDK doesn't accept AbortSignal or an injectable fetch. Use bounded
@@ -24,11 +24,20 @@ export async function getTmdbJson<T>(
 	else url.searchParams.set('api_key', token);
 
 	try {
-		const response = await fetchWithDeadline(url, { headers, signal }, 2_500);
-		if (!response.ok) {
-			throw new TMDBError(`TMDB request failed with HTTP ${response.status}`, response.status);
-		}
-		return (await response.json()) as T;
+		return await withTimeout(
+			'TMDB request',
+			2_500,
+			async (deadline) => {
+				const response = await fetch(url, { headers, signal: deadline });
+				if (!response.ok) {
+					// A stalled error body must not turn a known exclusion into a timeout.
+					void response.body?.cancel().catch(() => {});
+					throw new TMDBError(`TMDB request failed with HTTP ${response.status}`, response.status);
+				}
+				return (await response.json()) as T;
+			},
+			signal
+		);
 	} catch (cause) {
 		// Avoid leaking credential-bearing URLs or upstream response text.
 		if (signal?.aborted || cause instanceof TMDBError || cause instanceof DeadlineError)

@@ -138,6 +138,60 @@ it('honors a known TV exclusion even when cache persistence outlasts the refresh
 	await expect(getDetails(31, 'tv_show')).rejects.toMatchObject({ http_status_code: 404 });
 });
 
+it.each(['timeout', 'success'])(
+	'does not serve a concurrent TV exclusion after %s',
+	async (outcome) => {
+		const id = outcome === 'timeout' ? 61 : 62;
+		fetcher.mockImplementationOnce(() => Response.json(show(id)));
+		await getStreamingMediaPage(id, 'tv_show', null);
+		await vi.advanceTimersByTimeAsync(10_800_000);
+		fetcher
+			.mockImplementationOnce(async () => {
+				if (outcome === 'timeout') return stall();
+				await new Promise((resolve) => setTimeout(resolve, 600));
+				return Response.json(show(id));
+			})
+			.mockImplementationOnce(() => Response.json({ ...show(id), adult: true }));
+		const first = getStreamingMediaPage(id, 'tv_show', null).catch((cause) => cause);
+		await vi.advanceTimersByTimeAsync(5);
+		scope.locals = {};
+		await expect(getStreamingMediaPage(id, 'tv_show', null)).rejects.toMatchObject({
+			http_status_code: 404
+		});
+		await vi.advanceTimersByTimeAsync(900);
+		expect(await first).toMatchObject({ http_status_code: 404 });
+	}
+);
+
+it('takes a schedule 404 at headers even if the body never completes', async () => {
+	fetcher.mockImplementationOnce(() => Response.json(show(63)));
+	await getStreamingMediaPage(63, 'tv_show', null);
+	await vi.advanceTimersByTimeAsync(10_800_000);
+	const cancel = vi.fn();
+	fetcher.mockImplementationOnce(
+		() => new Response(new ReadableStream({ cancel }), { status: 404 })
+	);
+	const pending = getStreamingMediaPage(63, 'tv_show', null).catch((cause) => cause);
+	await vi.advanceTimersByTimeAsync(901);
+	expect(await pending).toMatchObject({ http_status_code: 404 });
+	expect(cancel).toHaveBeenCalledOnce();
+});
+
+it.each(['movie', 'tv_show'] as const)(
+	'rejects malformed %s dates before caching and accepts unknown dates',
+	async (kind) => {
+		const id = 64;
+		const data = kind === 'movie' ? media(id) : show(id);
+		const key = kind === 'movie' ? 'release_date' : 'first_air_date';
+		fetcher
+			.mockImplementationOnce(() => Response.json({ ...data, [key]: 2001 }))
+			.mockImplementationOnce(() => Response.json({ ...data, [key]: null }));
+		await expect(getDetails(id, kind)).rejects.toMatchObject({ http_status_code: 502 });
+		expect((await getDetails(id, kind)).releaseDate).toBeNull();
+		expect(fetcher).toHaveBeenCalledTimes(2);
+	}
+);
+
 it('bounds cache lookup and stalled body together', async () => {
 	const { cache } = installTestCache();
 	cache.match.mockImplementation(() => new Promise(() => {}));

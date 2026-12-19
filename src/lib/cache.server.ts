@@ -63,6 +63,11 @@ function readMemoryCache(key: string) {
 	return entry.value;
 }
 
+/** Synchronous check for a settled negative while another request was awaiting I/O. */
+export function hasLocalNegative(key: string) {
+	return readMemoryCache(versionedKey(key)) === null;
+}
+
 function writeMemoryCache(key: string, value: unknown, expiresAt: number, bytes: number) {
 	evict(key);
 	if (bytes > MAX_MEMORY_BYTES) return;
