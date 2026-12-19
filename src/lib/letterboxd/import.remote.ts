@@ -44,7 +44,9 @@ const replacesSchema = v.optional(
 	})
 );
 
+const sourceSchema = v.pipe(v.string(), v.regex(/^[A-Za-z0-9:~-]{1,140}$/));
 const mediaEntries = {
+	source: sourceSchema,
 	tmdbId: tmdbIdSchema,
 	creativeWorkType: v.optional(v.literal('tv_show')),
 	title: v.pipe(v.string(), v.maxLength(1000)),
@@ -91,6 +93,7 @@ const itemSchema = v.variant('kind', [
 	}),
 	v.object({
 		kind: v.literal('list'),
+		source: v.optional(v.literal('favorites')),
 		list: listRefSchema,
 		description: v.pipe(v.string(), v.maxLength(500)),
 		tags: v.pipe(v.array(v.pipe(v.string(), v.maxLength(50))), v.maxLength(100)),

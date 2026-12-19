@@ -91,6 +91,21 @@ function fakeClient(options: {
 				return { ok: true, data: { records: options.records?.[params.collection] ?? [] } };
 			}
 			if (method === 'com.atproto.repo.getRecord') {
+				const record = options.records?.[params.collection]?.find((r) =>
+					r.uri.endsWith(`/${params.rkey}`)
+				);
+				if (record) return { ok: true, data: record };
+				if (['3knew', '3kliked'].includes(params.rkey))
+					return {
+						ok: true,
+						data: {
+							cid: revision,
+							value: {
+								$type: params.collection,
+								listType: params.rkey === '3knew' ? 'movie_watchlist' : 'liked'
+							}
+						}
+					};
 				return options.existingRkeys?.has(params.rkey)
 					? { ok: true, data: {} }
 					: { ok: false, status: 400, data: { error: 'RecordNotFound' } };
@@ -187,7 +202,10 @@ function fakePds(options: {
 			if (params.collection === 'social.popfeed.feed.list') {
 				const list = lists.get(params.rkey);
 				return list
-					? { ok: true, data: { cid: list.cid, value: list.value } }
+					? {
+							ok: true,
+							data: { cid: list.cid, value: { $type: params.collection, ...list.value } }
+						}
 					: { ok: false, status: 400, data: { error: 'RecordNotFound' } };
 			}
 			return items.has(params.rkey)
@@ -252,6 +270,8 @@ describe('lists the import adds to', () => {
 		const added: string[] = [];
 		const client = {
 			get: vi.fn(async (_method: string, { params }: { params: Record<string, string> }) => {
+				if (params.rkey === '3kheart')
+					return { ok: true, data: list('3kheart', { name: 'Liked', listType: 'liked' }) };
 				if (_method === 'com.atproto.repo.getRecord')
 					return { ok: false, status: 400, data: { error: 'RecordNotFound' } };
 				if (params.collection !== 'social.popfeed.feed.list') {
@@ -492,6 +512,7 @@ describe('writeImportBatch', () => {
 		expect(puts).toHaveLength(1);
 		expect(puts[0]).toMatchObject({ rkey: '3kcomfort', swapRecord: 'cid-0-0' });
 		expect(lists.get('3kcomfort')!.value).toEqual({
+			$type: 'social.popfeed.feed.list',
 			name: 'Comfort films',
 			description: 'mine',
 			ordered: true,
@@ -614,6 +635,35 @@ describe('writeImportBatch', () => {
 			{ kind: 'listItem', list: resumed, tmdbId: 3, title: 'c', date: fresh.date, note: '' }
 		]);
 		expect(lists.get(rkey)!.value.itemOrder).toEqual([itemUri(2), itemUri(1), itemUri(3), mine]);
+	});
+
+	it('checks replaced order entries at the PDS despite a stale positive index hit', async () => {
+		const uri = `at://${did}/social.popfeed.feed.list/3kcomfort`;
+		const list = { name: 'Comfort films', date: '2024-07-01', uri };
+		const old = `at://${did}/social.popfeed.feed.listItem/3kold`;
+		const mine = `at://${did}/social.popfeed.feed.listItem/3kmine`;
+		const replacement = importListItemUri(did, { list, tmdbId: 129 });
+		indexItems({
+			[uri]: [
+				{ uri: old, tmdbId: '4' },
+				{ uri: mine, tmdbId: '5' }
+			]
+		});
+		const { client, lists } = fakePds({
+			lists: { '3kcomfort': { name: list.name, itemOrder: [old, mine] } },
+			items: new Set(['3kmine', replacement.split('/').pop()!])
+		});
+		await writeImportBatch(client, did, [
+			{
+				kind: 'list',
+				list,
+				description: '',
+				tags: [],
+				itemOrder: [129, mine],
+				replaced: [{ uri: old, entry: 129 }]
+			}
+		]);
+		expect(lists.get('3kcomfort')!.value.itemOrder).toEqual([replacement, mine]);
 	});
 
 	it('drops order entries whose items were deleted', async () => {
@@ -887,6 +937,17 @@ describe('re-runs that correct earlier imports', () => {
 						}
 					};
 				}
+				if (params.collection === 'social.popfeed.feed.list')
+					return {
+						ok: true,
+						data: {
+							cid: revision,
+							value: {
+								$type: params.collection,
+								listType: params.rkey === '3kshows' ? 'tv_show_watchlist' : 'watched'
+							}
+						}
+					};
 				if (fail.getRecord) return { ok: false, status: fail.getRecord, data: {} };
 				const record = records[params.rkey];
 				return record && record.collection === params.collection
@@ -933,11 +994,10 @@ describe('re-runs that correct earlier imports', () => {
 		const rows = keys.map((rkey) => ({
 			rkey,
 			collection: 'social.popfeed.feed.review',
+			source: 'review:original',
 			cid: 'c1'
 		}));
-		const ready = ledger
-			.reserve(did, 'initial', rows)
-			.then(() => ledger.confirm(did, 'initial', rows));
+		const ready = ledger.reserve(did, 'initial', rows).then((id) => ledger.confirm(did, id, rows));
 		return {
 			...ledger,
 			load: async (...args: Parameters<typeof ledger.load>) => {
@@ -948,6 +1008,7 @@ describe('re-runs that correct earlier imports', () => {
 	};
 
 	const wrongItem: ImportItem = {
+		source: 'review:original',
 		kind: 'review',
 		tmdbId: 784047,
 		title: "Creating The Queen's Gambit",
@@ -1083,6 +1144,7 @@ describe('re-runs that correct earlier imports', () => {
 			backdrop: null
 		}) as unknown as Record<string, unknown>;
 		const update: ImportItem = {
+			source: 'review:original',
 			kind: 'rating',
 			tmdbId: 1,
 			title: '45 Years',

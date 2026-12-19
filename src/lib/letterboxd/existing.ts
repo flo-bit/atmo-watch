@@ -140,6 +140,7 @@ export function existingStateFrom(
 		const tmdbId = value.identifiers?.tmdbId;
 		const receipt = receipts?.get(rkey);
 		importedRecords.push({
+			...(receipt?.source ? { source: receipt.source } : {}),
 			verified: Boolean(
 				receipt?.cid &&
 				receipt.cid === record.cid &&
@@ -212,5 +213,18 @@ export function existingStateFrom(
 	state.imported = imported;
 	state.importedRecords = importedRecords;
 	state.rkeys = [...reviews, ...records.lists, ...items].map((record) => rkeyOfUri(record.uri));
+	if (receipts) {
+		const present = new Set([...reviews, ...records.lists, ...items].map((record) => record.uri));
+		state.pending = [];
+		state.pendingSources = [];
+		state.removedSources = [];
+		for (const row of receipts.values()) {
+			if (row.pendingId) {
+				state.pending.push(row.rkey);
+				if (row.source) state.pendingSources.push(row.source);
+			} else if (row.source && !present.has(`at://${did}/${row.collection}/${row.rkey}`))
+				state.removedSources.push(row.source);
+		}
+	}
 	return state;
 }

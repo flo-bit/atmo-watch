@@ -31,6 +31,7 @@ function exportOf(parts: Partial<LetterboxdExport>): LetterboxdExport {
 const log = (name: string, year: number, watchedDate: string, rating: number | null) => ({
 	name,
 	year,
+	uri: `https://boxd.it/${year}`,
 	watchedDate,
 	rating,
 	rewatch: false,
@@ -42,6 +43,7 @@ const log = (name: string, year: number, watchedDate: string, rating: number | n
 function recordOf(item: ImportItem, edit: Record<string, unknown> = {}): ImportedRecord | null {
 	const base = {
 		verified: true,
+		source: item.source,
 		tmdbId: '',
 		creativeWorkType: 'movie',
 		title: '',
@@ -177,7 +179,13 @@ describe('current ratings', () => {
 			ratings: [{ name: 'Phoenix', year: 2014, date: '2018-07-05', rating: 4 }]
 		});
 		const phoenix = { [filmKey({ name: 'Phoenix', year: 2014 })]: { tmdbId: 9, title: 'Phoenix' } };
-		const marker: ImportItem = { kind: 'watched', tmdbId: 9, title: 'Phoenix', date: '2018-07-05' };
+		const marker: ImportItem = {
+			source: 'review:2018-07-05:2014',
+			kind: 'watched',
+			tmdbId: 9,
+			title: 'Phoenix',
+			date: '2018-07-05'
+		};
 		const plan = planImport(unrated, phoenix, afterImport([marker]));
 		expect(plan.items).toEqual([
 			expect.objectContaining({
@@ -199,7 +207,7 @@ describe('current ratings', () => {
 
 describe('correcting earlier matches', () => {
 	const gambit = { name: "The Queen's Gambit", year: 2020 };
-	const jazz = { name: 'Jazz', year: 2001 };
+	const jazz = { name: 'Jazz', year: 2001, uri: 'https://boxd.it/jazz' };
 	const pickpocket = { name: 'Pickpocket', year: 1997 };
 	const yiYi = { name: 'Yi Yi', year: 2000 };
 	const data = exportOf({
@@ -213,7 +221,7 @@ describe('correcting earlier matches', () => {
 				date: '2020-06-08',
 				films: [
 					{ ...yiYi, position: 1, note: '', uri: '' },
-					{ ...pickpocket, position: 2, note: 'a note', uri: '' }
+					{ ...pickpocket, position: 2, note: 'a note', uri: 'https://boxd.it/pickpocket' }
 				]
 			}
 		]
@@ -259,6 +267,7 @@ describe('correcting earlier matches', () => {
 			state.rkeys!.push(rkey);
 			state.importedRecords!.push({
 				verified: true,
+				source: entry.source,
 				rkey,
 				uri: itemUri(entry.tmdbId),
 				slot: `list:${listUri}`,
@@ -280,6 +289,42 @@ describe('correcting earlier matches', () => {
 		];
 		return { state, listUri, itemUri };
 	}
+
+	it('does not replace a different source with overlapping search results', () => {
+		const { state } = firstRun();
+		const movie = state.importedRecords!.find((item) => item.tmdbId === '690')!;
+		movie.source = 'list:different-remake';
+		const plan = planImport(data, right, state);
+		expect(plan.items.find((item) => item.kind === 'listItem')).not.toHaveProperty('replaces');
+	});
+
+	it('keeps possible legacy removals out of an automatic rematch', () => {
+		const input = exportOf({ watchlist: data.watchlist });
+		const state: ExistingState = {
+			reviews: [],
+			watched: [],
+			watchlist: [],
+			imported: [importRkey({ kind: 'watchlist', date: '2020-06-11', tmdbId: 16858 })],
+			rkeys: []
+		};
+		const plan = planImport(input, right, state);
+		expect(plan.items).toEqual([]);
+		expect(plan.counts.changed).toBe(1);
+	});
+
+	it('preserves removals across rematches and a new Favorites date', () => {
+		const input = exportOf({ watchlist: data.watchlist, favorites: [jazz] });
+		const first = planImport(input, wrong, undefined, undefined, '2026-12-01');
+		const state: ExistingState = {
+			reviews: [],
+			watched: [],
+			watchlist: [],
+			imported: first.items.map((item) => (item.kind === 'rating' ? item.rkey : importRkey(item))),
+			rkeys: [],
+			removedSources: first.items.flatMap((item) => (item.source ? [item.source] : []))
+		};
+		expect(planImport(input, right, state, undefined, '2026-12-03').items).toEqual([]);
+	});
 
 	it('replaces the record the same export entry got with another film', () => {
 		const { state, listUri, itemUri } = firstRun();

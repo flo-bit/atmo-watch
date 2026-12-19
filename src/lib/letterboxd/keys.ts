@@ -1,4 +1,5 @@
 import type { ImportListRef } from './plan';
+import { filmKey, type LetterboxdFilm } from './export';
 
 /** A date without a time is stored as 12:00 UTC on that day. */
 export function watchedAt(date: string) {
@@ -114,6 +115,13 @@ export function itemFingerprint(value: {
 		typeof value.addedAt === 'string' ? value.addedAt : '',
 		typeof value.completedAt === 'string' ? value.completedAt : ''
 	]);
+}
+
+/** Independent of a TMDB match. A name/year fallback can suppress duplicates,
+ * but only a real Letterboxd entry ID may authorize replacing a record. */
+export function sourceKey(slot: string, film: LetterboxdFilm) {
+	const id = /^https:\/\/boxd\.it\/([a-zA-Z0-9]{1,80})\/?$/.exec(film.uri ?? '')?.[1];
+	return `${slot}:${id ?? `~${fingerprint([filmKey(film)])}`}`;
 }
 
 function fingerprint(parts: unknown[]) {

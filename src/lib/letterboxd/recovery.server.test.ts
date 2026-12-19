@@ -11,6 +11,7 @@ vi.mock('$lib/tmdb.server', () => ({
 	getReviewRecordMetadata: async () => ({ title: 'Movie', genres: [], backdrop: null })
 }));
 const review: ImportReview = {
+	source: 'review:2024-01-01:movie',
 	kind: 'review',
 	tmdbId: 1,
 	title: 'Movie',
@@ -37,6 +38,36 @@ function setup() {
 }
 
 describe('receipt recovery', () => {
+	it.each([429, 400])(
+		'releases only the rejected attempt after %i and permits a fresh preview',
+		async (status) => {
+			const { repo, run, client, ledger } = setup();
+			repo.post.mockReturnValueOnce({
+				ok: false,
+				status,
+				data: { error: status === 400 ? 'InvalidSwap' : 'RateLimitExceeded' }
+			});
+			await expect(run()).rejects.toThrow();
+			repo.seed('other', {});
+			expect((await loadExistingState(client, did, ledger)).imported).toEqual([]);
+			expect(await run()).toMatchObject({ written: 1 });
+		}
+	);
+
+	it('refuses to create orphaned entries after a parent was removed between batches', async () => {
+		const { client, ledger, repo } = setup();
+		const list = { name: 'Mine', date: review.date };
+		await expect(
+			writeImportBatch(
+				client,
+				did,
+				[{ kind: 'listItem', list, tmdbId: 3, title: 'Movie', note: '', date: review.date }],
+				ledger
+			)
+		).rejects.toMatchObject({ status: 409 });
+		expect(repo.post).not.toHaveBeenCalled();
+	});
+
 	it('retries a rejected 429 once at the same head and skips a committed batch', async () => {
 		const { repo, run } = setup();
 		repo.post.mockReturnValueOnce({
@@ -55,13 +86,30 @@ describe('receipt recovery', () => {
 		vi.spyOn(ledger, 'confirm').mockRejectedValueOnce(new Error('offline'));
 		await expect(run()).rejects.toThrow('offline');
 		expect(await run()).toMatchObject({ written: 0, skipped: 1 });
-		expect((await loadExistingState(client, did, ledger)).importedRecords?.[0].verified).toBe(
-			false
-		);
+		const state = await loadExistingState(client, did, ledger);
+		expect(state.importedRecords).toEqual([]);
+		expect(state.pending).toEqual([importRkey(review)]);
 		repo.rows.clear();
 		repo.seed('other', {});
 		await expect(run()).rejects.toMatchObject({ status: 409 });
 		expect(repo.post).toHaveBeenCalledTimes(1);
+	});
+
+	it('keeps a removed source suppressed on a stale rematch even with a new key', async () => {
+		const { repo, run, client, ledger } = setup();
+		await run();
+		repo.rows.clear();
+		repo.seed('other', {});
+		expect((await loadExistingState(client, did, ledger)).removedSources).toEqual([review.source]);
+		expect(await run({ ...review, tmdbId: 7 })).toMatchObject({ skipped: 1 });
+		expect(repo.post).toHaveBeenCalledOnce();
+	});
+
+	it('only the winning reservation may write even for simultaneous retries', async () => {
+		const { run, repo } = setup();
+		await Promise.allSettled([run(), run()]);
+		expect(repo.post).toHaveBeenCalledOnce();
+		expect(repo.rows.size).toBe(1);
 	});
 
 	it('rechecks all fields through the recorded CID, even after preview', async () => {

@@ -133,7 +133,8 @@ export async function loadExistingState(
 		ledger.load(did)
 	]);
 	const own = ownLists(lists, did);
-	return existingStateFrom(did, { reviews, lists, items }, own, [...imported.keys()], imported);
+	const confirmed = [...imported.values()].filter((row) => !row.pendingId).map((row) => row.rkey);
+	return existingStateFrom(did, { reviews, lists, items }, own, confirmed, imported);
 }
 
 async function createList(client: Client, did: Did, name: string, listType: string) {
@@ -262,10 +263,16 @@ async function indexedListItems(did: Did, listUri: string) {
 }
 
 /** `uris` without the person's own list items that no longer exist on their PDS. */
-async function withoutMissingItems(client: Client, did: Did, listUri: string, uris: string[]) {
+async function withoutMissingItems(
+	client: Client,
+	did: Did,
+	listUri: string,
+	uris: string[],
+	recheck: ReadonlySet<string>
+) {
 	const indexed = new Set((await indexedListItems(did, listUri)).map((item) => item.uri));
 	const unknown = uris.filter((uri) => {
-		if (indexed.has(uri) || !isCanonicalResourceUri(uri)) return false;
+		if ((indexed.has(uri) && !recheck.has(uri)) || !isCanonicalResourceUri(uri)) return false;
 		const parsed = parseCanonicalResourceUri(uri);
 		return parsed.repo === did && parsed.collection === LIST_ITEM_COLLECTION;
 	});
@@ -340,7 +347,13 @@ async function updateListOrder(client: Client, did: Did, item: ImportListRecord)
 			orderedFilm(entry) ? [orderedUri(did, item.list, entry)] : []
 		);
 		const present = new Set(
-			await withoutMissingItems(client, did, uri, [...new Set([...current, ...candidates])])
+			await withoutMissingItems(
+				client,
+				did,
+				uri,
+				[...new Set([...current, ...candidates])],
+				new Set([...replacing.keys(), ...replacing.values()])
+			)
 		);
 		const swapped = current.map((entry) => {
 			const next = replacing.get(entry);
@@ -513,11 +526,19 @@ export async function writeImportBatch(
 			? [item.rkey]
 			: [importRkey(item), ...('replaces' in item && item.replaces ? [item.replaces.rkey] : [])]
 	);
-	const history = await ledger.load(did, keys);
+	const sources = items.flatMap((item) => (item.source ? [item.source] : []));
+	const history = await ledger.load(did, keys, sources);
+	const sourceOwners = new Map(
+		[...history.values()].flatMap((row) => (row.source ? [[row.source, row.rkey] as const] : []))
+	);
 	const originalCount = items.length;
 	items = items.filter((item) => {
 		if (item.kind === 'rating' || (item.kind === 'list' && item.list.uri)) return true;
-		const receipt = history.get(importRkey(item));
+		const rkey = importRkey(item);
+		const owner = item.source && sourceOwners.get(item.source);
+		if (owner && owner !== rkey && (!('replaces' in item) || item.replaces?.rkey !== owner))
+			return false;
+		const receipt = history.get(rkey);
 		return !receipt || receipt.pendingHead !== null;
 	});
 	let skipped = originalCount - items.length;
@@ -568,11 +589,13 @@ export async function writeImportBatch(
 		value
 	});
 
+	const sourceOf = new Map<Write, string | undefined>();
 	const replacements = new Map<Write, ImportReplaced>();
 	const ratings: ImportRatingUpdate[] = [];
 	const writes: Write[] = [];
 	const add = (write: Write, item: ImportItem) => {
 		writes.push(write);
+		sourceOf.set(write, item.source);
 		if ('replaces' in item && item.replaces) replacements.set(write, item.replaces);
 	};
 	for (const item of items) {
@@ -582,12 +605,13 @@ export async function writeImportBatch(
 		}
 		if (item.kind === 'list') {
 			if (!item.list.uri) {
-				writes.push(
+				add(
 					create(
 						LIST_COLLECTION,
 						importRkey({ kind: 'list', list: item.list }),
 						buildImportList(item, did)
-					)
+					),
+					item
 				);
 				continue;
 			}
@@ -653,11 +677,18 @@ export async function writeImportBatch(
 		for (const write of writes) {
 			if (existing.has(key(write))) continue;
 			const receipt = history.get(write.rkey);
-			if (receipt && receipt.pendingHead !== head)
+			if (receipt?.pendingId)
 				throw new ImportError('Cannot confirm an earlier import. Review your library.', 409);
 			const old = replacements.get(write);
 			if (old) {
-				if (!(await verifiedRecord(client, did, history.get(old.rkey), old))) {
+				const source = sourceOf.get(write);
+				const original = history.get(old.rkey);
+				if (
+					!source ||
+					source.includes('~') ||
+					source !== original?.source ||
+					!(await verifiedRecord(client, did, original, old))
+				) {
 					skipped++;
 					continue;
 				}
@@ -670,7 +701,12 @@ export async function writeImportBatch(
 			creates.push(write);
 		}
 		for (const item of ratings) {
-			const value = await verifiedRecord(client, did, history.get(item.rkey), item);
+			const receipt = history.get(item.rkey);
+			const value =
+				item.source &&
+				!item.source.includes('~') &&
+				item.source === receipt?.source &&
+				(await verifiedRecord(client, did, receipt, item));
 			if (value)
 				updates.push({
 					$type: 'com.atproto.repo.applyWrites#update',
@@ -682,12 +718,51 @@ export async function writeImportBatch(
 		}
 		const changes = [...creates, ...updates, ...deletes];
 		if (changes.length) {
-			await ledger.reserve(did, head, creates);
+			// Check each parent against the PDS under the same CAS, not an earlier
+			// list selection or the potentially lagging index.
+			const newLists = new Set(
+				creates.filter((w) => w.collection === LIST_COLLECTION).map((w) => `at://${did}/${key(w)}`)
+			);
+			const parents = new Map(
+				creates.flatMap((w) =>
+					w.collection === LIST_ITEM_COLLECTION
+						? [[String(w.value.listUri), w.value.listType] as const]
+						: []
+				)
+			);
+			await mapLimit([...parents], MATCH_CONCURRENCY, async ([uri, type]) => {
+				if (newLists.has(uri)) return;
+				if (!ownListUri(uri, did)) throw new ImportError('Invalid destination list', 409);
+				const { rkey } = parseCanonicalResourceUri(uri as CanonicalResourceUri);
+				const parent = await getOwnRecord(client, did, LIST_COLLECTION, rkey);
+				if (
+					!parent?.cid ||
+					parent.value.$type !== LIST_COLLECTION ||
+					(parent.value.listType || 'default') !== (type || 'default')
+				)
+					throw new ImportError('The destination list changed', 409);
+			});
+			const attempt = await ledger.reserve(
+				did,
+				head,
+				creates.map((write) => ({
+					rkey: write.rkey,
+					collection: write.collection,
+					source: sourceOf.get(write),
+					replaces: replacements.get(write)?.rkey
+				}))
+			);
 			const response = await client.post('com.atproto.repo.applyWrites', {
 				input: { repo: did, swapCommit: head, writes: changes }
 			});
-			if (!response.ok)
+			if (!response.ok) {
+				if (
+					response.status === 429 ||
+					(response.status === 400 && response.data.error === 'InvalidSwap')
+				)
+					await ledger.release(did, attempt);
 				throw new RateLimitedOr(response.status, response.headers, 'Could not save this batch');
+			}
 			const { results, commit } = response.data;
 			if (!isCid(commit?.cid) || commit.cid === head || results?.length !== changes.length)
 				throw new ImportError('Unconfirmed import');
@@ -704,10 +779,17 @@ export async function writeImportBatch(
 				)
 					throw new ImportError('Unexpected import revision');
 				return [
-					{ collection, rkey, cid: result.cid, previous: history.get(rkey)?.cid ?? undefined }
+					{
+						collection,
+						rkey,
+						cid: result.cid,
+						previous: history.get(rkey)?.cid ?? undefined,
+						source: sourceOf.get(creates[index]),
+						replaces: replacements.get(creates[index])?.rkey
+					}
 				];
 			});
-			await ledger.confirm(did, head, saved);
+			await ledger.confirm(did, attempt, saved);
 			await notifyIndex(changes.map((write) => `at://${did}/${key(write)}`));
 			written = creates.filter((write) => write.collection !== LIST_COLLECTION).length;
 			updated = updates.length;

@@ -22,11 +22,16 @@ describe('import ledger', () => {
 	it('rejects attempts to rebind a pending receipt or overwrite a confirmed revision', async () => {
 		const ledger = history();
 		const key = { collection: 'review', rkey: 'k' };
-		await ledger.reserve('a', 'head', [key]);
+		const id = await ledger.reserve('a', 'head', [key]);
 		await expect(ledger.reserve('a', 'other', [key])).rejects.toThrow();
 		await expect(ledger.reserve('a', 'head', [{ ...key, collection: 'item' }])).rejects.toThrow();
-		await ledger.confirm('a', 'head', [{ ...key, cid: 'v1' }]);
+		await ledger.confirm('a', id, [{ ...key, cid: 'v1' }]);
 		await expect(ledger.confirm('a', 'head', [{ ...key, cid: 'v2' }])).rejects.toThrow();
-		expect((await ledger.load('a')).get('k')).toEqual({ ...key, cid: 'v1', pendingHead: null });
+		expect((await ledger.load('a')).get('k')).toMatchObject({
+			...key,
+			cid: 'v1',
+			pendingHead: null,
+			pendingId: null
+		});
 	});
 });

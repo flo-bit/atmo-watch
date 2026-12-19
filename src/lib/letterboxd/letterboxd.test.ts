@@ -84,7 +84,7 @@ describe('letterboxd export', () => {
 
 	it('resolves favourite films by their URI elsewhere in the export', async () => {
 		const { data } = await load();
-		expect(data.favorites).toEqual([
+		expect(data.favorites).toMatchObject([
 			{ name: 'Past Lives', year: 2023 },
 			{ name: 'Dune: Part Two', year: 2024 },
 			{ name: 'Hancock', year: 2008 } // only in a list
@@ -153,7 +153,9 @@ describe('import plan', () => {
 			[603, '2024-05-12', 8],
 			[346648, '2023-08-21', 10]
 		]);
-		expect(plan.items.find((item) => item.kind === 'watched' && item.tmdbId === 965150)).toEqual({
+		expect(
+			plan.items.find((item) => item.kind === 'watched' && item.tmdbId === 965150)
+		).toMatchObject({
 			kind: 'watched',
 			tmdbId: 965150,
 			title: 'Aftersun',
@@ -389,7 +391,7 @@ describe('re-runs and lists', () => {
 			undefined,
 			'2026-12-07'
 		);
-		expect(second.items).toEqual([
+		expect(second.items).toMatchObject([
 			{ kind: 'liked', tmdbId: 346, title: 'Seven Samurai', date: '2025-01-01' }
 		]);
 	});

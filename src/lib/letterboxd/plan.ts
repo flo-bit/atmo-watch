@@ -1,5 +1,12 @@
 import { filmKey, type LetterboxdExport, type LetterboxdFilm } from './export';
-import { importRkey, itemFingerprint, reviewFingerprint, watchedAt } from './keys';
+import {
+	importRkey,
+	itemFingerprint,
+	reviewFingerprint,
+	sourceKey,
+	tidDate,
+	watchedAt
+} from './keys';
 import { normalizeName, truncateBytes } from './text';
 
 export const FAVORITES_LIST = { name: 'Favorites', listType: 'favorites' } as const;
@@ -35,7 +42,7 @@ export type FilmMatch = {
 };
 
 /** A movie or show by TMDB id; a movie unless it says otherwise. */
-export type MediaRef = { tmdbId: number; creativeWorkType?: 'tv_show' };
+export type MediaRef = { tmdbId: number; creativeWorkType?: 'tv_show'; source?: string };
 
 /** How the import tells titles apart: the TMDB id for a movie, `tv_show:<id>` for a show. */
 export function mediaId(media: MediaRef) {
@@ -117,6 +124,7 @@ export type ImportListRef = {
 /** Creates a list, or adds the new films to the order of an existing one. */
 export type ImportListRecord = {
 	kind: 'list';
+	source?: 'favorites';
 	list: ImportListRef;
 	description: string;
 	tags: string[];
@@ -163,6 +171,7 @@ export type ExistingList = {
 export type ImportedRecord = {
 	/** The PDS revision matches a confirmed import receipt, including all extensions. */
 	verified: boolean;
+	source?: string;
 	rkey: string;
 	uri: string;
 	/** A review; an item in the watched list, watchlist or Liked list; or `list:<uri>`. */
@@ -196,6 +205,9 @@ export type ExistingState = {
 	 * these keys that is gone now was removed by hand, so it stays removed.
 	 */
 	imported?: string[];
+	removedSources?: string[];
+	pending?: string[];
+	pendingSources?: string[];
 	/** The records with one of those keys that are here now. */
 	importedRecords?: ImportedRecord[];
 };
@@ -419,6 +431,9 @@ export function planImport(
 	}
 	const imported = new Set(existing.imported ?? []);
 	const present = new Set(existing.rkeys ?? []);
+	const removedSources = new Set(existing.removedSources);
+	const pendingKeys = new Set(existing.pending);
+	const pendingSources = new Set(existing.pendingSources);
 	const importedRecords = new Map(
 		(existing.importedRecords ?? [])
 			.filter((record) => imported.has(record.rkey))
@@ -437,10 +452,40 @@ export function planImport(
 	 * person removed it and it stays removed; if it is there (perhaps edited),
 	 * it is already imported.
 	 */
-	function wasRemoved(key: Parameters<typeof importRkey>[0]) {
-		if (imported.size === 0) return false;
+	function wasRemoved(
+		key: ImportReview | ImportListItem | (MediaRef & { kind: 'listItem'; list: ImportListRef }),
+		match: FilmMatch
+	) {
 		const rkey = importRkey(key);
-		if (!imported.has(rkey)) return false;
+		if (pendingKeys.has(rkey) || (key.source && pendingSources.has(key.source))) {
+			counts.changed++;
+			return true;
+		}
+		if (key.source && removedSources.has(key.source)) {
+			counts.removed++;
+			return true;
+		}
+		if (!imported.has(rkey)) {
+			// Legacy tombstones have no source. A missing candidate on the same
+			// date/list might be this entry. Do not silently restore it under a new ID.
+			if (
+				imported.size &&
+				match.seen?.some((id) => {
+					if (id === mediaId(match)) return false;
+					const media = mediaFromId(id);
+					const alternate = importRkey({
+						...key,
+						tmdbId: media.tmdbId,
+						creativeWorkType: media.creativeWorkType
+					});
+					return imported.has(alternate) && !present.has(alternate);
+				})
+			) {
+				counts.changed++;
+				return true;
+			}
+			return false;
+		}
 		if (present.has(rkey)) counts.existing++;
 		else counts.removed++;
 		return true;
@@ -477,6 +522,7 @@ export function planImport(
 		match: FilmMatch,
 		place: string,
 		slot: string,
+		source: string | undefined,
 		keyOf: (media: MediaRef) => string,
 		expected: string[]
 	): ImportReplaced | 'changed' | undefined {
@@ -497,7 +543,14 @@ export function planImport(
 			return undefined;
 		}
 		if (claimed.has(hit.rkey)) return undefined;
-		if (!hit.verified || !expected.includes(hit.fingerprint)) return 'changed';
+		if (
+			!hit.verified ||
+			!source ||
+			source.includes('~') ||
+			hit.source !== source ||
+			!expected.includes(hit.fingerprint)
+		)
+			return 'changed';
 		claimed.add(hit.rkey);
 		return replaced(hit);
 	}
@@ -532,6 +585,7 @@ export function planImport(
 		counted: 'diary' | 'ratings',
 		diaryRating = item.rating
 	) {
+		item.source = sourceKey(`review:${item.date}`, film);
 		const place = `review|${item.date}`;
 		want(place, item);
 		const key = reviewKey(mediaId(item), item.date);
@@ -540,7 +594,13 @@ export function planImport(
 			const stored = importedRecords.get(rkey);
 			const wrote = expectedReview(item, diaryRating);
 			const outdated = stored && stored.rating !== item.rating && item.rating > 0;
-			if (outdated && (!stored.verified || stored.fingerprint !== wrote)) {
+			if (
+				outdated &&
+				(!stored.verified ||
+					stored.source !== item.source ||
+					item.source.includes('~') ||
+					stored.fingerprint !== wrote)
+			) {
 				// They changed it since: their version stays.
 				counts.changed++;
 				counts.existing++;
@@ -548,6 +608,7 @@ export function planImport(
 				// Still the diary rating an earlier import gave it: now the current one.
 				items.push({
 					kind: 'rating',
+					source: item.source,
 					tmdbId: item.tmdbId,
 					...(item.creativeWorkType ? { creativeWorkType: item.creativeWorkType } : {}),
 					rkey,
@@ -566,7 +627,7 @@ export function planImport(
 			return false;
 		}
 		reviews.add(key);
-		if (wasRemoved(item)) return false;
+		if (wasRemoved(item, match)) return false;
 		if (diaryRating === 0 && !item.text && item.rating > 0) {
 			// An earlier import marked this unrated diary row as watched; it has
 			// the current rating now, so the review takes the marker's place.
@@ -575,7 +636,10 @@ export function planImport(
 			if (
 				marker &&
 				marker.slot === 'watched' &&
-				(!marker.verified || marker.fingerprint !== wrote)
+				(!marker.verified ||
+					marker.source !== item.source ||
+					item.source.includes('~') ||
+					marker.fingerprint !== wrote)
 			) {
 				counts.changed++;
 			} else if (marker && marker.slot === 'watched' && !claimed.has(marker.rkey)) {
@@ -601,6 +665,7 @@ export function planImport(
 	}
 
 	function addListItem(item: ImportListItem, film: LetterboxdFilm, match: FilmMatch) {
+		item.source = sourceKey('watchedDate' in film ? `review:${item.date}` : item.kind, film);
 		const place = `${item.kind}|${item.date}`;
 		want(place, item);
 		const seen = seenIn[item.kind];
@@ -611,7 +676,7 @@ export function planImport(
 			return;
 		}
 		seen.add(id);
-		if (wasRemoved(item)) return;
+		if (wasRemoved(item, match)) return;
 		items.push(item);
 		pending.push({
 			item,
@@ -719,6 +784,7 @@ export function planImport(
 			match,
 			place,
 			item.kind === 'review' ? 'review' : item.kind,
+			item.source,
 			(media) =>
 				importRkey({
 					kind: item.kind,
@@ -755,7 +821,21 @@ export function planImport(
 		const place = current ? `list:${current.uri}` : '';
 		const listPending: { entry: ImportListEntry; film: LetterboxdFilm; match: FilmMatch }[] = [];
 		// A list the import made before and the person deleted since stays deleted.
-		const deleted = !current && imported.has(importRkey({ kind: 'list', list }));
+		const listKey = importRkey({ kind: 'list', list });
+		const favorites = list.listType === 'favorites';
+		// The original Favorites key used the import date, not an export date.
+		const deleted =
+			!current &&
+			(imported.has(listKey) ||
+				(favorites &&
+					[...imported].some((rkey) => {
+						const date = tidDate(rkey);
+						return date && importRkey({ kind: 'list', list: { ...list, date } }) === rkey;
+					})));
+		if (!current && (pendingKeys.has(listKey) || (favorites && pendingSources.has('favorites')))) {
+			counts.changed++;
+			return { entries, added: 0 };
+		}
 		if (current) noteKnown(importRkey({ kind: 'list', list: ref }));
 		for (const film of films) {
 			if (current) occupy(place, film);
@@ -767,7 +847,8 @@ export function planImport(
 			if (ids.has(id)) continue;
 			ids.add(id);
 			const have = current?.items[id];
-			const key = { kind: 'listItem' as const, list, ...media };
+			const source = sourceKey(favorites ? 'favorite' : `list:${listKey}`, film);
+			const key = { kind: 'listItem' as const, list, ...media, source };
 			if (have) {
 				order.push(have);
 				noteKnown(importRkey(key));
@@ -777,7 +858,7 @@ export function planImport(
 				counts.removed++;
 				continue;
 			}
-			if (wasRemoved(key)) {
+			if (wasRemoved(key, match)) {
 				ids.delete(id);
 				continue;
 			}
@@ -785,6 +866,7 @@ export function planImport(
 			const entry: ImportListEntry = {
 				kind: 'listItem',
 				list,
+				source,
 				...media,
 				date: list.date,
 				note: film.note ?? ''
@@ -795,13 +877,20 @@ export function planImport(
 		counts.existing += deleted ? 0 : ids.size - entries.length;
 		if (entries.length === 0) return { entries, added: 0 };
 
-		const record: ImportListRecord = { kind: 'list', list, ...meta, itemOrder: order };
+		const record: ImportListRecord = {
+			kind: 'list',
+			list,
+			...meta,
+			itemOrder: order,
+			...(favorites ? { source: 'favorites' } : {})
+		};
 		for (const { entry, film, match } of listPending) {
 			const found = findReplaced(
 				film,
 				match,
 				place,
 				place,
+				entry.source,
 				(media) => importRkey({ kind: 'listItem', list, ...media }),
 				[expectedListEntry(entry)]
 			);
