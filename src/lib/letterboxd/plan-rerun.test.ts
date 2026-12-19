@@ -41,6 +41,7 @@ const log = (name: string, year: number, watchedDate: string, rating: number | n
 /** A record as the import writes it, as `existingStateFrom` sees it. */
 function recordOf(item: ImportItem, edit: Record<string, unknown> = {}): ImportedRecord | null {
 	const base = {
+		verified: true,
 		tmdbId: '',
 		creativeWorkType: 'movie',
 		title: '',
@@ -257,6 +258,7 @@ describe('correcting earlier matches', () => {
 			state.imported!.push(rkey);
 			state.rkeys!.push(rkey);
 			state.importedRecords!.push({
+				verified: true,
 				rkey,
 				uri: itemUri(entry.tmdbId),
 				slot: `list:${listUri}`,
@@ -311,6 +313,18 @@ describe('correcting earlier matches', () => {
 		expect(plan.counts).toMatchObject({ corrected: 3, diary: 0, watchlist: 0, changed: 0 });
 		expect(plan.previews.diary).toEqual([]);
 		expect(plan.lists).toEqual([]);
+	});
+
+	it('does not classify progress, facets and unknown revisions as safe replacements', () => {
+		const { state } = firstRun({
+			"Creating The Queen's Gambit": { facets: [{}] },
+			'All That Jazz': { startedAt: '2021-01-01', status: '#in_progress' },
+			Pickpocket: { extension: true }
+		});
+		for (const record of state.importedRecords!) record.verified = false;
+		const plan = planImport(data, right, state);
+		expect(plan.counts).toMatchObject({ corrected: 0, changed: 3 });
+		expect(plan.items.some((item) => 'replaces' in item && item.replaces)).toBe(false);
 	});
 
 	it('leaves records the person changed since', () => {

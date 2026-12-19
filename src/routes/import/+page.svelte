@@ -612,9 +612,8 @@
 					{/if}
 					{#if counts.changed}
 						<li>
-							{plural(counts.changed, 'entry', 'entries')} you changed {counts.changed === 1
-								? 'was'
-								: 'were'} left as {counts.changed === 1 ? 'it is' : 'they are'}.
+							{plural(counts.changed, 'edited or unverified entry', 'edited or unverified entries')} left
+							unchanged.
 						</li>
 					{/if}
 					{#if counts.existing}

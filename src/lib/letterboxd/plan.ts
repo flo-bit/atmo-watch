@@ -161,6 +161,8 @@ export type ExistingList = {
  * so a re-run can correct its match or its rating.
  */
 export type ImportedRecord = {
+	/** The PDS revision matches a confirmed import receipt, including all extensions. */
+	verified: boolean;
 	rkey: string;
 	uri: string;
 	/** A review; an item in the watched list, watchlist or Liked list; or `list:<uri>`. */
@@ -495,7 +497,7 @@ export function planImport(
 			return undefined;
 		}
 		if (claimed.has(hit.rkey)) return undefined;
-		if (!expected.includes(hit.fingerprint)) return 'changed';
+		if (!hit.verified || !expected.includes(hit.fingerprint)) return 'changed';
 		claimed.add(hit.rkey);
 		return replaced(hit);
 	}
@@ -538,7 +540,7 @@ export function planImport(
 			const stored = importedRecords.get(rkey);
 			const wrote = expectedReview(item, diaryRating);
 			const outdated = stored && stored.rating !== item.rating && item.rating > 0;
-			if (outdated && stored.fingerprint !== wrote) {
+			if (outdated && (!stored.verified || stored.fingerprint !== wrote)) {
 				// They changed it since: their version stays.
 				counts.changed++;
 				counts.existing++;
@@ -570,7 +572,11 @@ export function planImport(
 			// the current rating now, so the review takes the marker's place.
 			const marker = importedRecords.get(importRkey({ ...item, kind: 'watched' }));
 			const wrote = expectedListItem({ kind: 'watched', date: item.date });
-			if (marker && marker.slot === 'watched' && marker.fingerprint !== wrote) {
+			if (
+				marker &&
+				marker.slot === 'watched' &&
+				(!marker.verified || marker.fingerprint !== wrote)
+			) {
 				counts.changed++;
 			} else if (marker && marker.slot === 'watched' && !claimed.has(marker.rkey)) {
 				claimed.add(marker.rkey);
@@ -837,7 +843,7 @@ export function planImport(
 		const replaceable = theirs.every((id) => {
 			const uri = current!.items[id];
 			const record = [...importedRecords.values()].find((stored) => stored.uri === uri);
-			return record !== undefined;
+			return record?.verified === true;
 		});
 		if (have.length > 0 && theirs.length > 0 && !replaceable) {
 			// They have favourites of their own: keep them.

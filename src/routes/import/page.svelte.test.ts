@@ -228,6 +228,7 @@ it('says how many earlier matches a re-run corrects and which changed ones it le
 		rkeys: [watched, watchlist],
 		importedRecords: [
 			{
+				verified: true,
 				rkey: watched,
 				uri: `at://did:plc:viewer/social.popfeed.feed.listItem/${watched}`,
 				slot: 'watched',
@@ -252,5 +253,7 @@ it('says how many earlier matches a re-run corrects and which changed ones it le
 	render(ImportPage, { data });
 	await pickFixture();
 	await expect.element(page.getByText('1 earlier match corrected.')).toBeVisible();
-	await expect.element(page.getByText('1 entry you changed was left as it is.')).toBeVisible();
+	await expect
+		.element(page.getByText('1 edited or unverified entry left unchanged.'))
+		.toBeVisible();
 });

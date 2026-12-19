@@ -19,7 +19,14 @@ vi.mock('$lib/tmdb.server', () => ({
 }));
 
 import type { Client } from '@atcute/client';
-import { loadExistingState, retryAfterSeconds, writeImportBatch } from './import.server';
+import { testDb } from '$lib/server/og/testing';
+import { d1Ledger } from './ledger.server';
+import { history, head, next, revision } from './testing';
+import {
+	loadExistingState as load,
+	retryAfterSeconds,
+	writeImportBatch as write
+} from './import.server';
 import { reviewFingerprint } from './keys';
 import type { ImportItem, ImportReview } from './plan';
 import { buildImportReview, importListItemUri, importRkey } from './records';
@@ -28,6 +35,48 @@ const did = 'did:plc:viewer';
 const listUri = `at://${did}/social.popfeed.feed.list/3kwatched`;
 
 type Call = { method: string; input?: { writes?: { rkey: string }[] }; params?: unknown };
+
+const loadExistingState = (client: Client, repo: typeof did, ledger = history()) =>
+	load(client, repo, ledger);
+// Supply the standard AT Protocol envelope around the scenario-specific PDS fakes.
+async function writeImportBatch(
+	client: Client,
+	repo: typeof did,
+	items: ImportItem[],
+	ledger = history()
+) {
+	const wrapped = {
+		get: (method: string, args: never) =>
+			method === 'com.atproto.sync.getLatestCommit'
+				? { ok: true, data: { cid: head } }
+				: client.get(method as never, args),
+		post: async (
+			method: string,
+			args: {
+				input: {
+					swapCommit: string;
+					writes: { $type: string; collection: string; rkey: string }[];
+				};
+			}
+		) => {
+			const response = await client.post(method as never, args as never);
+			if (method !== 'com.atproto.repo.applyWrites' || !response.ok) return response;
+			expect(args.input.swapCommit).toBe(head);
+			return {
+				ok: true,
+				data: {
+					commit: { cid: next },
+					results: args.input.writes.map(({ $type, collection, rkey }) => ({
+						$type: `${$type}Result`,
+						uri: `at://${repo}/${collection}/${rkey}`,
+						cid: revision
+					}))
+				}
+			};
+		}
+	};
+	return write(wrapped as unknown as Client, repo, items, ledger);
+}
 
 function fakeClient(options: {
 	records?: Record<string, { uri: string; cid: string; value: unknown }[]>;
@@ -203,6 +252,8 @@ describe('lists the import adds to', () => {
 		const added: string[] = [];
 		const client = {
 			get: vi.fn(async (_method: string, { params }: { params: Record<string, string> }) => {
+				if (_method === 'com.atproto.repo.getRecord')
+					return { ok: false, status: 400, data: { error: 'RecordNotFound' } };
 				if (params.collection !== 'social.popfeed.feed.list') {
 					return { ok: true, data: { records: [] } };
 				}
@@ -251,7 +302,8 @@ describe('lists the import adds to', () => {
 				]
 			}
 		});
-		const ledger = { load: vi.fn(async () => ['3kold']), has: vi.fn(), add: vi.fn() };
+		const ledger = history();
+		await ledger.add(did, ['3kold']);
 		const state = await loadExistingState(client, did, ledger);
 		expect(state.lists).toEqual([
 			expect.objectContaining({ name: 'Comfort', listType: 'default' }),
@@ -268,9 +320,37 @@ describe('lists the import adds to', () => {
 			},
 			applyWrites: () => ({ ok: true, status: 200, data: { results: [] } })
 		});
-		const ledger = { load: vi.fn(), has: vi.fn(), add: vi.fn(async () => {}) };
+		const ledger = history();
 		await writeImportBatch(client, did, [review, watched], ledger);
-		expect(ledger.add).toHaveBeenCalledWith(did, [importRkey(review), importRkey(watched)]);
+		const receipts = await ledger.load(did);
+		for (const item of [review, watched])
+			expect(receipts.get(importRkey(item))?.cid).toEqual(revision);
+	});
+});
+
+describe('import recovery', () => {
+	it('fails closed on unavailable history, including before list creation', async () => {
+		const { client } = fakeClient({ applyWrites: () => ({ ok: true, status: 200, data: {} }) });
+		const ledger = d1Ledger(testDb({ schema: false }).db);
+		await expect(loadExistingState(client, did, ledger)).rejects.toThrow();
+		await expect(writeImportBatch(client, did, [watched], ledger)).rejects.toThrow();
+		expect(mocks.authenticatedPost).not.toHaveBeenCalled();
+		expect(client.post).not.toHaveBeenCalled();
+	});
+
+	it('rejects a ledger outage instead of planning with empty history', async () => {
+		const { client } = fakeClient({});
+		const ledger = history();
+		vi.spyOn(ledger, 'load').mockRejectedValue(new Error('offline'));
+		await expect(loadExistingState(client, did, ledger)).rejects.toThrow();
+	});
+
+	it('never recreates a deleted entry from an old checkpoint', async () => {
+		const ledger = history();
+		await ledger.add(did, [importRkey(review)]);
+		const { client } = fakeClient({ applyWrites: () => ({ ok: true, status: 200, data: {} }) });
+		await writeImportBatch(client, did, [review], ledger);
+		expect(client.post).not.toHaveBeenCalled();
 	});
 });
 
@@ -584,7 +664,7 @@ describe('writeImportBatch', () => {
 		});
 	});
 
-	it('drops records that already landed and retries once', async () => {
+	it('excludes records that already landed before submitting the batch', async () => {
 		const second = { ...review, date: '2024-05-12' };
 		const landed = new Set([importRkey(review)]);
 		const attempts: number[] = [];
@@ -592,16 +672,14 @@ describe('writeImportBatch', () => {
 			existingRkeys: landed,
 			applyWrites: ({ input }) => {
 				attempts.push(input!.writes!.length);
-				return attempts.length === 1
-					? { ok: false, status: 500, data: {} }
-					: { ok: true, status: 200, data: { results: [] } };
+				return { ok: true, status: 200, data: { results: [] } };
 			}
 		});
 		expect(await writeImportBatch(client, did, [review, second])).toMatchObject({
 			written: 1,
 			skipped: 1
 		});
-		expect(attempts).toEqual([2, 1]);
+		expect(attempts).toEqual([1]);
 	});
 
 	it('skips films whose metadata fails instead of failing the batch', async () => {
@@ -820,12 +898,21 @@ describe('re-runs that correct earlier imports', () => {
 				const short = method.split('.').pop()!;
 				if (fail[short]) return { ok: false, status: fail[short], data: {} };
 				if (method === 'com.atproto.repo.applyWrites') {
+					if (Object.values(records).some((row) => row.cid === 'raced'))
+						return { ok: false, status: 400, data: { error: 'InvalidSwap' } };
 					for (const write of input.writes as {
+						$type: string;
 						collection: string;
 						rkey: string;
 						value: never;
 					}[]) {
-						records[write.rkey] = { collection: write.collection, cid: 'new', value: write.value };
+						if (write.$type.endsWith('#delete')) delete records[write.rkey];
+						else
+							records[write.rkey] = {
+								collection: write.collection,
+								cid: revision,
+								value: write.value
+							};
 					}
 					return { ok: true, data: { results: [] } };
 				}
@@ -841,13 +928,24 @@ describe('re-runs that correct earlier imports', () => {
 		return { client: client as unknown as Client, calls, records };
 	}
 
-	const ledgerWith = (keys: string[]) => ({
-		load: vi.fn(async () => keys),
-		has: vi.fn(
-			async (_did: string, rkeys: string[]) => new Set(rkeys.filter((key) => keys.includes(key)))
-		),
-		add: vi.fn(async () => {})
-	});
+	const ledgerWith = (keys: string[]) => {
+		const ledger = history();
+		const rows = keys.map((rkey) => ({
+			rkey,
+			collection: 'social.popfeed.feed.review',
+			cid: 'c1'
+		}));
+		const ready = ledger
+			.reserve(did, 'initial', rows)
+			.then(() => ledger.confirm(did, 'initial', rows));
+		return {
+			...ledger,
+			load: async (...args: Parameters<typeof ledger.load>) => {
+				await ready;
+				return ledger.load(...args);
+			}
+		};
+	};
 
 	const wrongItem: ImportItem = {
 		kind: 'review',
@@ -886,14 +984,11 @@ describe('re-runs that correct earlier imports', () => {
 		}
 	};
 
-	it('creates the right record first, then deletes the earlier one with swapRecord', async () => {
+	it('atomically replaces a verified record under one repository CAS', async () => {
 		const { client, calls, records } = pds({ [oldRkey]: oldReview() });
 		const ledger = ledgerWith([oldRkey]);
 		const result = await writeImportBatch(client, did, [show], ledger);
-		expect(calls.map((call) => call.method)).toEqual([
-			'com.atproto.repo.applyWrites',
-			'com.atproto.repo.deleteRecord'
-		]);
+		expect(calls.map((call) => call.method)).toEqual(['com.atproto.repo.applyWrites']);
 		expect((calls[0].input.writes as { value: Record<string, unknown> }[])[0].value).toMatchObject({
 			creativeWorkType: 'tv_show',
 			identifiers: { tmdbId: '87739' },
@@ -901,19 +996,17 @@ describe('re-runs that correct earlier imports', () => {
 			text: 'Great',
 			createdAt: '2020-11-11T12:00:00.000Z'
 		});
-		expect(calls[1].input).toEqual({
-			repo: did,
+		expect((calls[0].input.writes as unknown[])[1]).toEqual({
+			$type: 'com.atproto.repo.applyWrites#delete',
 			collection: 'social.popfeed.feed.review',
-			rkey: oldRkey,
-			swapRecord: 'c1'
+			rkey: oldRkey
 		});
 		expect(records[oldRkey]).toBeUndefined();
 		expect(records[importRkey(show)]).toBeDefined();
 		expect(result.written).toBe(1);
-		expect(ledger.has).toHaveBeenCalledWith(did, [oldRkey]);
-		expect(ledger.load).not.toHaveBeenCalled();
+		expect((await ledger.load(did)).get(importRkey(show))?.cid).toBe(revision);
 		expect(mocks.contrailPost).toHaveBeenCalledWith('watch.atmo.notifyOfUpdate', {
-			input: { uris: [`at://${did}/social.popfeed.feed.review/${oldRkey}`] }
+			input: { uris: expect.arrayContaining([`at://${did}/social.popfeed.feed.review/${oldRkey}`]) }
 		});
 	});
 
@@ -944,8 +1037,19 @@ describe('re-runs that correct earlier imports', () => {
 		] as [Stored, string[]][]) {
 			const { client, calls, records } = pds({ [oldRkey]: stored });
 			await writeImportBatch(client, did, [show], ledgerWith(keys));
-			expect(calls.map((call) => call.method)).toEqual(['com.atproto.repo.applyWrites']);
+			expect(calls).toEqual([]);
 			expect(records[oldRkey]).toBeDefined();
+		}
+	});
+
+	it('protects later enrichment and legacy keys even if the old fingerprint matches', async () => {
+		for (const edit of [{ facets: [{}] }, { crossPost: 'at://elsewhere' }, { extension: 1 }, {}]) {
+			const stored = { ...oldReview(), cid: 'c2', value: { ...oldValue(), ...edit } };
+			const { client, records } = pds({ [oldRkey]: stored });
+			const ledger = history();
+			await ledger.add(did, [oldRkey]);
+			await writeImportBatch(client, did, [show], ledger);
+			expect(records[oldRkey]).toEqual(stored);
 		}
 	});
 
@@ -956,10 +1060,10 @@ describe('re-runs that correct earlier imports', () => {
 		get.mockImplementation(async (method: string, args: { params: Record<string, string> }) => {
 			const result = await real(method, args);
 			// Edited in another tab right after the check.
-			if (args.params.rkey === oldRkey) records[oldRkey] = { ...records[oldRkey], cid: 'c2' };
+			if (args.params.rkey === oldRkey) records[oldRkey] = { ...records[oldRkey], cid: 'raced' };
 			return result;
 		});
-		await writeImportBatch(client, did, [show], ledgerWith([oldRkey]));
+		await expect(writeImportBatch(client, did, [show], ledgerWith([oldRkey]))).rejects.toThrow();
 		expect(records[oldRkey]).toBeDefined();
 	});
 
@@ -996,13 +1100,18 @@ describe('re-runs that correct earlier imports', () => {
 		});
 		expect(ok.calls).toEqual([
 			{
-				method: 'com.atproto.repo.putRecord',
+				method: 'com.atproto.repo.applyWrites',
 				input: {
 					repo: did,
-					collection: 'social.popfeed.feed.review',
-					rkey,
-					record: { ...value, rating: 7 },
-					swapRecord: 'c1'
+					swapCommit: head,
+					writes: [
+						{
+							$type: 'com.atproto.repo.applyWrites#update',
+							collection: 'social.popfeed.feed.review',
+							rkey,
+							value: { ...value, rating: 7 }
+						}
+					]
 				}
 			}
 		]);
@@ -1020,7 +1129,7 @@ describe('re-runs that correct earlier imports', () => {
 		}
 	});
 
-	it('checks creates and deletes apart when retrying a batch', async () => {
+	it('resumes a single committed replacement without retrying an ambiguous write', async () => {
 		let attempts = 0;
 		const { client, calls, records } = pds({ [oldRkey]: oldReview() });
 		const post = client.post as unknown as ReturnType<typeof vi.fn<(...args: never[]) => unknown>>;
@@ -1033,7 +1142,9 @@ describe('re-runs that correct earlier imports', () => {
 			}
 			return real(method, args);
 		});
-		const result = await writeImportBatch(client, did, [show], ledgerWith([oldRkey]));
+		const ledger = ledgerWith([oldRkey]);
+		await expect(writeImportBatch(client, did, [show], ledger)).rejects.toThrow();
+		const result = await writeImportBatch(client, did, [show], ledger);
 		expect(result).toMatchObject({ written: 0, skipped: 1 });
 		expect(calls.filter((call) => call.method === 'com.atproto.repo.applyWrites')).toHaveLength(1);
 		expect(records[oldRkey]).toBeUndefined();

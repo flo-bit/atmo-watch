@@ -14,6 +14,7 @@ import type { ExistingList, ExistingState, ImportedRecord } from './plan';
 import { isPlainList, mediaId, reviewKey } from './plan';
 import { itemFingerprint, reviewFingerprint } from './keys';
 import type { ImportList } from './records';
+import type { Receipt } from './ledger.server';
 
 /** What a person has, as the import reads it from their PDS (pure, so scripts can use it too). */
 
@@ -88,7 +89,8 @@ export function existingStateFrom(
 	did: Did,
 	records: { reviews: RepoRecord[]; lists: RepoRecord[]; items: RepoRecord[] },
 	own: StoredList[],
-	imported: string[]
+	imported: string[],
+	receipts?: ReadonlyMap<string, Receipt>
 ): ExistingState {
 	const { reviews, items } = records;
 	// The watched lists and watchlists that hold each kind of title.
@@ -136,7 +138,13 @@ export function existingStateFrom(
 		const rkey = rkeyOfUri(record.uri);
 		if (!importedKeys.has(rkey)) return;
 		const tmdbId = value.identifiers?.tmdbId;
+		const receipt = receipts?.get(rkey);
 		importedRecords.push({
+			verified: Boolean(
+				receipt?.cid &&
+				receipt.cid === record.cid &&
+				record.uri === `at://${did}/${receipt.collection}/${rkey}`
+			),
 			rkey,
 			uri: record.uri,
 			slot,

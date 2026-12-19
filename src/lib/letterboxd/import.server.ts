@@ -5,6 +5,7 @@ import {
 	type SupportedCreativeWorkType
 } from '@atmo-dev/kit/watch-data';
 import type { Client } from '@atcute/client';
+import { isCid } from '@atcute/lexicons/syntax';
 import { isCanonicalResourceUri, parseCanonicalResourceUri } from '@atcute/lexicons';
 import type { CanonicalResourceUri, Did, Nsid, ResourceUri } from '@atcute/lexicons';
 import { createTID } from '@svelte-atproto/oauth/helper';
@@ -24,7 +25,7 @@ import {
 } from './existing';
 import type { LetterboxdFilm } from './export';
 import { filmKey } from './export';
-import type { ImportLedger } from './ledger.server';
+import type { ImportLedger, Receipt } from './ledger.server';
 import type {
 	ExistingState,
 	FilmMatch,
@@ -123,21 +124,16 @@ async function listRepoRecords(client: Client, did: Did, collection: Nsid) {
 export async function loadExistingState(
 	client: Client,
 	did: Did,
-	ledger?: ImportLedger
+	ledger: ImportLedger
 ): Promise<ExistingState> {
 	const [reviews, lists, items, imported] = await Promise.all([
 		listRepoRecords(client, did, REVIEW_COLLECTION),
 		listRepoRecords(client, did, LIST_COLLECTION),
 		listRepoRecords(client, did, LIST_ITEM_COLLECTION),
-		ledger?.load(did).catch((cause) => {
-			// Without it the import still skips what exists; it only can't tell what was removed.
-			console.error('Could not load the import ledger', cause);
-			return [];
-		}) ?? []
+		ledger.load(did)
 	]);
 	const own = ownLists(lists, did);
-	const state = existingStateFrom(did, { reviews, lists, items }, own, imported);
-	return state;
+	return existingStateFrom(did, { reviews, lists, items }, own, [...imported.keys()], imported);
 }
 
 async function createList(client: Client, did: Did, name: string, listType: string) {
@@ -282,7 +278,11 @@ async function withoutMissingItems(client: Client, did: Did, listUri: string, ur
 				rkey: parseCanonicalResourceUri(uri as CanonicalResourceUri).rkey
 			}
 		});
-		if (!response.ok && response.status === 400) missing.add(uri);
+		if (!response.ok) {
+			if (response.status === 400 && response.data.error === 'RecordNotFound') missing.add(uri);
+			else
+				throw new RateLimitedOr(response.status, response.headers, 'Could not verify a list item');
+		}
 	});
 	return uris.filter((uri) => !missing.has(uri));
 }
@@ -344,7 +344,7 @@ async function updateListOrder(client: Client, did: Did, item: ImportListRecord)
 		);
 		const swapped = current.map((entry) => {
 			const next = replacing.get(entry);
-			return next && present.has(next) ? next : entry;
+			return next && !present.has(entry) && present.has(next) ? next : entry;
 		});
 		const kept = [...new Set(swapped)].filter((entry) => present.has(entry));
 		const created = candidates.filter((entry) => present.has(entry));
@@ -425,7 +425,7 @@ async function getOwnRecord(client: Client, did: Did, collection: Nsid, rkey: st
 			value: response.data.value as Record<string, unknown>
 		};
 	}
-	if (response.status === 400) return null;
+	if (response.status === 400 && response.data.error === 'RecordNotFound') return null;
 	throw new RateLimitedOr(response.status, response.headers, 'Could not load a record');
 }
 
@@ -433,62 +433,26 @@ function fingerprintOf(collection: 'review' | 'listItem', value: Record<string, 
 	return collection === 'review' ? reviewFingerprint(value) : itemFingerprint(value);
 }
 
-/**
- * Deletes the record an earlier import wrote for a wrong match, if it still
- * holds that film and is as the import wrote it; `swapRecord` keeps an edit
- * made meanwhile. Returns whether it was deleted.
- */
-async function deleteReplaced(client: Client, did: Did, replaced: ImportReplaced) {
-	const collection = COLLECTIONS[replaced.collection];
-	const found = await getOwnRecord(client, did, collection, replaced.rkey);
-	if (!found?.cid) return false;
+/** A client-provided fingerprint is not proof of ownership or of an unchanged record. */
+async function verifiedRecord(
+	client: Client,
+	did: Did,
+	receipt: Receipt | undefined,
+	item: ImportReplaced | ImportRatingUpdate
+) {
+	const kind = 'collection' in item ? item.collection : 'review';
+	const collection = COLLECTIONS[kind];
+	if (!receipt?.cid || receipt.collection !== collection) return;
+	const found = await getOwnRecord(client, did, collection, item.rkey);
+	if (found?.cid !== receipt.cid) return;
 	const value = found.value as FilmValue;
 	if (
-		value.creativeWorkType !== replaced.creativeWorkType ||
-		value.identifiers?.tmdbId !== String(replaced.tmdbId) ||
-		fingerprintOf(replaced.collection, found.value) !== replaced.fingerprint
-	) {
-		return false;
-	}
-	const response = await client.post('com.atproto.repo.deleteRecord', {
-		input: { repo: did, collection, rkey: replaced.rkey, swapRecord: found.cid }
-	});
-	if (response.ok) return true;
-	const code = (response.data as { error?: unknown } | undefined)?.error;
-	// Changed meanwhile: the person's version stays.
-	if (code === 'InvalidSwap') return false;
-	throw new RateLimitedOr(response.status, response.headers, 'Could not replace a record');
-}
-
-/**
- * Sets a review an earlier import wrote to the person's current rating, if
- * it still holds the same film and is as the import wrote it.
- */
-async function updateRating(client: Client, did: Did, item: ImportRatingUpdate) {
-	const found = await getOwnRecord(client, did, REVIEW_COLLECTION, item.rkey);
-	if (!found?.cid) return false;
-	const value = found.value as FilmValue;
-	if (
-		value.creativeWorkType !== typeOf(item) ||
+		value.creativeWorkType !== (item.creativeWorkType ?? 'movie') ||
 		value.identifiers?.tmdbId !== String(item.tmdbId) ||
-		reviewFingerprint(found.value) !== item.fingerprint
-	) {
-		return false;
-	}
-	const put = await client.post('com.atproto.repo.putRecord', {
-		input: {
-			repo: did,
-			collection: REVIEW_COLLECTION,
-			rkey: item.rkey,
-			record: { ...found.value, rating: item.rating },
-			swapRecord: found.cid
-		}
-	});
-	if (put.ok) return true;
-	const code = (put.data as { error?: unknown } | undefined)?.error;
-	// Changed meanwhile: the person's edit stays.
-	if (code === 'InvalidSwap') return false;
-	throw new RateLimitedOr(put.status, put.headers, 'Could not update a rating');
+		fingerprintOf(kind, found.value) !== item.fingerprint
+	)
+		return;
+	return found.value;
 }
 
 /** Which of these records exist, as `collection/rkey`. */
@@ -534,7 +498,7 @@ export async function writeImportBatch(
 	client: Client,
 	did: Did,
 	items: ImportItem[],
-	ledger?: ImportLedger
+	ledger: ImportLedger
 ) {
 	const orderUpdates: ImportListRecord[] = [];
 	for (const item of items) {
@@ -542,13 +506,27 @@ export async function writeImportBatch(
 			throw new ImportError('You can only add to your own lists', 403);
 		}
 	}
+	// A stale browser checkpoint must not recreate a removed record. Read
+	// history before even creating a supporting list. Legacy keys are skip-only.
+	const keys = items.flatMap((item) =>
+		item.kind === 'rating'
+			? [item.rkey]
+			: [importRkey(item), ...('replaces' in item && item.replaces ? [item.replaces.rkey] : [])]
+	);
+	const history = await ledger.load(did, keys);
+	const originalCount = items.length;
+	items = items.filter((item) => {
+		if (item.kind === 'rating' || (item.kind === 'list' && item.list.uri)) return true;
+		const receipt = history.get(importRkey(item));
+		return !receipt || receipt.pendingHead !== null;
+	});
+	let skipped = originalCount - items.length;
 	const hasFavorites = items.some(
 		(item) => 'list' in item && item.list.listType === FAVORITES_LIST.listType
 	);
 	const needsLists =
 		hasFavorites || items.some((item) => ['watched', 'watchlist', 'liked'].includes(item.kind));
 	const own = needsLists ? ownLists(await listRepoRecords(client, did, LIST_COLLECTION), did) : [];
-	let skipped = 0;
 	if (hasFavorites) {
 		const target = items.find(
 			(item) => 'list' in item && item.list.listType === FAVORITES_LIST.listType
@@ -590,38 +568,16 @@ export async function writeImportBatch(
 		value
 	});
 
-	// Only records an import wrote (the ledger knows them) are ever changed or replaced.
-	const touches = items.flatMap((item) =>
-		item.kind === 'rating'
-			? [item.rkey]
-			: 'replaces' in item && item.replaces
-				? [item.replaces.rkey]
-				: []
-	);
-	const ours =
-		touches.length > 0 && ledger
-			? await ledger.has(did, touches).catch((cause) => {
-					console.error('Could not load the import ledger', cause);
-					return new Set<string>();
-				})
-			: new Set<string>();
-	/** Earlier records to delete once the record replacing them (by `collection/rkey`) is saved. */
-	const replacements: { write: Write; replaced: ImportReplaced }[] = [];
-
-	let updated = 0;
+	const replacements = new Map<Write, ImportReplaced>();
+	const ratings: ImportRatingUpdate[] = [];
 	const writes: Write[] = [];
 	const add = (write: Write, item: ImportItem) => {
 		writes.push(write);
-		if ('replaces' in item && item.replaces && ours.has(item.replaces.rkey)) {
-			replacements.push({ write, replaced: item.replaces });
-		}
+		if ('replaces' in item && item.replaces) replacements.set(write, item.replaces);
 	};
 	for (const item of items) {
 		if (item.kind === 'rating') {
-			if (ours.has(item.rkey) && (await updateRating(client, did, item))) {
-				updated++;
-				await notifyIndex([`at://${did}/${REVIEW_COLLECTION}/${item.rkey}`]);
-			}
+			ratings.push(item);
 			continue;
 		}
 		if (item.kind === 'list') {
@@ -665,59 +621,98 @@ export async function writeImportBatch(
 	}
 
 	const key = (write: { collection: Nsid; rkey: string }) => `${write.collection}/${write.rkey}`;
-	let pending = writes;
-	// Record keys that are on the PDS after this batch, for the client's record of what it imported.
-	const landed: string[] = [];
-	for (let attempt = 0; pending.length > 0; attempt++) {
-		const response = await client.post('com.atproto.repo.applyWrites', {
-			input: { repo: did, writes: pending }
-		});
-		if (response.ok) {
-			const uris = (response.data.results ?? []).flatMap((result) =>
-				'uri' in result && typeof result.uri === 'string' ? [result.uri] : []
-			);
-			await notifyIndex(uris);
-			break;
-		}
-		if (response.status === 429 || attempt > 0) {
-			throw new RateLimitedOr(response.status, response.headers, 'Could not save this batch');
-		}
-		// A previous attempt may have landed: drop records that already exist and retry once.
-		const existing = await existingRecords(client, did, pending);
-		if (existing.size === 0) {
-			throw new RateLimitedOr(response.status, response.headers, 'Could not save this batch');
-		}
-		const already = pending.filter((write) => existing.has(key(write)));
+	let written = 0;
+	let updated = 0;
+	if (writes.length || ratings.length) {
+		// One repo CAS covers absence, old revisions, and the replacement itself.
+		// Never delete on the strength of finding an existing destination key.
+		const latest = await client.get('com.atproto.sync.getLatestCommit', { params: { did } });
+		if (!latest.ok)
+			throw new RateLimitedOr(latest.status, latest.headers, 'Could not verify your library');
+		const head = latest.data.cid;
+		if (!isCid(head)) throw new ImportError('Invalid library revision');
+		const existing = await existingRecords(client, did, writes);
+		const already = writes.filter((write) => existing.has(key(write)));
+		await ledger.add(
+			did,
+			already.map((write) => write.rkey)
+		);
 		skipped += already.length;
-		landed.push(...already.map((write) => write.rkey));
-		pending = pending.filter((write) => !existing.has(key(write)));
-	}
-
-	// Only now that the right records are saved, the wrong ones go. If this
-	// stops halfway, the old record stays until the next run.
-	const deletedUris: string[] = [];
-	const saved = new Set(
-		[...pending, ...writes.filter((write) => landed.includes(write.rkey))].map(key)
-	);
-	for (const { write, replaced } of replacements) {
-		if (!saved.has(key(write))) continue;
-		if (await deleteReplaced(client, did, replaced)) {
-			deletedUris.push(`at://${did}/${COLLECTIONS[replaced.collection]}/${replaced.rkey}`);
+		const creates: Write[] = [];
+		const deletes: {
+			$type: 'com.atproto.repo.applyWrites#delete';
+			collection: Nsid;
+			rkey: string;
+		}[] = [];
+		const updates: {
+			$type: 'com.atproto.repo.applyWrites#update';
+			collection: Nsid;
+			rkey: string;
+			value: Record<string, unknown>;
+		}[] = [];
+		for (const write of writes) {
+			if (existing.has(key(write))) continue;
+			const receipt = history.get(write.rkey);
+			if (receipt && receipt.pendingHead !== head)
+				throw new ImportError('Cannot confirm an earlier import. Review your library.', 409);
+			const old = replacements.get(write);
+			if (old) {
+				if (!(await verifiedRecord(client, did, history.get(old.rkey), old))) {
+					skipped++;
+					continue;
+				}
+				deletes.push({
+					$type: 'com.atproto.repo.applyWrites#delete',
+					collection: COLLECTIONS[old.collection],
+					rkey: old.rkey
+				});
+			}
+			creates.push(write);
+		}
+		for (const item of ratings) {
+			const value = await verifiedRecord(client, did, history.get(item.rkey), item);
+			if (value)
+				updates.push({
+					$type: 'com.atproto.repo.applyWrites#update',
+					collection: REVIEW_COLLECTION,
+					rkey: item.rkey,
+					value: { ...value, rating: item.rating }
+				});
+			else skipped++;
+		}
+		const changes = [...creates, ...updates, ...deletes];
+		if (changes.length) {
+			await ledger.reserve(did, head, creates);
+			const response = await client.post('com.atproto.repo.applyWrites', {
+				input: { repo: did, swapCommit: head, writes: changes }
+			});
+			if (!response.ok)
+				throw new RateLimitedOr(response.status, response.headers, 'Could not save this batch');
+			const { results, commit } = response.data;
+			if (!isCid(commit?.cid) || commit.cid === head || results?.length !== changes.length)
+				throw new ImportError('Unconfirmed import');
+			const saved = changes.flatMap((write, index) => {
+				const result = results[index];
+				if (result.$type !== `${write.$type}Result`)
+					throw new ImportError('Unexpected import result');
+				if (!('value' in write)) return [];
+				const { collection, rkey } = write;
+				if (
+					!('uri' in result) ||
+					result.uri !== `at://${did}/${collection}/${rkey}` ||
+					!isCid(result.cid)
+				)
+					throw new ImportError('Unexpected import revision');
+				return [
+					{ collection, rkey, cid: result.cid, previous: history.get(rkey)?.cid ?? undefined }
+				];
+			});
+			await ledger.confirm(did, head, saved);
+			await notifyIndex(changes.map((write) => `at://${did}/${key(write)}`));
+			written = creates.filter((write) => write.collection !== LIST_COLLECTION).length;
+			updated = updates.length;
 		}
 	}
-	await notifyIndex(deletedUris);
-
 	for (const item of orderUpdates) await updateListOrder(client, did, item);
-
-	landed.push(...pending.map((write) => write.rkey));
-	if (ledger) {
-		try {
-			await ledger.add(did, landed);
-		} catch (cause) {
-			console.error('Could not save the import ledger', cause);
-		}
-	}
-	// Lists themselves are not counted as imported entries.
-	const written = pending.filter((write) => write.collection !== LIST_COLLECTION).length;
 	return { written, updated, skipped, failed: failed.length };
 }
