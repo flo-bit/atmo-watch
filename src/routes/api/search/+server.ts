@@ -1,24 +1,18 @@
 import { json, type RequestHandler } from '@sveltejs/kit';
 import { searchMedia, TMDBError } from '$lib/tmdb.server';
+import { DeadlineError } from '$lib/upstream.server';
 
-export const GET: RequestHandler = async ({ url, setHeaders }) => {
+export const GET: RequestHandler = async ({ url, request, setHeaders }) => {
 	const query = url.searchParams.get('q')?.trim() ?? '';
-
-	setHeaders({
-		'Cache-Control': 'public, max-age=300, stale-while-revalidate=3600'
-	});
-
-	if (query.length < 2) {
-		return json([]);
-	}
-
 	try {
-		return json(await searchMedia(query));
+		const results = query.length < 2 ? [] : await searchMedia(query, request.signal);
+		setHeaders({ 'Cache-Control': 'public, max-age=300, stale-while-revalidate=3600' });
+		return json(results);
 	} catch (cause) {
-		if (cause instanceof TMDBError) {
-			return json({ message: 'TMDB search is unavailable' }, { status: 502 });
-		}
-
-		throw cause;
+		if (!(cause instanceof TMDBError || cause instanceof DeadlineError)) throw cause;
+		setHeaders({ 'Cache-Control': 'no-store' });
+		const status =
+			cause instanceof DeadlineError ? 504 : cause.http_status_code === 429 ? 503 : 502;
+		return json({ message: 'TMDB search is unavailable' }, { status });
 	}
 };

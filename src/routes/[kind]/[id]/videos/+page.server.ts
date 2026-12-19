@@ -1,5 +1,6 @@
 import { error } from '@sveltejs/kit';
-import { getMediaVideosPage, TMDBError } from '$lib/tmdb.server';
+import { getMediaVideosPage } from '$lib/tmdb.server';
+import { catalogError } from '$lib/catalog-error.server';
 import { parseMediaRouteKind, parseTmdbId } from '@atmo-dev/kit/watch-data';
 import type { MediaVideo } from '$lib/types';
 import { getCatalogSubmittedVideos } from '$lib/videos.server';
@@ -12,7 +13,7 @@ function parseSeason(value: string | null) {
 	return Number.isSafeInteger(season) ? season : null;
 }
 
-export const load: PageServerLoad = async ({ cookies, locals, params, url }) => {
+export const load: PageServerLoad = async ({ cookies, locals, params, url, setHeaders }) => {
 	const tmdbId = parseTmdbId(params.id);
 	const creativeWorkType = parseMediaRouteKind(params.kind);
 	if (!tmdbId || !creativeWorkType) error(404, 'Not found');
@@ -49,7 +50,6 @@ export const load: PageServerLoad = async ({ cookies, locals, params, url }) => 
 			initialSeason: parseSeason(url.searchParams.get('season'))
 		};
 	} catch (cause) {
-		if (cause instanceof TMDBError && cause.http_status_code === 404) error(404, 'Not found');
-		throw cause;
+		catalogError(cause, setHeaders);
 	}
 };
