@@ -14,6 +14,7 @@
 	} = $props();
 </script>
 
+<!-- Kit 0.56 omits the loaded image border. Preserve Watch's existing portrait dimensions. -->
 <Avatar
 	{src}
 	name={alt}

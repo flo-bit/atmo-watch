@@ -43,6 +43,10 @@ export const POST: RequestHandler = async ({ url, request, platform, locals }) =
 	}
 	try {
 		await ensureInit(db);
+	} catch {
+		return reply('unavailable');
+	}
+	try {
 		return reply(
 			await submit(
 				atmo,

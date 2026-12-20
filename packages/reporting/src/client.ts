@@ -63,7 +63,7 @@ const unconfirmed = {
 
 /** Make one guard per browser session, not a server singleton. No private draft is kept here. */
 export function submissions(send: (input: Submission) => Promise<Result>) {
-	const pending = new Set<string>();
+	const attempts = new Map<string, 'pending' | 'submitted'>();
 	return async (context: Context, details: Details) => {
 		const {
 			viewer,
@@ -71,8 +71,10 @@ export function submissions(send: (input: Submission) => Promise<Result>) {
 			subject: { uri, cid }
 		} = context;
 		const id = JSON.stringify([viewer, version, uri, cid]);
-		if (pending.has(id)) return unconfirmed;
-		pending.add(id);
+		if (attempts.get(id) === 'submitted')
+			return { message: 'You already reported this version. No new report was sent.' };
+		if (attempts.has(id)) return unconfirmed;
+		attempts.set(id, 'pending');
 		let result: Result;
 		try {
 			result = await send({ ...details, viewer, version, subject: { uri, cid } });
@@ -80,10 +82,12 @@ export function submissions(send: (input: Submission) => Promise<Result>) {
 			return unconfirmed;
 		}
 		if (result === 'uncertain') return unconfirmed;
-		pending.delete(id);
+		if (result === 'submitted') {
+			attempts.set(id, 'submitted');
+			return;
+		}
+		attempts.delete(id);
 		switch (result) {
-			case 'submitted':
-				return;
 			case 'permission':
 			case 'revoked':
 			case 'session':
@@ -101,7 +105,7 @@ export function submissions(send: (input: Submission) => Promise<Result>) {
 			case 'unavailable':
 				return { message: 'Reporting is unavailable right now.' };
 			default:
-				pending.add(id);
+				attempts.set(id, 'pending');
 				return unconfirmed;
 		}
 	};

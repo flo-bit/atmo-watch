@@ -119,6 +119,28 @@ describe('direct private intake', () => {
 		expect(handler).toHaveBeenCalledOnce();
 	});
 
+	it('allows a deliberate retry after a confirmed refusal, not while pending or after success', async () => {
+		const pending = Promise.withResolvers<'submitted'>();
+		const send = vi.fn().mockResolvedValueOnce('unavailable').mockReturnValue(pending.promise);
+		const guard = submissions(send);
+		const context = { viewer: did, subject, target: team };
+		expect((await guard(context, details))?.message).toContain('unavailable');
+		const first = guard(context, details);
+		expect((await guard(context, details))?.message).toContain('may already');
+		pending.resolve('submitted');
+		expect(await first).toBeUndefined();
+		expect((await guard(context, { ...details, reason: 'new draft' }))?.message).toContain(
+			'already reported'
+		);
+		expect(send).toHaveBeenCalledTimes(2);
+		await guard({ ...context, viewer: team.group }, details);
+		await guard(
+			{ ...context, subject: { ...subject, cid: await digest({ updated: true }) } },
+			details
+		);
+		expect(send).toHaveBeenCalledTimes(4);
+	});
+
 	it.each(['timeout', 'redirect', 'cid', 'uri', 'malformed', 'server error'])(
 		'does not retry or disclose details after %s',
 		async (failure) => {

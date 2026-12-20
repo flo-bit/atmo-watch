@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createAtprotoAuth } from '@svelte-atproto/oauth/server';
+import { cloudflareD1Sessions } from '@svelte-atproto/oauth/server/stores/cloudflare';
+import type { StoredSession } from '@atcute/oauth-node-client';
+import { oauthDb } from '$lib/testing/oauth-db';
 
 // Guard metadata cache sharing across requests. The library makes an
 // OAuth client per request, and without shared caches each one fetched the
@@ -70,13 +73,8 @@ afterEach(() => vi.restoreAllMocks());
 async function fixture(expired = false) {
 	const session = await storedSession();
 	if (expired) session.tokenSet.expires_at = Date.now() - 1;
-	const sessions = new Map<string, unknown>([[DID, session]]);
-	const store = {
-		get: async (key: string) => sessions.get(key),
-		set: async (key: string, value: unknown) => void sessions.set(key, value),
-		delete: async (key: string) => void sessions.delete(key),
-		clear: async () => sessions.clear()
-	};
+	const db = oauthDb();
+	await cloudflareD1Sessions(db).set(DID, session as StoredSession);
 	const refresh = vi.fn(async () =>
 		Response.json({
 			sub: DID,
@@ -109,7 +107,9 @@ async function fixture(expired = false) {
 		if (url.endsWith('/.well-known/oauth-authorization-server')) return Response.json(metadata);
 		throw new Error('Unexpected request');
 	});
-	const auth = createAtprotoAuth({ cookieSecret: SECRET, scope: SCOPE, sessions: store });
+	const worker = () =>
+		createAtprotoAuth({ cookieSecret: SECRET, scope: SCOPE, sessions: cloudflareD1Sessions(db) });
+	const auth = worker();
 	const signed = await sign(
 		JSON.stringify({
 			version: 1,
@@ -119,11 +119,11 @@ async function fixture(expired = false) {
 		})
 	);
 	const legacyScope = await sign(SCOPE);
-	const restore = async () => {
-		const cookies = new Map([['did', signed]]);
+	const restore = async (server = auth, cookie = signed) => {
+		const cookies = new Map([['did', cookie]]);
 		if (!expired) cookies.set('scope', legacyScope);
 		const locals = {} as App.Locals;
-		await auth.handle({
+		await server.handle({
 			event: {
 				url: new URL('http://127.0.0.1/'),
 				request: new Request('http://127.0.0.1/'),
@@ -138,13 +138,23 @@ async function fixture(expired = false) {
 		});
 		return { did: locals.did, cookie: cookies.has('did'), legacy: cookies.has('scope') };
 	};
-	return { network, refresh, restore };
+	return { network, refresh, restore, worker };
 }
 
 describe('restoring sessions', () => {
-	it('refreshes only once for parallel requests in one worker', async () => {
-		const { restore, refresh } = await fixture(true);
-		const viewers = await Promise.all([restore(), restore(), restore()]);
+	it('rejects a signed legacy DID-only cookie without reviving or deleting the current session', async () => {
+		const { restore, network } = await fixture();
+		expect(await restore(undefined, await sign(DID))).toEqual({
+			did: null,
+			cookie: false,
+			legacy: false
+		});
+		expect(network).not.toHaveBeenCalled();
+		expect(await restore()).toMatchObject({ did: DID, cookie: true });
+	});
+	it('refreshes once for parallel requests across independent Workers on the same primary', async () => {
+		const { restore, refresh, worker } = await fixture(true);
+		const viewers = await Promise.all([restore(), restore(), restore(worker())]);
 		expect(refresh).toHaveBeenCalledTimes(1);
 		for (const viewer of viewers) expect(viewer).toMatchObject({ did: DID, cookie: true });
 	});

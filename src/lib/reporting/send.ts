@@ -13,5 +13,15 @@ export const send = submissions(async (input) => {
 		referrerPolicy: 'origin',
 		signal: AbortSignal.timeout(20_000)
 	});
-	return response.ok ? ((await response.json()) as Result) : 'uncertain';
+	if (
+		(response.status === 403 || response.status === 503) &&
+		response.headers.get('x-watch-report') === 'not-dispatched'
+	)
+		return 'unavailable';
+	if (
+		response.status !== 200 ||
+		!response.headers.get('content-type')?.startsWith('application/json')
+	)
+		return 'uncertain';
+	return (await response.json()) as Result;
 });

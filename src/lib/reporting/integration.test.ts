@@ -12,7 +12,8 @@ import { ensureInit, handleContrailRequest } from '$lib/server/contrail/runtime'
 import { takenDown } from '$lib/server/contrail/access';
 import { handle } from '../../hooks.server';
 import { POST } from '../../routes/api/reports/+server';
-import { confirmNative } from './policy.server';
+import { confirmNative, reportAccess } from './policy.server';
+import { send } from './send';
 import { route } from './routes';
 
 // Real installed Contrail, synthetic team, no authorization, network, cron or user repository.
@@ -20,9 +21,8 @@ vi.mock('@atmo-dev/reporting', async (original) => {
 	const lib = await original<typeof import('@atmo-dev/reporting')>();
 	return { ...lib, atmo: lib.intake('did:plc:aaaaaaaaaaaaaaaaaaaaaaaa', '@mods.example.com') };
 });
-vi.mock('$env/dynamic/private', () => ({
-	env: { ORIGIN: 'https://atmo.watch', WATCH_REPORTING: 'direct' }
-}));
+const env = vi.hoisted(() => ({ ORIGIN: 'https://atmo.watch', WATCH_REPORTING: 'direct' }));
+vi.mock('$env/dynamic/private', () => ({ env }));
 vi.mock('$app/environment', () => ({ dev: false, building: false, browser: false }));
 const permissions = vi.hoisted(() => vi.fn());
 vi.mock('$lib/atproto', () => ({
@@ -87,6 +87,7 @@ beforeEach(async () => {
 	}
 });
 afterEach(() => {
+	env.WATCH_REPORTING = 'direct';
 	vi.unstubAllGlobals();
 	expect(network).not.toHaveBeenCalled();
 });
@@ -168,6 +169,82 @@ it('sends Bluesky posts to Bluesky only and refuses unknown, stale, malformed or
 	expect(await (await post()).json()).toBe('permission');
 	expect(handler).not.toHaveBeenCalled();
 });
+
+it('reveals only the matching viewer’s exact grant, with no lookup for anonymous or disabled requests', async () => {
+	const origin = env.ORIGIN;
+	expect(await reportAccess('https://preview.example', viewer)).toBeNull();
+	const off = { granted: false, version: atmo.version };
+	expect(await reportAccess(origin, null)).toEqual(off);
+	expect(permissions).not.toHaveBeenCalled();
+	expect(await reportAccess(origin, viewer)).toEqual({ ...off, granted: true });
+	permissions.mockResolvedValueOnce({ did: viewer, grantedScope: ['space:*'] });
+	expect(await reportAccess(origin, viewer)).toEqual(off);
+	permissions.mockResolvedValueOnce({ did: author, grantedScope: [atmo.scope] });
+	expect(await reportAccess(origin, viewer)).toBeNull();
+	permissions.mockRejectedValueOnce(new Error('private failure'));
+	expect(await reportAccess(origin, viewer)).toBeNull();
+	permissions.mockClear();
+	env.WATCH_REPORTING = '';
+	expect(await reportAccess(origin, viewer)).toBeNull();
+	expect(await reportAccess(origin, null)).toBeNull();
+	const refused = await post();
+	expect(await refused.json()).toBe('unavailable');
+	expect(refused.headers.get('cache-control')).toBe('private, no-store');
+	expect(permissions).not.toHaveBeenCalled();
+	expect(handler).not.toHaveBeenCalled();
+});
+
+it.each([true, false])(
+	'keeps signed-in HTML and __data.json private (navigation: %s)',
+	async (isDataRequest) => {
+		const url = new URL(isDataRequest ? '/profile/test/__data.json' : '/profile/test', env.ORIGIN);
+		const response = await handle({
+			event: { url, isDataRequest, locals: { did: viewer }, platform: { env: { DB: binding } } },
+			resolve: async () =>
+				new Response('viewer', {
+					headers: {
+						'content-type': isDataRequest ? 'application/json' : 'text/html; charset=utf-8',
+						'cache-control': 'public, max-age=60'
+					}
+				})
+		} as never);
+		expect(response.headers.get('cache-control')).toBe('private, no-store');
+		expect(await response.text()).toBe('viewer');
+	}
+);
+
+it.each([403, 503])(
+	'recognizes only marked pre-dispatch %s refusals, never ambiguous gateway errors',
+	async (status) => {
+		if (status === 403)
+			await ingest(atmo.group, moderation, key, { subject: viewer, action: '!takedown' });
+		const resolve = vi.fn();
+		const refusal = await handle({
+			event: {
+				locals: { did: viewer },
+				platform: status === 403 ? { env: { DB: binding } } : undefined,
+				route: { id: '/api/reports' },
+				request: new Request(`${env.ORIGIN}/api/reports`, { method: 'POST' })
+			},
+			resolve
+		} as never);
+		expect(resolve).not.toHaveBeenCalled();
+		expect(refusal.status).toBe(status);
+		expect(refusal.headers.get('cache-control')).toBe('private, no-store');
+		const transport = vi
+			.fn()
+			.mockResolvedValueOnce(refusal)
+			.mockResolvedValueOnce(Response.json('unavailable', { status }));
+		vi.stubGlobal('fetch', transport);
+		const context = { viewer, target: atmo, subject: { uri: `${uri}${status}`, cid } };
+		const details = { reasonType: reasons[0] };
+		expect((await send(context, details))?.message).toContain('unavailable');
+		expect(transport).toHaveBeenCalledOnce();
+		expect((await send(context, details))?.message).toContain('may already');
+		expect((await send(context, details))?.message).toContain('may already');
+		expect(transport).toHaveBeenCalledTimes(2);
+	}
+);
 
 async function access(did: string | null) {
 	return handle({

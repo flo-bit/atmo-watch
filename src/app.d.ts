@@ -17,6 +17,7 @@ declare global {
 		interface Platform {
 			env: {
 				DB: D1Database;
+				OAUTH_DB: D1Database;
 				ASSETS?: Fetcher;
 				OG_IMAGES?: R2Bucket;
 				OG_DAILY_GENERATION_LIMIT?: string;

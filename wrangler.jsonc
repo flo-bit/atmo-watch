@@ -40,16 +40,19 @@
 			// Retain the existing projection and ordered-source epoch during cutover.
 			"database_name": "atmo-watch-contrail-g20261026",
 			"database_id": "93dbdac8-57a5-4485-b884-f12899122a69"
+		},
+		{
+			// Local template only. Release blocked until separately provisioned and migrated.
+			"binding": "OAUTH_DB",
+			"database_name": "atmo-watch-oauth",
+			"database_id": "REPLACE_WITH_DEDICATED_OAUTH_DB_ID",
+			"migrations_dir": "migrations/oauth"
 		}
 	],
 	"triggers": {
 		"crons": ["*/1 * * * *"]
 	},
 	"kv_namespaces": [
-		{
-			"binding": "OAUTH_SESSIONS",
-			"id": "2550afd2ce4a4c94bbe1b7cfe03ffd20"
-		},
 		{
 			"binding": "OAUTH_STATES",
 			"id": "7221735865774a349e4d73f89b9c51af"

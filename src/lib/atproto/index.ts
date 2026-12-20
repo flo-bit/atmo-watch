@@ -1,7 +1,7 @@
 // Side-effect: loads `com.atproto.*` lexicon types into the atcute Client.
 import '@atcute/atproto';
 import { createAtprotoAuth } from '@svelte-atproto/oauth/server';
-import { cloudflareKV } from '@svelte-atproto/oauth/server/stores/cloudflare';
+import { cloudflareD1Sessions, cloudflareKV } from '@svelte-atproto/oauth/server/stores/cloudflare';
 import { building } from '$app/environment';
 import { env } from '$env/dynamic/private';
 
@@ -22,6 +22,8 @@ export const atproto = createAtprotoAuth({
 	clientAssertionKey: env.CLIENT_ASSERTION_KEY,
 	// Metadata declares the maximum; each sign-in supplies its own selection.
 	...atmo.permissions(requestedLoginScope(true)),
-	sessions: cloudflareKV('OAUTH_SESSIONS'),
+	// Keep the SDK's coordinated store intact. Its primary reads and fenced per-DID
+	// leases protect both callback replacement and refresh across Worker isolates.
+	sessions: cloudflareD1Sessions('OAUTH_DB'),
 	states: cloudflareKV('OAUTH_STATES', { ttl: 600 })
 });
