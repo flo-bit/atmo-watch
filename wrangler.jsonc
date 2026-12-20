@@ -37,15 +37,15 @@
 	"d1_databases": [
 		{
 			"binding": "DB",
-			// Retain the existing projection and ordered-source epoch during cutover.
+			// Current projection only. Review trust, history and epoch before cutover.
 			"database_name": "atmo-watch-contrail-g20261026",
 			"database_id": "93dbdac8-57a5-4485-b884-f12899122a69"
 		},
 		{
-			// Local template only. Release blocked until separately provisioned and migrated.
+			// Dedicated session primary. Never restore alongside the projection.
 			"binding": "OAUTH_DB",
 			"database_name": "atmo-watch-oauth",
-			"database_id": "REPLACE_WITH_DEDICATED_OAUTH_DB_ID",
+			"database_id": "7456558c-cd90-4169-8a51-4ea2329e0b38",
 			"migrations_dir": "migrations/oauth"
 		}
 	],
