@@ -9,7 +9,7 @@ export async function directComments(
 	db: Database,
 	review: string,
 	page: number
-): Promise<{ results: Row[]; page: number; pages: number }> {
+): Promise<{ results: Row[]; page: number; pages: number; total: number }> {
 	const field = (path: string) => getDialect(db).jsonExtract('c.record', path);
 	const query = db.prepare(
 		`SELECT c.uri, c.did, c.record, COUNT(*) OVER () AS total
@@ -22,8 +22,8 @@ export async function directComments(
 	const { results } = await query.bind(review, pageSize, offset).all<Row & { total: number }>();
 	// The last thread on this page may have been removed since navigation.
 	if (!results.length && page > 1) return directComments(db, review, 1);
-	const pages = Math.max(1, Math.ceil((results[0]?.total ?? 0) / pageSize));
-	return { results, page, pages };
+	const total = results[0]?.total ?? 0;
+	return { results, page, pages: Math.max(1, Math.ceil(total / pageSize)), total };
 }
 
 /**
@@ -31,6 +31,8 @@ export async function directComments(
  * with this page's direct URIs and their whole native threads, then follow
  * review-rooted children by subjectUri, even under a native reply. UNION
  * visits each URI once. Keep visible orphans on page one, not on every page.
+ * CROSS JOIN keeps the small URI set outermost: otherwise SQLite can scan
+ * the entire comment collection in time order even for an empty thread.
  */
 export async function threadReplies(db: Database, review: string, roots: string[], first: boolean) {
 	const field = (path: string) => getDialect(db).jsonExtract('c.record', path);
@@ -42,8 +44,8 @@ export async function threadReplies(db: Database, review: string, roots: string[
 		 thread(uri) AS (
 		   SELECT uri FROM page
 		   UNION
-		   SELECT c.uri FROM ${table} c
-		    WHERE ${root} IN (SELECT uri FROM page) AND ${parent} <> ? AND ${visibleRecordSql('c')}
+		   SELECT c.uri FROM page CROSS JOIN ${table} c ON ${root} = page.uri
+		    WHERE ${parent} <> ? AND ${visibleRecordSql('c')}
 		   UNION
 		   SELECT c.uri FROM ${table} c
 		    WHERE ? AND ${root} = ? AND ${parent} <> ? AND ${visibleRecordSql('c')}
@@ -52,7 +54,7 @@ export async function threadReplies(db: Database, review: string, roots: string[
 		   SELECT c.uri FROM thread t JOIN ${table} c ON ${parent} = t.uri
 		    WHERE +${root} = ? AND ${visibleRecordSql('c')}
 		 )
-		 SELECT c.uri, c.did, c.record FROM thread t JOIN ${table} c ON c.uri = t.uri
+		 SELECT c.uri, c.did, c.record FROM thread t CROSS JOIN ${table} c ON c.uri = t.uri
 		  WHERE c.uri NOT IN (SELECT uri FROM page)
 		  ORDER BY c.time_us DESC, c.uri`
 		)
@@ -62,16 +64,18 @@ export async function threadReplies(db: Database, review: string, roots: string[
 }
 
 /** Only needed for multi-page threads. Count each visible record once, without fetching off-page replies. */
-export async function commentTotal(db: Database, review: string) {
+export async function replyTotal(db: Database, review: string) {
 	const parent = getDialect(db).jsonExtract('c.record', 'subjectUri');
 	const root = getDialect(db).jsonExtract('c.record', 'rootUri');
 	const result = await db
 		.prepare(
-			`WITH direct AS (SELECT c.uri FROM ${table} c WHERE ${parent} = ? AND ${visibleRecordSql('c')})
-		 SELECT (SELECT COUNT(*) FROM direct) + COUNT(*) AS total
-		   FROM ${table} c
-		  WHERE ${root} IN (SELECT uri FROM direct UNION ALL SELECT ?)
-		    AND ${parent} <> ? AND ${visibleRecordSql('c')}`
+			`WITH roots(uri) AS (
+		   SELECT c.uri FROM ${table} c WHERE ${parent} = ? AND ${visibleRecordSql('c')}
+		   UNION ALL SELECT ?
+		 )
+		 SELECT COUNT(*) AS total
+		   FROM roots CROSS JOIN ${table} c ON ${root} = roots.uri
+		  WHERE ${parent} <> ? AND ${visibleRecordSql('c')}`
 		)
 		.bind(review, review, review)
 		.first<{ total: number }>();

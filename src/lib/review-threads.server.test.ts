@@ -83,6 +83,7 @@ beforeAll(async () => {
 			...Array.from({ length: 100 }, (_, i) =>
 				comment(`r${100 - i}`, review, 100 - i, i === 0 ? review : undefined)
 			),
+			...Array.from({ length: 100 }, (_, i) => comment(`solo${i}`, `${review}2`, i)),
 			comment('hidden', review, 110),
 			comment('native', direct(100), 200, direct(100)),
 			comment('other', direct(100), 201, review),
@@ -96,6 +97,7 @@ beforeAll(async () => {
 		],
 		contrail.config
 	);
+	await db.prepare('ANALYZE').run();
 	for (const key of ['hidden', 'hidden-reply']) {
 		await db
 			.prepare(`INSERT INTO moderation_hidden (subject, kind, cid) VALUES (?, 'action', '')`)
@@ -113,6 +115,21 @@ afterAll(() => {
 });
 
 describe('review comments', () => {
+	it('looks up only matching URIs for 100 roots without replies, even with planner statistics', async () => {
+		const result = await getReviewInteractions(`${review}2`, null, 0);
+		expect(result.comments).toHaveLength(25);
+		expect(result.commentCount).toBe(100);
+		expect(calls).toHaveLength(3);
+		const sql = calls.find((call) => call.includes('WITH RECURSIVE'))!;
+		const plan = await db
+			.prepare(`EXPLAIN QUERY PLAN ${sql}`)
+			.bind(JSON.stringify([direct(100)]), review, 1, review, review, review)
+			.all<{ detail: string }>();
+		const details = plan.results.map((row) => row.detail).join('\n');
+		expect(details).not.toMatch(/SCAN c\b/);
+		expect(details).toContain('idx_comment_subjectUri');
+		expect(details).toContain('idx_comment_rootUri');
+	});
 	it('pages direct comments by creation time, batches both conventions and counts visible records once', async () => {
 		const first = await getReviewInteractions(review, bob, 3);
 		expect(calls.length).toBeLessThanOrEqual(4);
@@ -144,6 +161,23 @@ describe('review comments', () => {
 		const result = await getReviewInteractions(review, bob, 3);
 		expect(result).toMatchObject({ viewerLikeUri: likeUri, commentsIncomplete: true });
 		expect(result.comments).toHaveLength(25);
+	});
+	it('keeps likes without claiming there are no comments when the direct lookup fails', async () => {
+		fail = 'COUNT(*) OVER';
+		const result = await getReviewInteractions(review, bob, 3);
+		expect(result).toMatchObject({
+			viewerLikeUri: likeUri,
+			commentsIncomplete: true,
+			commentCount: null,
+			comments: []
+		});
+	});
+	it('does not present a page length as the total when counting fails', async () => {
+		fail = 'WITH roots(uri)';
+		const result = await getReviewInteractions(review, null, 3);
+		expect(result.commentCount).toBeNull();
+		expect(result.comments).toHaveLength(30);
+		expect(result.commentPages).toBe(4);
 	});
 	it('keeps comments when the viewer lookup fails', async () => {
 		fail = 'getViewerLikes';

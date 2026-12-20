@@ -11,7 +11,7 @@ import { getAtprotoCdnImageUrl } from '$lib/atproto/images';
 import { cachePublicData, getPublicDataCache } from '$lib/cache.server';
 import { resolveProfiles } from '@atmo-dev/contrail';
 import { contrail, getProjection } from '$lib/contrail-client.server';
-import { commentTotal, directComments, threadReplies } from '$lib/server/contrail/review-threads';
+import { directComments, replyTotal, threadReplies } from '$lib/server/contrail/review-threads';
 import { timed } from '$lib/server/timing';
 import { fillMissingPosters } from '$lib/tmdb-posters.server';
 import type * as CommentListRecords from '$lib/contrail/types/types/watch/atmo/comment/listRecords';
@@ -73,14 +73,14 @@ function unavailable(part: string) {
 async function getCommentPage(review: string, page: number) {
 	const { db, config } = await getProjection();
 	const direct = await directComments(db, review, page);
-	const [replies, total] = await Promise.all([
+	const [replies, replyCount] = await Promise.all([
 		threadReplies(
 			db,
 			review,
 			direct.results.map((row) => row.uri),
 			direct.page === 1
 		).catch(unavailable('replies')),
-		direct.pages > 1 ? commentTotal(db, review).catch(unavailable('comment count')) : null
+		direct.pages > 1 ? replyTotal(db, review).catch(unavailable('comment count')) : null
 	]);
 	const rows = [...direct.results, ...(replies ?? [])];
 	const dids = [...new Set(rows.map((row) => row.did))];
@@ -109,7 +109,12 @@ async function getCommentPage(review: string, page: number) {
 		commentPage: direct.page,
 		commentPages: direct.pages,
 		commentsIncomplete: replies === null,
-		commentCount: direct.pages === 1 && replies !== null ? comments.length : total
+		commentCount:
+			replyCount !== null
+				? direct.total + replyCount
+				: direct.pages === 1 && replies !== null
+					? comments.length
+					: null
 	};
 }
 
