@@ -22,26 +22,6 @@ export const load: PageServerLoad = async ({ params, url }) => {
 		page: parsePage(url.searchParams.get('page'))
 	});
 
-	if (!result.response.ok) {
-		if (result.response.status === 400 || result.response.status === 404) {
-			error(404, 'List not found');
-		}
-		error(502, 'Could not load list');
-	}
-	if (
-		!('list' in result) ||
-		!result.list ||
-		!result.items ||
-		result.currentPage === undefined ||
-		result.totalPages === undefined
-	) {
-		error(502, 'Could not load list');
-	}
-
-	return {
-		list: result.list,
-		items: result.items,
-		currentPage: result.currentPage,
-		totalPages: result.totalPages
-	};
+	if (!result) error(404, 'List not found');
+	return result;
 };

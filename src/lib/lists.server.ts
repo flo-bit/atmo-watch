@@ -1,4 +1,6 @@
-import { contrail } from '$lib/contrail-client.server';
+import { contrail, getProjection } from '$lib/contrail-client.server';
+import { mediaListPage } from '$lib/server/contrail/media-list-page';
+import { timed } from '$lib/server/timing';
 import { isLikedList } from '$lib/liked';
 import type * as ListRecords from '$lib/contrail/types/types/watch/atmo/list/listRecords';
 import type * as ListItemRecords from '$lib/contrail/types/types/watch/atmo/listItem/listRecords';
@@ -14,10 +16,7 @@ import { fillMissingPosters } from '$lib/tmdb-posters.server';
 import type { ActorIdentifier, ResourceUri } from '@atcute/lexicons';
 
 type ListItemRecord = Pick<ListItemRecords.Record, 'uri' | 'did' | 'value'>;
-type ListRecord = Pick<ListRecords.Record, 'uri' | 'did' | 'rkey' | 'value'> & {
-	items?: ListItemRecord[];
-	itemsCount?: number;
-};
+type ListRecord = Pick<ListRecords.Record, 'uri' | 'rkey' | 'value'>;
 
 export function listItemToMedia(record: ListItemRecord): MediaSummary | undefined {
 	const creativeWorkType = record.value.creativeWorkType;
@@ -61,33 +60,28 @@ export function orderListItems<
 
 function buildList(
 	record: ListRecord,
-	records: ListItemRecord[],
 	author: WatchActor,
-	itemCount = records.length
-): { list: MediaListModel; items: MediaSummary[] } {
-	const items = orderListItems(records, record.value.itemOrder).flatMap((item) => {
-		const media = listItemToMedia(item);
-		return media ? [media] : [];
-	});
-
+	itemCount: number,
+	previewItems: MediaSummary[]
+): MediaListModel {
 	return {
-		list: {
-			uri: record.uri,
-			rkey: record.rkey,
-			author,
-			name: record.value.name,
-			description: record.value.description?.trim() ?? '',
-			listType: record.value.listType,
-			ordered: record.value.ordered ?? false,
-			createdAt: record.value.createdAt,
-			itemCount: Math.max(itemCount, items.length),
-			previewItems: items.slice(0, 10)
-		},
-		items
+		uri: record.uri,
+		rkey: record.rkey,
+		author,
+		name: record.value.name,
+		description: record.value.description?.trim() ?? '',
+		listType: record.value.listType,
+		ordered: record.value.ordered ?? false,
+		createdAt: record.value.createdAt,
+		itemCount: Math.max(itemCount, previewItems.length),
+		previewItems: previewItems.slice(0, 10)
 	};
 }
 
-export async function getActorLists(actor: string) {
+export async function getActorLists(
+	actor: string,
+	{ previews = true }: { previews?: boolean } = {}
+) {
 	const records: ListRecords.Record[] = [];
 	let cursor: string | undefined;
 
@@ -99,7 +93,7 @@ export async function getActorLists(actor: string) {
 				limit: 200,
 				order: 'desc',
 				itemsCountMin: 1,
-				hydrateItems: 10
+				hydrateItems: previews ? 10 : undefined
 			}
 		});
 		if (!response.ok) throw new Error(`Could not load lists from Contrail (${response.status})`);
@@ -141,7 +135,12 @@ export async function getProfileMediaLists(
 	// Liked films are not a list people curate; they show apart from the Lists tab.
 	const models = lists
 		.filter((record) => !isLikedList(record.value))
-		.map((record) => buildList(record, record.items ?? [], author, record.itemsCount ?? 0).list);
+		.map((record) => {
+			const preview = orderListItems(record.items ?? [], record.value.itemOrder)
+				.map(listItemToMedia)
+				.filter((item) => !!item);
+			return buildList(record, author, record.itemsCount ?? 0, preview);
+		});
 	if (posters) await fillMissingPosters(models.flatMap((list) => list.previewItems));
 	return models;
 }
@@ -157,24 +156,23 @@ export async function getMediaListPage({
 	page: number;
 	pageSize?: number;
 }) {
-	const [listResponse, listItems] = await Promise.all([
-		contrail.get('watch.atmo.list.getRecord', { params: { uri } }),
-		getListItems(uri)
-	]);
-	if (!listResponse.ok) return { response: listResponse } as const;
+	const { db } = await getProjection();
+	const result = await timed('db.mediaListPage', () => mediaListPage(db, uri, page, pageSize));
+	if (!result) return null;
 
-	const { list, items } = buildList(listResponse.data, listItems, author);
-	const totalPages = Math.max(1, Math.ceil(items.length / pageSize));
-	const currentPage = Math.min(page, totalPages);
-	const start = (currentPage - 1) * pageSize;
-	const pageItems = items.slice(start, start + pageSize);
-	await fillMissingPosters(pageItems);
-
+	const items: MediaSummary[] = [];
+	const previews: MediaSummary[] = [];
+	for (const row of result.rows) {
+		const media = listItemToMedia(row);
+		if (!media) continue;
+		if (row.preview) previews.push(media);
+		if (row.onPage) items.push(media);
+	}
+	await fillMissingPosters(items);
 	return {
-		response: listResponse,
-		list,
-		items: pageItems,
-		currentPage,
-		totalPages
-	} as const;
+		list: buildList(result.record, author, result.itemCount, previews),
+		items,
+		currentPage: result.currentPage,
+		totalPages: result.totalPages
+	};
 }
