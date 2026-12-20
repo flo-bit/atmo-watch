@@ -3,7 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { Button, Icon } from '@atmo-dev/kit';
 	import { Star } from '@sketchyicons/svelte';
-	import { ReviewCard } from '@atmo-dev/kit/watch';
+	import ReviewCard from '$lib/components/ReviewCard.svelte';
 	import type { ReviewCardModel } from '@atmo-dev/kit/watch-data';
 	import { popularAmongFriends, type SkyReview } from '$lib/bluesky';
 	import { links, likes } from '$lib/watch-cards';

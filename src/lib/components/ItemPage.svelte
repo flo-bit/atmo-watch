@@ -18,7 +18,8 @@
 	import BackdropGallery from './BackdropGallery.svelte';
 	import Container from './Container.svelte';
 	import HorizontalScroller from './HorizontalScroller.svelte';
-	import { PosterCard, PosterGrid, ReviewCard } from '@atmo-dev/kit/watch';
+	import { PosterCard, PosterGrid } from '@atmo-dev/kit/watch';
+	import ReviewCard from '$lib/components/ReviewCard.svelte';
 	import { links, likes } from '$lib/watch-cards';
 	import PosterActions from './PosterActions.svelte';
 	import MediaActions from './MediaActions.svelte';

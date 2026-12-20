@@ -11,7 +11,8 @@
 	import Container from '$lib/components/Container.svelte';
 	import HorizontalScroller from '$lib/components/HorizontalScroller.svelte';
 	import MediaCollection from '$lib/components/MediaCollection.svelte';
-	import { PosterPlaceholder, ReviewCard } from '@atmo-dev/kit/watch';
+	import { PosterPlaceholder } from '@atmo-dev/kit/watch';
+	import ReviewCard from '$lib/components/ReviewCard.svelte';
 	import { rowImages } from '$lib/row-images';
 	import { links, likes } from '$lib/watch-cards';
 	import { loginDialog } from '$lib/login.svelte';

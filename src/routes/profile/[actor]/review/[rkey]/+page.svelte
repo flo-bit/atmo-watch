@@ -4,6 +4,7 @@
 	import { page } from '$app/state';
 	import Avatar from '$lib/components/Avatar.svelte';
 	import CommentThread from '$lib/components/CommentThread.svelte';
+	import ReportMenu from '$lib/reporting/ReportMenu.svelte';
 	import Container from '$lib/components/Container.svelte';
 	import MediaHero from '$lib/components/MediaHero.svelte';
 	import { Rating } from '@atmo-dev/kit/watch';
@@ -220,6 +221,8 @@
 						>
 							edit
 						</button>
+					{:else}
+						<ReportMenu content={data.review} />
 					{/if}
 				</div>
 

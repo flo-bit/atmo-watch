@@ -1,4 +1,5 @@
 import { publisher } from '$lib/server/mentions';
+import { reportAccess } from '$lib/reporting/policy.server';
 import type { Did } from '@atcute/lexicons';
 import { getCachedActorProfile } from '$lib/profiles.server';
 import { wroteRecently } from '$lib/server/fresh';
@@ -18,8 +19,10 @@ export const load: LayoutServerLoad = async ({ cookies, locals, url }) => {
 	// Locals aren't a tracked dependency. Include the viewer in the existing navigation
 	// request instead of reusing the first page's login until a hard reload.
 	void url.pathname;
+	const reporting = await reportAccess(url.origin, locals.did);
 	return {
 		did: locals.did,
+		...(reporting ? { reporting } : {}),
 		...(publisher() ? { bluesky: true } : {}),
 		// The same cached lookup as profile pages and the home page's greeting.
 		avatarUrl: locals.did

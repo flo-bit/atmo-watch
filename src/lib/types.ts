@@ -101,6 +101,7 @@ export type ReviewFeedPage = {
 
 export type ReviewCommentModel = {
 	uri: string;
+	cid?: string;
 	author: WatchActor;
 	text: string;
 	createdAt: string;

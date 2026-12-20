@@ -2,6 +2,7 @@
 	import { handleLabel } from '@atmo-dev/kit/watch-data';
 	import { resolve } from '$app/paths';
 	import Avatar from '$lib/components/Avatar.svelte';
+	import ReportMenu from '$lib/reporting/ReportMenu.svelte';
 	import Container from '$lib/components/Container.svelte';
 	import DefaultOpenGraphImage from '$lib/components/DefaultOpenGraphImage.svelte';
 	import { PosterCard } from '@atmo-dev/kit/watch';
@@ -59,6 +60,7 @@
 				</a>
 				<span>{data.list.itemCount} {data.list.itemCount === 1 ? 'item' : 'items'}</span>
 				<time datetime={data.list.createdAt}>{formatDate(data.list.createdAt)}</time>
+				<ReportMenu content={data.list} />
 			</div>
 		</header>
 
