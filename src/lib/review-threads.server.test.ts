@@ -1,0 +1,154 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Contrail, createIngestEvent, ingestRecords, type Database } from '@atmo-dev/contrail';
+import { createHandler } from '@atmo-dev/contrail/server';
+import { createSqliteDatabase } from '@atmo-dev/contrail/sqlite';
+import { config } from '$lib/contrail.config';
+import { lexicons } from '../../lexicons/generated';
+import { getReviewInteractions } from './reviews.server';
+
+const alice = 'did:plc:alice';
+const bob = 'did:plc:bob';
+const review = `at://${alice}/social.popfeed.feed.review/test`;
+const commentUri = (key: string) => `at://${alice}/social.popfeed.feed.comment/${key}`;
+const direct = (n: number) => commentUri(`r${n}`);
+const likeUri = `at://${bob}/social.popfeed.feed.like/like`;
+let dir: string;
+let db: Database;
+let handler: ReturnType<typeof createHandler>;
+const calls: string[] = [];
+let fail = '';
+
+vi.mock('$lib/contrail-client.server', async () => {
+	const { Client } = await import('@atcute/client');
+	return {
+		contrail: new Client({
+			handler: (pathname, init) => {
+				calls.push(pathname);
+				if (fail && pathname.includes(fail)) throw Error('unavailable');
+				return handler(new Request(new URL(pathname, 'https://atmo.watch'), init), db);
+			}
+		}),
+		getProjection: async () => ({
+			config,
+			db: {
+				...db,
+				prepare(sql: string) {
+					if (sql.includes('records_comment')) calls.push(sql);
+					if (fail && sql.includes(fail)) throw Error('unavailable');
+					return db.prepare(sql);
+				}
+			}
+		})
+	};
+});
+
+let time = 0;
+function event(did: string, collection: string, rkey: string, value: object) {
+	return createIngestEvent({
+		did,
+		collection,
+		rkey,
+		operation: 'create',
+		cid: `bafy${rkey}`,
+		value: { $type: collection, ...value },
+		timeUs: ++time
+	});
+}
+function comment(key: string, subjectUri: string, date: number, rootUri?: string) {
+	return event(alice, 'social.popfeed.feed.comment', key, {
+		subjectUri,
+		rootUri,
+		text: key,
+		createdAt: new Date(1700000000000 + date * 1000).toISOString()
+	});
+}
+
+beforeAll(async () => {
+	vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
+	dir = mkdtempSync(path.join(tmpdir(), 'watch-threads-'));
+	db = createSqliteDatabase(path.join(dir, 'db.sqlite'));
+	const contrail = new Contrail({ ...config, lexicons });
+	await contrail.init(db);
+	handler = createHandler(contrail, { lexicons });
+	await ingestRecords(
+		db,
+		[
+			event(alice, 'app.bsky.actor.profile', 'self', { displayName: 'Alice' }),
+			event(alice, 'social.popfeed.actor.profile', 'self', { displayName: 'Other' }),
+			event(bob, 'social.popfeed.feed.like', 'like', { subjectUri: review }),
+			// Ingested in reverse chronological order. One also matches rootUri=review.
+			...Array.from({ length: 100 }, (_, i) =>
+				comment(`r${100 - i}`, review, 100 - i, i === 0 ? review : undefined)
+			),
+			comment('hidden', review, 110),
+			comment('native', direct(100), 200, direct(100)),
+			comment('other', direct(100), 201, review),
+			comment('nested', commentUri('other'), 202, review),
+			comment('mixed', commentUri('native'), 203, review),
+			comment('deleted-parent', commentUri('absent'), 204, review),
+			comment('hidden-reply', direct(99), 205, direct(99)),
+			comment('later', direct(75), 206, review),
+			comment('later-child', commentUri('later'), 207, review),
+			...Array.from({ length: 211 }, (_, i) => comment(`long${i}`, direct(75), 300 + i, direct(75)))
+		],
+		contrail.config
+	);
+	for (const key of ['hidden', 'hidden-reply']) {
+		await db
+			.prepare(`INSERT INTO moderation_hidden (subject, kind, cid) VALUES (?, 'action', '')`)
+			.bind(commentUri(key))
+			.run();
+	}
+});
+beforeEach(() => {
+	calls.length = 0;
+	fail = '';
+});
+afterAll(() => {
+	vi.unstubAllGlobals();
+	rmSync(dir, { recursive: true, force: true });
+});
+
+describe('review comments', () => {
+	it('pages direct comments by creation time, batches both conventions and counts visible records once', async () => {
+		const first = await getReviewInteractions(review, bob, 3);
+		expect(calls.length).toBeLessThanOrEqual(4);
+		expect(first).toMatchObject({
+			likeCount: 3,
+			viewerLikeUri: likeUri,
+			commentCount: 318,
+			commentPage: 1,
+			commentPages: 4
+		});
+		expect(first.comments.map((c) => c.text)).toEqual([
+			'deleted-parent',
+			'mixed',
+			'nested',
+			'other',
+			'native',
+			...Array.from({ length: 25 }, (_, i) => `r${100 - i}`)
+		]);
+		expect(first.comments.every((c) => c.author.displayName === 'Alice')).toBe(true);
+		const next = await getReviewInteractions(review, null, 3, 2);
+		expect(next.comments).toHaveLength(238);
+		expect(next.comments.map((c) => c.text)).toEqual(
+			expect.arrayContaining(['later', 'later-child', 'long210', 'long0'])
+		);
+		expect(next.comments.some((c) => first.comments.some((a) => a.uri === c.uri))).toBe(false);
+	});
+	it('keeps likes and direct comments on reply failure and reports a partial page', async () => {
+		fail = 'WITH RECURSIVE';
+		const result = await getReviewInteractions(review, bob, 3);
+		expect(result).toMatchObject({ viewerLikeUri: likeUri, commentsIncomplete: true });
+		expect(result.comments).toHaveLength(25);
+	});
+	it('keeps comments when the viewer lookup fails', async () => {
+		fail = 'getViewerLikes';
+		const result = await getReviewInteractions(review, bob, 3);
+		expect(result.comments).toHaveLength(30);
+		expect(result.viewerLikeUri).toBeNull();
+	});
+});

@@ -25,9 +25,12 @@
 	let viewerLikeUri = $derived(data.did ? data.viewerLikeUri : null);
 	let liked = $derived(Boolean(viewerLikeUri));
 	let likeCount = $derived(data.likeCount);
-	// svelte-ignore state_referenced_locally
-	let threadCommentCount = $state(data.comments.length);
-	let commentCount = $derived(Math.max(data.commentCount, threadCommentCount));
+	let threadCommentCount = $derived(data.comments.length);
+	let commentCount = $derived(
+		data.commentCount === null
+			? null
+			: data.commentCount + Math.max(0, threadCommentCount - data.comments.length)
+	);
 	let spoilerRevealed = $state(false);
 
 	let releaseYear = $derived(data.mediaHeader?.item.releaseDate?.slice(0, 4) || null);
@@ -78,6 +81,13 @@
 			? `${reviewerHandle}'s ${ratingText} rating of ${data.review.media.title}`
 			: `${reviewerHandle}'s review of ${data.review.media.title}`
 	);
+
+	function commentHref(number: number) {
+		return resolve(`/profile/[actor]/review/[rkey]?comments=${number}#comments-heading`, {
+			actor: page.params.actor!,
+			rkey: page.params.rkey!
+		});
+	}
 
 	function editEntry() {
 		reviewDialog.show(
@@ -282,11 +292,13 @@
 
 					<a
 						href="#comments-heading"
-						aria-label={`${commentCount} ${commentCount === 1 ? 'comment' : 'comments'}`}
+						aria-label={commentCount === null
+							? 'Comments'
+							: `${commentCount} ${commentCount === 1 ? 'comment' : 'comments'}`}
 						class="inline-flex items-center gap-1.5 text-sm transition-colors hover:text-white focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent-400"
 					>
 						<Icon img={MessageCircle} class="size-5" strokeWidth={1.5} aria-hidden="true" />
-						{#if commentCount > 0}<span>{commentCount}</span>{/if}
+						{#if commentCount}<span>{commentCount}</span>{/if}
 					</a>
 				</div>
 
@@ -299,20 +311,44 @@
 		<section class="mx-auto mt-10 max-w-2xl" aria-labelledby="comments-heading">
 			<h2 id="comments-heading" class="text-lg font-semibold text-white">
 				Comments
-				{#if commentCount > 0}
+				{#if commentCount}
 					<span class="ml-1 text-sm font-normal text-base-500">{commentCount}</span>
 				{/if}
 			</h2>
 
-			{#key data.review.uri}
+			{#if data.commentsIncomplete}
+				<p role="status" class="mt-3 text-sm text-base-400">
+					Some comments could not be loaded. <a
+						class="underline"
+						data-sveltekit-reload
+						href={commentHref(data.commentPage)}>Retry</a
+					>
+				</p>
+			{/if}
+			{#key `${data.review.uri}:${data.commentPage}`}
 				<CommentThread
 					reviewUri={data.review.uri}
 					comments={data.comments}
+					incomplete={data.commentsIncomplete}
 					viewerDid={data.did}
 					viewerAvatarUrl={data.avatarUrl}
 					onCountChange={(count) => (threadCommentCount = count)}
 				/>
 			{/key}
+			{#if data.commentPages > 1}
+				<nav
+					aria-label="Comment pages"
+					class="mt-8 flex items-center justify-center gap-5 text-sm text-base-400"
+				>
+					{#if data.commentPage > 1}
+						<a class="hover:text-white" href={commentHref(data.commentPage - 1)}>previous</a>
+					{/if}
+					<span>{data.commentPage} / {data.commentPages}</span>
+					{#if data.commentPage < data.commentPages}
+						<a class="hover:text-white" href={commentHref(data.commentPage + 1)}>next</a>
+					{/if}
+				</nav>
+			{/if}
 		</section>
 	</Container>
 </main>

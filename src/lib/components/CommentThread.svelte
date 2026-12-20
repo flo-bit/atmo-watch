@@ -14,12 +14,14 @@
 	let {
 		reviewUri,
 		comments,
+		incomplete = false,
 		viewerDid,
 		viewerAvatarUrl,
 		onCountChange
 	}: {
 		reviewUri: string;
 		comments: ReviewCommentModel[];
+		incomplete?: boolean;
 		viewerDid: string | null;
 		viewerAvatarUrl?: string;
 		onCountChange?: (count: number) => void;
@@ -70,10 +72,12 @@
 		}
 
 		const result: ThreadEntry[] = [];
-		const visited: string[] = [];
+		// Local traversal only, not reactive state.
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity
+		const visited = new Set<string>();
 		function append(comment: ReviewCommentModel, depth: number) {
-			if (visited.includes(comment.uri)) return;
-			visited.push(comment.uri);
+			if (visited.has(comment.uri)) return;
+			visited.add(comment.uri);
 			result.push({ comment, depth });
 			for (const child of children[comment.uri] ?? []) append(child, depth + 1);
 		}
@@ -201,7 +205,7 @@
 				</div>
 			{/each}
 		</div>
-	{:else}
+	{:else if !incomplete}
 		<p class="mt-6 text-sm text-base-500">No comments yet. Start the conversation.</p>
 	{/if}
 </div>

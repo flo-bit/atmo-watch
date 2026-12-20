@@ -9,7 +9,10 @@ import {
 } from '@atmo-dev/kit/watch-data';
 import { getAtprotoCdnImageUrl } from '$lib/atproto/images';
 import { cachePublicData, getPublicDataCache } from '$lib/cache.server';
-import { contrail } from '$lib/contrail-client.server';
+import { resolveProfiles } from '@atmo-dev/contrail';
+import { contrail, getProjection } from '$lib/contrail-client.server';
+import { commentTotal, directComments, threadReplies } from '$lib/server/contrail/review-threads';
+import { timed } from '$lib/server/timing';
 import { fillMissingPosters } from '$lib/tmdb-posters.server';
 import type * as CommentListRecords from '$lib/contrail/types/types/watch/atmo/comment/listRecords';
 import type * as ReviewListRecords from '$lib/contrail/types/types/watch/atmo/review/listRecords';
@@ -60,27 +63,54 @@ function getCommentAuthor(
 	};
 }
 
-type CommentFilter = { rootUri: string } | { subjectUri: string };
+function unavailable(part: string) {
+	return (cause: unknown) => {
+		console.error(`Could not load review ${part}`, cause);
+		return null;
+	};
+}
 
-async function getCommentRecords(filter: CommentFilter) {
-	const records: CommentListRecords.Record[] = [];
-	const profiles: CommentListRecords.ProfileEntry[] = [];
-	let cursor: string | undefined;
+async function getCommentPage(review: string, page: number) {
+	const { db, config } = await getProjection();
+	const direct = await directComments(db, review, page);
+	const [replies, total] = await Promise.all([
+		threadReplies(
+			db,
+			review,
+			direct.results.map((row) => row.uri),
+			direct.page === 1
+		).catch(unavailable('replies')),
+		direct.pages > 1 ? commentTotal(db, review).catch(unavailable('comment count')) : null
+	]);
+	const rows = [...direct.results, ...(replies ?? [])];
+	const dids = [...new Set(rows.map((row) => row.did))];
+	const profiles = await resolveProfiles(db, config, dids).catch(unavailable('comment authors'));
+	const authors = new Map<string, CommentListRecords.ProfileEntry>();
+	for (const entries of Object.values(profiles ?? {})) {
+		const profile =
+			entries.find((entry) => entry.collection === 'app.bsky.actor.profile') ?? entries[0];
+		if (profile) authors.set(profile.did, profile as CommentListRecords.ProfileEntry);
+	}
 
-	do {
-		const response = await contrail.get('watch.atmo.comment.listRecords', {
-			params: { ...filter, cursor, limit: 200, profiles: true }
-		});
-		if (!response.ok) {
-			throw new Error(`Could not load review comments from Contrail (${response.status})`);
-		}
-
-		records.push(...response.data.records);
-		profiles.push(...(response.data.profiles ?? []));
-		cursor = response.data.cursor;
-	} while (cursor);
-
-	return { records, profiles };
+	const comments: ReviewCommentModel[] = rows.map((row) => {
+		const value: CommentListRecords.Record['value'] = JSON.parse(row.record);
+		return {
+			uri: row.uri,
+			author: getCommentAuthor(row.did, authors),
+			text: value.text,
+			createdAt: value.createdAt,
+			parentUri: value.subjectUri,
+			rootUri: value.rootUri ?? null
+		};
+	});
+	comments.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+	return {
+		comments,
+		commentPage: direct.page,
+		commentPages: direct.pages,
+		commentsIncomplete: replies === null,
+		commentCount: direct.pages === 1 && replies !== null ? comments.length : total
+	};
 }
 
 async function getViewerLikeUri(reviewUri: string, viewerDid: Did | null) {
@@ -98,57 +128,25 @@ async function getViewerLikeUri(reviewUri: string, viewerDid: Did | null) {
 export async function getReviewInteractions(
 	reviewUri: string,
 	viewerDid: Did | null,
-	likeCount: number
+	likeCount: number,
+	page = 1
 ) {
-	// Direct comments generally omit rootUri. Replies use the top-level comment as
-	// their root, so load each direct comment's thread instead of scanning the
-	// service's entire comment collection. Querying rootUri=reviewUri also keeps
-	// comments from clients that use the review itself as the thread root.
-	const [direct, rooted, viewerLikeUri] = await Promise.all([
-		getCommentRecords({ subjectUri: reviewUri }),
-		getCommentRecords({ rootUri: reviewUri }),
-		getViewerLikeUri(reviewUri, viewerDid)
+	const [thread, viewerLikeUri] = await Promise.all([
+		timed('db.reviewComments', () => getCommentPage(reviewUri, page)).catch(
+			unavailable('comments')
+		),
+		getViewerLikeUri(reviewUri, viewerDid).catch(unavailable('viewer like'))
 	]);
-	const comments = new Map<string, CommentListRecords.Record>();
-	const commentProfiles = new Map<string, CommentListRecords.ProfileEntry>();
-
-	function addComments(page: Awaited<ReturnType<typeof getCommentRecords>>) {
-		for (const comment of page.records) comments.set(comment.uri, comment);
-		for (const profile of page.profiles) {
-			if (!commentProfiles.has(profile.did) || profile.collection === 'app.bsky.actor.profile') {
-				commentProfiles.set(profile.did, profile);
-			}
-		}
-	}
-	addComments(direct);
-	addComments(rooted);
-
-	const batchSize = 8;
-	for (let index = 0; index < direct.records.length; index += batchSize) {
-		const pages = await Promise.all(
-			direct.records
-				.slice(index, index + batchSize)
-				.map((comment) => getCommentRecords({ rootUri: comment.uri }))
-		);
-		for (const page of pages) addComments(page);
-	}
-
-	const reviewComments: ReviewCommentModel[] = [...comments.values()]
-		.map((comment) => ({
-			uri: comment.uri,
-			author: getCommentAuthor(comment.did, commentProfiles),
-			text: comment.value.text,
-			createdAt: comment.value.createdAt,
-			parentUri: comment.value.subjectUri,
-			rootUri: comment.value.rootUri ?? null
-		}))
-		.sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt));
-
 	return {
 		likeCount,
-		commentCount: reviewComments.length,
 		viewerLikeUri,
-		comments: reviewComments
+		...(thread ?? {
+			comments: [],
+			commentPage: 1,
+			commentPages: 1,
+			commentsIncomplete: true,
+			commentCount: null
+		})
 	};
 }
 
