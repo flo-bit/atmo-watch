@@ -6,6 +6,7 @@ import { building } from '$app/environment';
 import { env } from '$env/dynamic/private';
 
 import { publisher } from '$lib/server/mentions';
+import { atmo } from '@atmo-dev/reporting';
 import { loginScope } from './login-scopes';
 
 const bluesky = Boolean(publisher());
@@ -20,7 +21,7 @@ export const atproto = createAtprotoAuth({
 	cookieSecret: env.COOKIE_SECRET || (building ? 'build-only-cookie-secret' : undefined),
 	clientAssertionKey: env.CLIENT_ASSERTION_KEY,
 	// Metadata declares the maximum; each sign-in supplies its own selection.
-	scope: requestedLoginScope(true),
+	...atmo.permissions(requestedLoginScope(true)),
 	sessions: cloudflareKV('OAUTH_SESSIONS'),
 	states: cloudflareKV('OAUTH_STATES', { ttl: 600 })
 });

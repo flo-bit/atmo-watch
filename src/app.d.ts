@@ -1,8 +1,6 @@
 /// <reference types="@cloudflare/workers-types" />
 // See https://svelte.dev/docs/kit/types#app.d.ts
-import type { OAuthSession } from '@atcute/oauth-node-client';
-import type { Client } from '@atcute/client';
-import type { Did } from '@atcute/lexicons';
+import type { OAuthSession, Client, Did } from '@svelte-atproto/oauth/server';
 
 declare global {
 	namespace App {

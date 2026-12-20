@@ -17,5 +17,5 @@
 <Avatar
 	{src}
 	name={alt}
-	class={`${shape === 'rounded' ? 'relative h-auto rounded-ui [&>img]:absolute [&>img]:inset-0' : ''} ${className}`}
+	class={`${shape === 'rounded' ? 'relative h-auto rounded-ui border border-base-800 [&>img]:absolute [&>img]:inset-0' : ''} ${className}`}
 />

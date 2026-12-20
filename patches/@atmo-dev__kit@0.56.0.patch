@@ -1,0 +1,70 @@
+diff --git a/dist/components/report/ReportDialog.svelte b/dist/components/report/ReportDialog.svelte
+--- a/dist/components/report/ReportDialog.svelte
++++ b/dist/components/report/ReportDialog.svelte
+@@ -50,1 +50,1 @@
+-		if (!isLoggedIn) return undefined;
++		if (!isLoggedIn) return permission ? `Private reports go to ${recipient}.` : undefined;
+@@ -55,1 +55,1 @@
+-		return `Your report goes privately to ${recipient}.`;
++		return `Your report goes privately to ${recipient}. The team can see who sent it.`;
+@@ -152,2 +152,1 @@
+-				<a class="underline" href={emailHref}>{email}</a>. Please include a link to the event or
+-				account and your reason for reporting.
++				<a class="underline" href={emailHref}>{email}</a>. Include the content link and your reason.
+@@ -158,1 +157,1 @@
+-		<p role="status" class="mb-4">Report sent.</p>
++		<p role="status" class="mb-4">Report submitted.</p>
+diff --git a/dist/components/report/email.js b/dist/components/report/email.js
+--- a/dist/components/report/email.js
++++ b/dist/components/report/email.js
+@@ -4,1 +4,1 @@
+-    const body = `Event or account: ${subjectUrl}\n\nReason: ${reason.trim()}`;
++    const body = `Content: ${subjectUrl}\n\nReason: ${reason.trim()}`;
+diff --git a/dist/watch/ReviewCard.svelte b/dist/watch/ReviewCard.svelte
+--- a/dist/watch/ReviewCard.svelte
++++ b/dist/watch/ReviewCard.svelte
+@@ -39,1 +39,2 @@
+-		posterActions?: Snippet<[poster: Snippet, media: MediaSummary]>;
++		posterActions?: Snippet<[poster: Snippet, media: MediaSummary]>;
++		actions?: Snippet;
+@@ -67,1 +68,2 @@
+-		posterActions,
++		posterActions,
++		actions,
+@@ -397,2 +399,3 @@
+-					{#if review.commentCount > 0}<span>{review.commentCount}</span>{/if}
+-				</a>
++					{#if review.commentCount > 0}<span>{review.commentCount}</span>{/if}
++				</a>
++				{@render actions?.()}
+@@ -405,2 +408,3 @@
+-			<div class="mt-4">
+-				<Rating rating={review.rating} size="size-6" />
++			<div class="mt-4 flex items-center gap-3">
++				<Rating rating={review.rating} size="size-6" />
++				{@render actions?.()}
+diff --git a/dist/watch/ReviewCard.svelte.d.ts b/dist/watch/ReviewCard.svelte.d.ts
+--- a/dist/watch/ReviewCard.svelte.d.ts
++++ b/dist/watch/ReviewCard.svelte.d.ts
+@@ -39,1 +39,2 @@
+     posterActions?: Snippet<[poster: Snippet, media: MediaSummary]>;
++    actions?: Snippet;
+diff --git a/dist/components/PostContent.svelte b/dist/components/PostContent.svelte
+--- a/dist/components/PostContent.svelte
++++ b/dist/components/PostContent.svelte
+@@ -38,2 +38,2 @@
+-{#if post.text}<RichText text={post.text} facets={post.facets} class="text-sm" />{/if}
++{#if post.text}<RichText text={post.text} facets={post.facets} {socialClient} class="text-sm" />{/if}
+ {#each post.embeds ?? [] as embed, index (index)}
+@@ -52,1 +52,1 @@
+-				href={post.href}
++				href={socialPostUrl(post.uri, socialClient) ?? post.href}
+diff --git a/dist/watch/PosterCard.svelte b/dist/watch/PosterCard.svelte
+index afe8a029d2a8eaca519329ee172cab0634c735ce..8fee8afee02b62009c80f942a0544b522f96d896 100644
+--- a/dist/watch/PosterCard.svelte
++++ b/dist/watch/PosterCard.svelte
+@@ -66,1 +66,1 @@
+-				<a href={itemUrl} {...target} data-sveltekit-preload-data="hover">
++				<a href={itemUrl} {...target}>
+@@ -77,1 +76,0 @@
+-				data-sveltekit-preload-data="hover"

@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest';
+import { atmo } from '@atmo-dev/reporting';
 import { likeScope, readScopes, replyScope } from '$lib/bluesky';
 import { PREFERRED_CLIENT_SCOPE } from '@atmo-dev/kit/social';
 
@@ -30,6 +31,8 @@ it.each([false, true])(
 		expect(required).not.toContain(replyScope);
 		const selected = requestedLoginScope(true).split(' ');
 		expect(selected).toEqual(enabled ? [...required, replyScope, likeScope] : required);
-		expect(advertised).toEqual(selected);
+		expect(selected).not.toContain(atmo.scope);
+		expect(advertised).toEqual([...selected, atmo.scope]);
+		expect(mocks.auth.mock.lastCall![0].replayGrantedScopes).toEqual([atmo.scope]);
 	}
 );

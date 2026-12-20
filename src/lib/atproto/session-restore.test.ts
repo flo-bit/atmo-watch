@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createAtprotoAuth } from '@svelte-atproto/oauth/server';
 
-// Guards patches/@svelte-atproto__oauth@0.5.0.patch: the library makes an
+// Guard metadata cache sharing across requests. The library makes an
 // OAuth client per request, and without shared caches each one fetched the
 // authorization server's metadata again.
 const ISSUER = 'https://as.example';
@@ -49,6 +49,7 @@ async function storedSession() {
 	]);
 	const { kty, crv, x, y, d } = await crypto.subtle.exportKey('jwk', pair.privateKey);
 	return {
+		svelteAtprotoSessionId: 'generation',
 		dpopKey: { kty, crv, x, y, d, alg: 'ES256' },
 		authMethod: { method: 'none' },
 		tokenSet: {
@@ -109,7 +110,14 @@ async function fixture(expired = false) {
 		throw new Error('Unexpected request');
 	});
 	const auth = createAtprotoAuth({ cookieSecret: SECRET, scope: SCOPE, sessions: store });
-	const signed = await sign(DID);
+	const signed = await sign(
+		JSON.stringify({
+			version: 1,
+			did: DID,
+			sessionId: 'generation',
+			expiresAt: Date.now() + 60_000
+		})
+	);
 	const legacyScope = await sign(SCOPE);
 	const restore = async () => {
 		const cookies = new Map([['did', signed]]);
