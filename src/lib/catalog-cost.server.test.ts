@@ -25,7 +25,9 @@ import {
 } from './testing/tmdb-fixtures';
 
 // Kit's own serializer, without adding a direct dependency.
-const kitRequire = createRequire(createRequire(import.meta.url).resolve('@sveltejs/kit/package.json'));
+const kitRequire = createRequire(
+	createRequire(import.meta.url).resolve('@sveltejs/kit/package.json')
+);
 const { uneval } = kitRequire('devalue') as { uneval(value: unknown): string };
 
 const scope = vi.hoisted(() => ({ locals: {}, url: new URL('https://test.invalid/') }));
@@ -72,7 +74,23 @@ const pages = {
 	tv: (tmdb: Tmdb) => tmdb.getStreamingMediaPage(1399, 'tv_show', 'BA'),
 	'tv videos': (tmdb: Tmdb) => tmdb.getMediaVideosPage(1399, 'tv_show'),
 	'tv season': (tmdb: Tmdb) => tmdb.getTvSeasonPage(1399, 2),
-	cast: (tmdb: Tmdb) => tmdb.getPersonPage(287)
+	cast: (tmdb: Tmdb) => tmdb.getPersonPage(287),
+	// Other readers of the same cached title.
+	'record metadata': async (tmdb: Tmdb) => ({
+		movie: await tmdb.getReviewRecordMetadata(550, 'movie'),
+		show: await tmdb.getReviewRecordMetadata(1399, 'tv_show')
+	}),
+	mix: (tmdb: Tmdb) =>
+		tmdb.getMixSources([
+			{ tmdbId: 550, creativeWorkType: 'movie' },
+			{ tmdbId: 1399, creativeWorkType: 'tv_show' }
+		]),
+	'artwork editor': async (tmdb: Tmdb) => ({
+		movie: await tmdb.getMediaArtworkEditor(550, 'movie'),
+		show: await tmdb.getMediaArtworkEditor(1399, 'tv_show'),
+		header: await tmdb.getMediaHeader(1399, 'tv_show'),
+		details: await tmdb.getDetails(551, 'movie')
+	})
 } as const;
 type PageName = keyof typeof pages;
 
@@ -129,17 +147,38 @@ const html: Partial<Record<PageName, (data: Record<string, unknown>) => Promise<
 	cast: castHtml
 };
 
-// Recorded on 8e0fa13. Page data as Kit serializes it, and the rendered HTML.
+// Recorded on 8e0fa13 (CATALOG_RECORD=1 prints them): page data as Kit serializes
+// it, and the rendered HTML. Only the cast data changed since, on purpose: the same
+// credits in the same order without their ranking inputs (8e0fa13: fde5d5ee0392ed61).
 const EXPECTED: Record<PageName, { data: string; html?: string }> = {
-	'movie (popular)': { data: '', html: '' },
-	'movie (modest)': { data: '', html: '' },
-	tv: { data: '', html: '' },
-	'tv videos': { data: '' },
-	'tv season': { data: '' },
-	cast: { data: '', html: '' }
+	'movie (popular)': { data: '34b38db7636aeed7', html: '987ec0f571abdc51' },
+	'movie (modest)': { data: 'abe0f37bbea8f976', html: 'a6da1673ce3ed8e6' },
+	tv: { data: '7f373f7ea7f2d50b', html: '915ec2abbbdde21a' },
+	'tv videos': { data: '89c1ec06666acc59' },
+	'tv season': { data: 'c80b0c502fb5d8ff' },
+	cast: { data: 'fa409e22b946ff83', html: '844adff6c0774d93' },
+	'record metadata': { data: 'd407ceafc28819b7' },
+	mix: { data: 'b887a9687cd3694b' },
+	'artwork editor': { data: '53a1512bb6876d47' }
 };
 
 describe('anonymous catalog output parity', () => {
+	it('keeps the cached title small, and a full entry cached before stays readable', async () => {
+		const tmdb = await isolate();
+		const compact = await settle(await pages['movie (popular)'](tmdb));
+		await Promise.all(caches.cache.put.mock.results.map((result) => result.value));
+		const [[url, entry]] = [...caches.entries];
+		expect(entry.body.byteLength).toBeLessThan(bodies['movie/550'].length / 3);
+		// What 8e0fa13 stored: the whole response.
+		entry.body = new TextEncoder().encode(
+			JSON.stringify({ ...(fixtures['movie/550'] as object), fetchedAt: 1 })
+		).buffer as ArrayBuffer;
+		caches.entries.set(url, entry);
+		const legacy = await settle(await pages['movie (popular)'](await isolate()));
+		expect(fetcher).toHaveBeenCalledTimes(1);
+		expect(uneval(legacy)).toBe(uneval(compact));
+	});
+
 	it.each(Object.keys(pages) as PageName[])(
 		'%s: same data and HTML from a fill, a warm isolate and a cold isolate',
 		{ timeout: 60_000 },
@@ -158,7 +197,8 @@ describe('anonymous catalog output parity', () => {
 				observed.html = hash(await renderPage(filled));
 				expect(hash(await renderPage(cold))).toBe(observed.html);
 			}
-			if (process.env.CATALOG_RECORD === '1') process.stderr.write(`RECORD '${name}': ${JSON.stringify(observed)},\n`);
+			if (process.env.CATALOG_RECORD === '1')
+				process.stderr.write(`RECORD '${name}': ${JSON.stringify(observed)},\n`);
 			else expect(observed).toEqual(EXPECTED[name]);
 		}
 	);
@@ -175,10 +215,19 @@ async function measure(runs: number, run: () => unknown) {
 	return median(times);
 }
 
+const BENCHED: PageName[] = [
+	'movie (popular)',
+	'movie (modest)',
+	'tv',
+	'tv videos',
+	'tv season',
+	'cast'
+];
+
 describe.runIf(BENCH)('anonymous catalog cost', () => {
 	it('prints warmed medians', { timeout: 300_000 }, async () => {
 		const rows: string[] = [];
-		for (const name of Object.keys(pages) as PageName[]) {
+		for (const name of BENCHED) {
 			const load = pages[name];
 			let tmdb = await isolate();
 			const data = await settle(await load(tmdb));
@@ -187,6 +236,17 @@ describe.runIf(BENCH)('anonymous catalog cost', () => {
 				(total, entry) => total + entry.body.byteLength,
 				0
 			);
+			// Fill: parse the provider response, build and store the cache entry.
+			const fillTimes: number[] = [];
+			for (let index = 0; index < 40; index++) {
+				caches.entries.clear();
+				const fresh = await isolate();
+				const start = performance.now();
+				await load(fresh);
+				await Promise.all(caches.cache.put.mock.results.map((result) => result.value));
+				if (index >= 10) fillTimes.push(performance.now() - start);
+				caches.cache.put.mockClear();
+			}
 			for (let index = 0; index < 30; index++) await load(tmdb);
 			const warm = await measure(300, () => load(tmdb));
 			// Cold isolate: read and parse from the data-center cache, then build the page.
@@ -209,18 +269,18 @@ describe.runIf(BENCH)('anonymous catalog cost', () => {
 				renderMs = await measure(150, () => renderPage(data));
 			}
 			rows.push(
-				`| ${name} | ${(stored / 1024).toFixed(1)} | ${median(coldTimes).toFixed(3)} | ${warm.toFixed(3)} | ${(serialized.length / 1024).toFixed(1)} | ${serialize.toFixed(3)} | ${htmlBytes ? (htmlBytes / 1024).toFixed(1) : '-'} | ${renderPage ? renderMs.toFixed(3) : '-'} |`
+				`| ${name} | ${(stored / 1024).toFixed(1)} | ${median(fillTimes).toFixed(3)} | ${median(coldTimes).toFixed(3)} | ${warm.toFixed(3)} | ${(serialized.length / 1024).toFixed(1)} | ${serialize.toFixed(3)} | ${htmlBytes ? (htmlBytes / 1024).toFixed(1) : '-'} | ${renderPage ? renderMs.toFixed(3) : '-'} |`
 			);
 			caches.entries.clear();
 		}
 		process.stderr.write(
 			[
-				'| page | cached KB | cold isolate load ms | warm load ms | page data KB | serialize ms | HTML KB | render ms |',
-				'| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+				'| page | cached KB | fill ms | cold isolate load ms | warm load ms | page data KB | serialize ms | HTML KB | render ms |',
+				'| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
 				...rows,
 				''
 			].join('\n')
 		);
-		expect(rows).toHaveLength(Object.keys(pages).length);
+		expect(rows).toHaveLength(BENCHED.length);
 	});
 });

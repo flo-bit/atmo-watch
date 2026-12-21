@@ -321,7 +321,7 @@ it('filters, ranks and deduplicates cast credits on fill, not on every page rend
 	const credit = (id: number, vote_count: number) => ({
 		id,
 		media_type: 'movie',
-		title: 'Film',
+		title: `Film ${vote_count}`,
 		poster_path: '/poster',
 		vote_count,
 		order: 0
@@ -343,9 +343,20 @@ it('filters, ranks and deduplicates cast credits on fill, not on every page rend
 		})
 	);
 	const page = await getPersonPage(22);
-	expect(page.combinedCredits.map((credit) => [credit.tmdbId, credit.voteCount])).toEqual([
-		[1, 30],
-		[2, 20]
+	// Ranking inputs stay out of the page data.
+	expect(page.combinedCredits).toEqual([
+		{
+			tmdbId: 1,
+			creativeWorkType: 'movie',
+			title: 'Film 30',
+			poster: { source: 'tmdb', path: '/poster' }
+		},
+		{
+			tmdbId: 2,
+			creativeWorkType: 'movie',
+			title: 'Film 20',
+			poster: { source: 'tmdb', path: '/poster' }
+		}
 	]);
 	expect((await getPersonPage(22)).combinedCredits).toBe(page.combinedCredits);
 	expect(fetcher).toHaveBeenCalledTimes(1);

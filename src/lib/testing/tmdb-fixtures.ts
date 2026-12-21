@@ -56,7 +56,8 @@ function tools(seed: number) {
 	const hex = () => Array.from({ length: 24 }, () => '0123456789abcdef'[int(16)]).join('');
 	const date = () =>
 		`${1970 + int(55)}-${String(1 + int(12)).padStart(2, '0')}-${String(1 + int(28)).padStart(2, '0')}`;
-	const list = <T>(length: number, make: (index: number) => T) => Array.from({ length }, (_, i) => make(i));
+	const list = <T>(length: number, make: (index: number) => T) =>
+		Array.from({ length }, (_, i) => make(i));
 	return { next, int, words, path, hex, date, list };
 }
 
@@ -112,7 +113,12 @@ function appends(t: ReturnType<typeof tools>, size: FixtureSize, tv: boolean) {
 				id: 1 + t.int(1_200_000),
 				...(tv
 					? { name: t.words(3), original_name: t.words(3), first_air_date: t.date() }
-					: { title: t.words(3), original_title: t.words(3), release_date: t.date(), video: false }),
+					: {
+							title: t.words(3),
+							original_title: t.words(3),
+							release_date: t.date(),
+							video: false
+						}),
 				overview: t.words(55),
 				poster_path: t.path(),
 				media_type: tv ? 'tv' : 'movie',
