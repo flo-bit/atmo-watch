@@ -156,10 +156,22 @@ function validSeries(source: TVSeriesDetails) {
 	);
 }
 
+/** Unvalidated provider values can be any JSON: a non-object has none of the keys. */
 function pick<T extends object, K extends keyof T>(source: T, keys: readonly K[]): Pick<T, K> {
 	const picked = {} as Pick<T, K>;
+	if (source === null || typeof source !== 'object') return picked;
 	for (const key of keys) if (key in source) picked[key] = source[key];
 	return picked;
+}
+
+/** Trims the rows of a list. Anything else is kept as it came, for readers to treat as before. */
+function pickRows<T extends object, K extends keyof T>(
+	value: T[] | undefined,
+	keys: readonly K[],
+	limit = Infinity
+) {
+	if (!Array.isArray(value)) return value;
+	return value.slice(0, limit).map((row) => pick(row, keys));
 }
 
 function compactEpisode<T extends TVEpisodeItem | null | undefined>(episode: T): T {
@@ -187,28 +199,26 @@ function compactEpisode<T extends TVEpisodeItem | null | undefined>(episode: T):
  * When reading a new field from a cached title, add it here first.
  */
 function compactMediaSource(details: MediaDetailsSource): MediaDetailsSource {
-	const tv = 'first_air_date' in details;
-	const core = tv
-		? {
-				...pick(details, [
-					'id',
-					'adult',
-					'name',
-					'poster_path',
-					'backdrop_path',
-					'overview',
-					'vote_average',
-					'vote_count',
-					'first_air_date',
-					'episode_run_time',
-					'number_of_seasons',
-					'number_of_episodes',
-					'status'
-				]),
-				last_episode_to_air: compactEpisode(details.last_episode_to_air),
-				next_episode_to_air: compactEpisode(details.next_episode_to_air),
-				seasons: (details.seasons ?? []).map((season) =>
-					pick(season, [
+	// Readers tell films from series by `release_date`, the page source by
+	// `first_air_date`. Keep whichever the response carries, even both.
+	const series = details as Partial<TVSeriesDetails>;
+	const film = details as Partial<MovieDetails>;
+	const core = {
+		...pick(details, ['id', 'adult', 'poster_path', 'backdrop_path', 'overview']),
+		...pick(details, ['vote_average', 'vote_count']),
+		...('first_air_date' in details
+			? {
+					...pick(series, [
+						'name',
+						'first_air_date',
+						'episode_run_time',
+						'number_of_seasons',
+						'number_of_episodes',
+						'status'
+					]),
+					last_episode_to_air: compactEpisode(series.last_episode_to_air),
+					next_episode_to_air: compactEpisode(series.next_episode_to_air),
+					seasons: pickRows(series.seasons, [
 						'id',
 						'name',
 						'overview',
@@ -216,28 +226,18 @@ function compactMediaSource(details: MediaDetailsSource): MediaDetailsSource {
 						'episode_count',
 						'air_date',
 						'poster_path'
-					])
-				),
-				created_by: (details.created_by ?? []).map((person) => pick(person, ['id', 'name'])),
-				networks: (details.networks ?? []).map((network) => pick(network, ['id', 'name']))
-			}
-		: {
-				...pick(details, [
-					'id',
-					'adult',
-					'title',
-					'poster_path',
-					'backdrop_path',
-					'overview',
-					'vote_average',
-					'vote_count',
-					'release_date',
-					'runtime'
-				]),
-				production_companies: (details.production_companies ?? [])
-					.slice(0, 1)
-					.map((company) => pick(company, ['id', 'name']))
-			};
+					]),
+					created_by: pickRows(series.created_by, ['id', 'name']),
+					networks: pickRows(series.networks, ['id', 'name'])
+				}
+			: {}),
+		...('release_date' in details
+			? {
+					...pick(film, ['title', 'release_date', 'runtime']),
+					production_companies: pickRows(film.production_companies, ['id', 'name'], 1)
+				}
+			: {})
+	};
 	const providers = details['watch/providers'].results as Partial<
 		Record<string, TmdbWatchAvailability>
 	>;

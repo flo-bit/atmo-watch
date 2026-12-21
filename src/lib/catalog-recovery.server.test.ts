@@ -361,3 +361,55 @@ it('filters, ranks and deduplicates cast credits on fill, not on every page rend
 	expect((await getPersonPage(22)).combinedCredits).toBe(page.combinedCredits);
 	expect(fetcher).toHaveBeenCalledTimes(1);
 });
+
+it.each([
+	[80, 'external_ids', 'unexpected'],
+	[81, 'external_ids', true],
+	[82, 'last_episode_to_air', 'unexpected'],
+	[83, 'next_episode_to_air', true],
+	[84, 'next_episode_to_air', 7]
+])(
+	'renders title %i whose %s is a truthy non-object (%s), as before trimming',
+	async (id, key, value) => {
+		const kind = key === 'external_ids' ? 'movie' : 'tv_show';
+		fetcher.mockImplementation(() =>
+			Response.json({ ...(kind === 'movie' ? media(id) : show(id)), [key]: value })
+		);
+		const page = await getStreamingMediaPage(id, kind, 'DE');
+		expect(page.imdb_id).toBeNull();
+		expect(page.streaming?.link).toBe('de');
+		if (key === 'last_episode_to_air') expect(page.lastEpisode).toMatchObject({ airDate: null });
+		if (key === 'next_episode_to_air') expect(page.nextEpisode).toMatchObject({ still: null });
+		expect(fetcher).toHaveBeenCalledTimes(1);
+		scope.locals = {};
+		await getStreamingMediaPage(id, kind, 'DE');
+		expect(fetcher).toHaveBeenCalledTimes(1);
+	}
+);
+
+it('keeps both date keys of a response that carries them, so every reader decides as before', async () => {
+	// Readers of the cached title test `release_date`; the page source tests `first_air_date`.
+	fetcher.mockImplementation(() =>
+		Response.json({
+			...show(71),
+			release_date: '2019-02-03',
+			runtime: 95,
+			seasons: [{ id: 1, name: 'Season 1', season_number: 1, episode_count: 3 }],
+			networks: [{ id: 2, name: 'Network' }]
+		})
+	);
+	const page = await getStreamingMediaPage(71, 'tv_show', null);
+	expect(page.item).toMatchObject({
+		releaseDate: '2019-02-03',
+		runtime: 95,
+		numberOfSeasons: null
+	});
+	expect(page.seasons).toHaveLength(1);
+	expect(page.network).toBe('Network');
+	fetcher.mockImplementation(() =>
+		Response.json({ ...media(72), first_air_date: '2018-01-01', name: 'Other' })
+	);
+	const movie = await getStreamingMediaPage(72, 'movie', null);
+	expect(movie.item).toMatchObject({ title: 'Movie', releaseDate: '2020-01-01' });
+	expect(movie.seasons).toEqual([]);
+});
