@@ -13,16 +13,27 @@ import {
  * history is read in order straight from the index, even after a large import.
  *
  * Applied right after `contrail.init` (see `runtime.ts`), the way Contrail
- * applies its own `SchemaModule`s. `CREATE INDEX IF NOT EXISTS` is idempotent;
- * the version key skips the statements once applied, so each isolate does one
- * read. Bump `INDEX_VERSION` when changing this list; `idx_watch_*` indexes
- * no longer in it are dropped. Keep DEVELOPMENT.md's production steps in sync.
+ * applies its own `SchemaModule`s. Each isolate does one read: the index names
+ * that exist and the two markers. Only when something is missing does it
+ * create indexes. See `applyWatchIndexes` for how versions share a database.
+ * Keep DEVELOPMENT.md's production steps in sync.
  *
  * Query expressions must match these index expressions exactly
  * (`reviewWatchedDay`, `itemWatchedDay`), or SQLite cannot use them.
  */
 export const INDEX_VERSION = '2';
-export const INDEX_META_KEY = 'watch_indexes_version';
+/**
+ * This version's own marker: its indexes exist and have planner statistics.
+ * One key per version, so two versions never overwrite each other's.
+ */
+export const INDEX_META_KEY = `watch_indexes_applied_v${INDEX_VERSION}`;
+/**
+ * The key the version 1 Worker reads. It drops every `idx_watch_*` index it
+ * does not know unless this is '1', so it is kept at '1' and never written
+ * with anything else.
+ */
+export const LEGACY_INDEX_META_KEY = 'watch_indexes_version';
+const LEGACY_INDEX_VERSION = '1';
 
 /** `julianday` of a review's watched time (`createdAt`). */
 export function reviewWatchedDay(db: Database, alias?: string) {
@@ -118,28 +129,70 @@ async function existingWatchIndexes(db: Database) {
 	return rows.results.map((row) => row.name);
 }
 
-export const applyWatchIndexes: SchemaModule = async (db) => {
-	const current = await db
-		.prepare('SELECT value FROM _contrail_meta WHERE key = ?')
-		.bind(INDEX_META_KEY)
-		.first<{ value: string }>();
-	if (current?.value === INDEX_VERSION) return;
-	const statements = watchIndexStatements(db);
-	const wanted = new Set(statements.map(indexName));
-	for (const name of await existingWatchIndexes(db)) {
-		if (!wanted.has(name)) await db.prepare(`DROP INDEX IF EXISTS ${name}`).run();
-	}
-	for (const statement of statements) await db.prepare(statement).run();
-	// New indexes have no planner statistics until the next scheduled
-	// `PRAGMA optimize`; without them SQLite may pick a worse index.
-	await optimizeDatabase(db);
-	await db
+type IndexState = { names: Set<string>; applied: boolean; legacy: string | null };
+
+/** The `idx_watch_*` indexes that exist and both markers, in one statement. */
+async function readIndexState(db: Database): Promise<IndexState> {
+	const row = await db
+		.prepare(
+			`SELECT (SELECT json_group_array(name) FROM sqlite_master
+			          WHERE type = 'index' AND name LIKE ?) AS names,
+			        (SELECT value FROM _contrail_meta WHERE key = ?) AS applied,
+			        (SELECT value FROM _contrail_meta WHERE key = ?) AS legacy`
+		)
+		.bind(`${INDEX_PREFIX}%`, INDEX_META_KEY, LEGACY_INDEX_META_KEY)
+		.first<{ names: string; applied: string | null; legacy: string | null }>();
+	return {
+		names: new Set(JSON.parse(row?.names ?? '[]') as string[]),
+		applied: row?.applied === INDEX_VERSION,
+		legacy: row?.legacy ?? null
+	};
+}
+
+function setMeta(db: Database, key: string, value: string) {
+	return db
 		.prepare(
 			`INSERT INTO _contrail_meta (key, value) VALUES (?, ?)
 		ON CONFLICT(key) DO UPDATE SET value = excluded.value`
 		)
-		.bind(INDEX_META_KEY, INDEX_VERSION)
+		.bind(key, value)
 		.run();
+}
+
+/**
+ * Creates the indexes that are missing. Different versions of Watch run
+ * against one database during a deploy or a rollback, so this only ever adds:
+ *
+ * - It is done only when every index exists, whatever the markers say. A
+ *   marker without its indexes is repaired on the next cold start.
+ * - It never drops an index. Remove a retired one by hand (DEVELOPMENT.md),
+ *   and give an index whose definition changes a new name.
+ * - Its own marker is one key per version. The version 1 Worker's shared key
+ *   stays '1', which makes that Worker leave every index alone. That is safe
+ *   only while this list contains version 1's eight indexes unchanged.
+ */
+export const applyWatchIndexes: SchemaModule = async (db) => {
+	const statements = watchIndexStatements(db);
+	const createMissing = async (existing: Set<string>) => {
+		const missing = statements.filter((statement) => !existing.has(indexName(statement)));
+		for (const statement of missing) await db.prepare(statement).run();
+		return missing.length;
+	};
+
+	const state = await readIndexState(db);
+	const created = await createMissing(state.names);
+	const pinned = state.legacy === LEGACY_INDEX_VERSION;
+	if (!created && pinned && state.applied) return;
+	// After the creates: a version 1 Worker that finds '1' creates nothing, and
+	// its own queries need its indexes.
+	if (!pinned) await setMeta(db, LEGACY_INDEX_META_KEY, LEGACY_INDEX_VERSION);
+	// New indexes have no planner statistics until the next scheduled
+	// `PRAGMA optimize`; without them SQLite may pick a worse index.
+	await optimizeDatabase(db);
+	// A version 1 cold start that began before the shared key was '1' may have
+	// dropped indexes meanwhile. It cannot once the key is '1'.
+	if (!pinned) await createMissing((await readIndexState(db)).names);
+	await setMeta(db, INDEX_META_KEY, INDEX_VERSION);
 };
 
 /** Removes Watch's indexes (benchmark baselines and tests). */
@@ -147,5 +200,8 @@ export async function dropWatchIndexes(db: Database) {
 	for (const name of await existingWatchIndexes(db)) {
 		await db.prepare(`DROP INDEX IF EXISTS ${name}`).run();
 	}
-	await db.prepare(`DELETE FROM _contrail_meta WHERE key = ?`).bind(INDEX_META_KEY).run();
+	await db
+		.prepare(`DELETE FROM _contrail_meta WHERE key IN (?, ?)`)
+		.bind(INDEX_META_KEY, LEGACY_INDEX_META_KEY)
+		.run();
 }

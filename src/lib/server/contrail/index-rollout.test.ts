@@ -6,16 +6,34 @@ import { Contrail, optimizeDatabase, type Database } from '@atmo-dev/contrail';
 import { createSqliteDatabase } from '@atmo-dev/contrail/sqlite';
 import { config } from '$lib/contrail.config';
 import { lexicons } from '../../../../lexicons/generated';
-import { applyWatchIndexes, dropWatchIndexes, watchIndexStatements } from './indexes';
+import {
+	INDEX_META_KEY,
+	INDEX_VERSION,
+	LEGACY_INDEX_META_KEY,
+	applyWatchIndexes,
+	dropWatchIndexes,
+	watchIndexStatements
+} from './indexes';
 
 /**
  * Rolling out a new index set next to the Worker that is live now (index
  * version 1, commit 8e0fa13). Both run against one database while a deploy
  * or a rollback is in progress, in any order of cold starts.
  */
-const LEGACY_KEY = 'watch_indexes_version';
+const LEGACY_KEY = LEGACY_INDEX_META_KEY;
 const ADDED = /^idx_watch_review_written_(time|media|liked)$/;
 const indexName = (statement: string) => /INDEX IF NOT EXISTS (\w+)/.exec(statement)![1];
+/** What the version 1 Worker creates and its queries name. */
+const LEGACY_INDEXES = [
+	'idx_watch_listItem_did_day',
+	'idx_watch_listItem_did_latest',
+	'idx_watch_listItem_did_media',
+	'idx_watch_listItem_did_time',
+	'idx_watch_review_did_day',
+	'idx_watch_review_did_media',
+	'idx_watch_review_did_time',
+	'idx_watch_review_did_written'
+];
 
 /**
  * The index step of the version 1 Worker, as deployed (8e0fa13): one shared
@@ -79,24 +97,28 @@ async function legacyKey() {
 	return row?.value ?? null;
 }
 
-type Hook = (sql: string) => Promise<void> | void;
+type Hook = (sql: string, bindings: unknown[]) => Promise<void> | void;
 /** Runs `hook` before each statement executes. */
 function hooked(inner: Database, hook: Hook): Database {
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	const wrap = (statement: any, sql: string): any => ({
+	const wrap = (statement: any, sql: string, bindings: unknown[]): any => ({
 		...statement,
-		bind: (...bindings: unknown[]) => wrap(statement.bind(...bindings), sql),
-		run: async () => (await hook(sql), statement.run()),
-		all: async () => (await hook(sql), statement.all()),
-		first: async () => (await hook(sql), statement.first())
+		bind: (...values: unknown[]) => wrap(statement.bind(...values), sql, values),
+		run: async () => (await hook(sql.trim(), bindings), statement.run()),
+		all: async () => (await hook(sql.trim(), bindings), statement.all()),
+		first: async () => (await hook(sql.trim(), bindings), statement.first())
 	});
-	return { ...inner, prepare: (sql: string) => wrap(inner.prepare(sql), sql) } as Database;
+	return { ...inner, prepare: (sql: string) => wrap(inner.prepare(sql), sql, []) } as Database;
 }
+
+/** Whether a statement records this version's own marker (its last write). */
+const recordsOwnMarker = (sql: string, bindings: unknown[]) =>
+	sql.startsWith('INSERT INTO _contrail_meta') && bindings[0] === INDEX_META_KEY;
 
 /** The statements one cold start runs. */
 async function coldStart(apply: (db: Database) => Promise<void> = applyWatchIndexes) {
 	const statements: string[] = [];
-	await apply(hooked(db, (sql) => void statements.push(sql.trim())));
+	await apply(hooked(db, (sql) => void statements.push(sql)));
 	return statements;
 }
 
@@ -112,7 +134,8 @@ const writes = (statements: string[]) =>
 describe('index rollout next to the version 1 Worker', () => {
 	it('survives old, new and old cold starts in turn without dropping or rebuilding', async () => {
 		await legacyApply(db);
-		expect(await added()).toEqual([]);
+		// Keeping the shared key at '1' relies on this list still holding these.
+		expect(await indexes()).toEqual(LEGACY_INDEXES);
 		await preCreate();
 		// Still only the old Worker: it leaves the pre-created indexes alone.
 		expect(writes(await coldStart(legacyApply))).toEqual([]);
@@ -131,54 +154,77 @@ describe('index rollout next to the version 1 Worker', () => {
 		expect(await legacyKey()).toBe('1');
 	});
 
-	it('keeps the indexes when an old cold start lands between two new ones', async () => {
-		await legacyApply(db);
-		await preCreate();
-		await coldStart();
-		await legacyApply(db);
-
-		// New isolate B stops just before its last write.
-		let reached!: () => void;
-		let release!: () => void;
-		const paused = new Promise<void>((resolve) => (reached = resolve));
-		const go = new Promise<void>((resolve) => (release = resolve));
-		const seen: string[] = [];
-		let gated = false;
-		const b = applyWatchIndexes(
-			hooked(db, async (sql) => {
-				seen.push(sql.trim());
-				if (gated || !/^(PRAGMA optimize|INSERT INTO _contrail_meta)/i.test(sql.trim())) return;
-				gated = true;
-				reached();
-				await go;
-			})
-		);
-		// B may have nothing to do at all; then there is nothing to interleave.
-		const finished = b.then(() => 'done' as const);
-		const state = await Promise.race([paused.then(() => 'paused' as const), finished]);
-		if (state === 'paused') {
-			// New isolate D, started alongside B, finishes first; then old isolate C cold starts.
-			await applyWatchIndexes(db);
+	it.each([
+		['is 1, as rolled out', true],
+		['is missing, so the old Worker drops', false]
+	])(
+		'ends with every index when an old cold start lands between two new ones and the shared key %s',
+		async (_name, pinned) => {
 			await legacyApply(db);
-			release();
-			await b;
-		}
-		expect(await indexes()).toEqual(ALL());
+			await preCreate();
+			if (!pinned) {
+				await db.prepare('DELETE FROM _contrail_meta WHERE key = ?').bind(LEGACY_KEY).run();
+			}
 
-		// Whatever happened, the next new cold start leaves the full set in place.
-		await coldStart();
-		expect(await indexes()).toEqual(ALL());
-		expect(writes(await coldStart(legacyApply))).toEqual([]);
-		expect(await indexes()).toEqual(ALL());
-	});
+			// New isolate B stops just before `at`.
+			const interleave = async (at: (sql: string, bindings: unknown[]) => unknown) => {
+				let reached!: () => void;
+				let release!: () => void;
+				const paused = new Promise<void>((resolve) => (reached = resolve));
+				const go = new Promise<void>((resolve) => (release = resolve));
+				let gated = false;
+				const b = applyWatchIndexes(
+					hooked(db, async (sql, bindings) => {
+						if (gated || !at(sql, bindings)) return;
+						gated = true;
+						reached();
+						await go;
+					})
+				);
+				// B may have nothing left to do; then there is nothing to interleave.
+				const state = await Promise.race([
+					paused.then(() => 'paused' as const),
+					b.then(() => 'done' as const)
+				]);
+				if (state === 'paused') {
+					// The old Worker cold starts; with the key missing it drops the new three.
+					if (!pinned) {
+						await db.prepare('DELETE FROM _contrail_meta WHERE key = ?').bind(LEGACY_KEY).run();
+					}
+					await legacyApply(db);
+					release();
+					await b;
+				}
+				return state;
+			};
+
+			// Paused before its statistics pass: B itself notices and rebuilds.
+			expect(await interleave((sql) => sql.startsWith('PRAGMA optimize'))).toBe('paused');
+			expect(await indexes()).toEqual(ALL());
+
+			// Paused before its very last write: B records itself as applied over
+			// whatever the old Worker did. The next new cold start must repair it.
+			await db.prepare('DELETE FROM _contrail_meta WHERE key = ?').bind(INDEX_META_KEY).run();
+			expect(await interleave(recordsOwnMarker)).toBe('paused');
+			if (!pinned) expect(await added()).toEqual([]);
+			await coldStart();
+			expect(await indexes()).toEqual(ALL());
+			expect(writes(await coldStart(legacyApply))).toEqual([]);
+			expect(await indexes()).toEqual(ALL());
+			expect(await coldStart()).toHaveLength(1);
+		}
+	);
 
 	it('rebuilds missing indexes even when its own marker says they were applied', async () => {
 		await coldStart();
 		expect(await indexes()).toEqual(ALL());
-		const markers = await db
-			.prepare(`SELECT key, value FROM _contrail_meta WHERE key LIKE 'watch_indexes%'`)
-			.all<{ key: string; value: string }>();
-		expect(markers.results.length).toBeGreaterThan(0);
+		const marker = await db
+			.prepare('SELECT value FROM _contrail_meta WHERE key = ?')
+			.bind(INDEX_META_KEY)
+			.first<{ value: string }>();
+		expect(marker?.value).toBe(INDEX_VERSION);
+		expect(INDEX_META_KEY).not.toBe(LEGACY_KEY);
+		expect(await legacyKey()).toBe('1');
 
 		// Dropped behind its back (an old Worker, an operator), markers untouched.
 		for (const name of await added()) await db.prepare(`DROP INDEX ${name}`).run();
@@ -237,16 +283,17 @@ describe('index rollout next to the version 1 Worker', () => {
 
 	it.each([
 		['the second new index', /^CREATE INDEX IF NOT EXISTS idx_watch_review_written_media/],
-		['the last index', /^CREATE INDEX IF NOT EXISTS idx_watch_listItem_did_media/],
+		['the last new index', /^CREATE INDEX IF NOT EXISTS idx_watch_review_written_liked/],
 		['PRAGMA optimize', /^PRAGMA optimize/],
-		['recording the result', /^INSERT INTO _contrail_meta/]
+		['recording the result', /^INSERT INTO _contrail_meta/],
+		['the first read', /^SELECT/]
 	])('retries after failing at %s, and the old Worker copes meanwhile', async (_name, at) => {
 		await legacyApply(db);
 		let failed = false;
 		await expect(
 			applyWatchIndexes(
 				hooked(db, (sql) => {
-					if (failed || !at.test(sql.trim())) return;
+					if (failed || !at.test(sql)) return;
 					failed = true;
 					throw new Error('D1_ERROR: injected');
 				})

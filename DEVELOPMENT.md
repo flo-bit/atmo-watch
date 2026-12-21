@@ -125,7 +125,7 @@ The SQL tests use Node's built-in SQLite, including query-plan assertions for id
 
 ### Query performance
 
-Watch's own queries (diary, profile films/stats/watchlist, friends' activity) read one person's history at a time. Contrail's `queryable` fields only index single JSON fields across everyone, so `src/lib/server/contrail/indexes.ts` adds per-person indexes (`idx_watch_*`). `ensureInit` applies them right after `contrail.init`, once per database (tracked by `watch_indexes_version` in `_contrail_meta`), then runs `PRAGMA optimize` so the planner has statistics for them. Query expressions must match the index expressions exactly; use the helpers exported there. `indexes.test.ts` checks that the queries' plans use them.
+Watch's own queries (diary, profile films/stats/watchlist, friends' activity) read one person's history at a time. Contrail's `queryable` fields only index single JSON fields across everyone, so `src/lib/server/contrail/indexes.ts` adds per-person indexes (`idx_watch_*`). `ensureInit` applies them right after `contrail.init`: each cold start reads which `idx_watch_*` indexes exist and creates the missing ones, then runs `PRAGMA optimize` so the planner has statistics for them. It never drops an index, so give a changed index a new name and remove retired ones by hand. Query expressions must match the index expressions exactly; use the helpers exported there. `indexes.test.ts` checks that the queries' plans use them.
 
 To measure on a large local dataset (5 imported-scale accounts with 5,000 reviews, 3,000 watched items, 500 watchlist and 300 liked items, plus 2,000 light accounts and 2,500 follows):
 
@@ -197,7 +197,17 @@ Do not roll an old Worker back onto an upgraded database. For rollback, restore 
 
 ### Creating Watch's indexes on production
 
-The first request after deploying a new `INDEX_VERSION` creates the `idx_watch_*` indexes inline. On the production D1 that can take a while and holds up that request, so create them before merging (merging deploys). They only add indexes; the running version works with them and may use them:
+A cold start that finds an `idx_watch_*` index missing creates it inline. On the production D1 that can take a while and holds up that request, so create new indexes before merging (merging deploys).
+
+**Preflight, read-only, before anything else.** The Worker deployed from index version 1 drops every `idx_watch_*` index it does not know unless `watch_indexes_version` is exactly `1`:
+
+```sh
+pnpm exec wrangler d1 execute DB --remote --command "SELECT key, value FROM _contrail_meta WHERE key LIKE 'watch_indexes%'"
+pnpm exec wrangler d1 execute DB --remote --command "SELECT name FROM sqlite_master WHERE name LIKE 'idx_watch_%' ORDER BY name"
+pnpm exec wrangler d1 execute DB --remote --command "SELECT COUNT(*) FROM records_review"
+```
+
+Go on only if `watch_indexes_version` is `1` and the eight version 1 indexes exist. If the key is missing or anything else, stop: the live Worker would drop pre-created indexes on its next cold start, and the new Worker would then rebuild them inline on a request. Do not edit the key by hand while the old Worker is live; deploy first (the new Worker creates what is missing, then sets the key to `1`) and accept the inline build, or schedule it for a quiet time. Use the review count to estimate the build: each of the three `idx_watch_review_written_*` statements reads every review once and writes one row per written review (82,500 read, 12,500 written, about 0.1 s each on the 69,000-review local benchmark; unmeasured on production).
 
 ```sh
 node scripts/watch-indexes-sql.ts > /tmp/watch-indexes.sql   # prints SQL, touches nothing
@@ -206,11 +216,25 @@ pnpm exec wrangler d1 execute DB --remote --command "SELECT name FROM sqlite_mas
 # then merge (or `pnpm deploy`)
 ```
 
-The file does not record the index version: the running Worker keeps its own version and leaves the new indexes alone, and the new Worker finds them present, runs `PRAGMA optimize` and records its version on its first request. No backfill or data change is needed. The indexes cost roughly 0.45 KB per review or list item (≈37 MB on the 80,000-record benchmark), plus about 0.3 KB per written review for the three `idx_watch_review_written_*` indexes.
+The file only creates indexes and runs `PRAGMA optimize`; it writes no version key. The live Worker ignores the new indexes (its key is still `1`) and the planner may already use them. No backfill or data change is needed.
 
-To undo, deploy the previous version: on its first cold start it drops the `idx_watch_*` indexes it does not know and records its own version. While two versions serve traffic during a deploy, each cold start of the other version repeats that step, so pre-create the indexes and keep the overlap short. To remove every index by hand, drop the `idx_watch_*` indexes and delete the `watch_indexes_version` key; a deployed Worker recreates them on its next cold start.
+How versions share the database (`applyWatchIndexes`):
 
-Index version 2 adds the three `idx_watch_review_written_*` indexes for `listWrittenRecords` without an actor (the home feed, a title's reviews and its most liked). `node scripts/bench/written.ts` measures rows read per query shape, and `--costs` the build and write costs.
+- `watch_indexes_version` belongs to the version 1 Worker and stays `1`. The current code sets it to `1` if it is anything else and never writes another value. This is only correct while the index list still contains version 1's eight indexes unchanged.
+- `watch_indexes_applied_v2` is the current version's own marker. It is never trusted alone: a cold start is finished only when every index exists, so a marker without its indexes is rebuilt on the next cold start instead of staying silently incomplete.
+- Old and new cold starts can alternate in any order during a deploy or rollback without dropping or rebuilding anything (`index-rollout.test.ts`).
+
+Cold-start cost: one statement that reads `sqlite_master` and both markers (about 130 rows read on the local schema, 7 ms, against one row before), on every isolate's first request, forever. The first new cold start after a pre-create adds `PRAGMA optimize` and one or two marker writes. A cold start that finds the three written-review indexes missing rebuilds them inline (0.5 s, about 250,000 rows read and 37,000 written on the benchmark, linear in the number of reviews); several isolates starting at once may each run the creates, and `IF NOT EXISTS` makes the later ones cheap.
+
+Size: roughly 0.45 KB per review or list item for the per-person indexes (≈37 MB on the 80,000-record benchmark), plus about 0.3 KB per written review for the three `idx_watch_review_written_*` indexes, which serve `listWrittenRecords` without an actor (the home feed, a title's reviews and its most liked). Each written review costs three more row writes on ingest and one more per like-count change. `node scripts/bench/written.ts` measures rows read per query shape, and `--costs` the build and write costs.
+
+**Rollback.** Deploy the previous version. It reads `watch_indexes_version = 1`, does nothing, and leaves the three new indexes in place; its queries work with them present. Nothing is dropped or rebuilt, and deploying forward again is one read. The indexes keep costing their writes until removed. To remove them after a rollback, once no Worker of the new version is serving (one that cold starts would rebuild them):
+
+```sh
+pnpm exec wrangler d1 execute DB --remote --command "DROP INDEX IF EXISTS idx_watch_review_written_time; DROP INDEX IF EXISTS idx_watch_review_written_media; DROP INDEX IF EXISTS idx_watch_review_written_liked; DELETE FROM _contrail_meta WHERE key = 'watch_indexes_applied_v2'"
+```
+
+Never delete or change `watch_indexes_version` while a version 1 Worker can still cold start: it would drop the indexes it does not know, and the current version would rebuild them inline on its next cold start. Do not drop the eight version 1 indexes either: its friends queries name three of them with `INDEXED BY` and fail without them, and a version 1 Worker that reads `1` does not recreate them.
 
 ### Fresh databases and ingestion recovery
 

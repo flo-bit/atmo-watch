@@ -9,7 +9,6 @@ import { config } from '$lib/contrail.config';
 import { lexicons } from '../../../../lexicons/generated';
 import {
 	INDEX_META_KEY,
-	INDEX_VERSION,
 	applyWatchIndexes,
 	dropWatchIndexes,
 	watchIndexStatements
@@ -229,7 +228,7 @@ describe('listWrittenRecords', () => {
 		for (const plan of [feed, title, liked, person]) expect(plan).not.toMatch(/TEMP B-TREE/);
 	});
 
-	it('upgrades the previous index set in place and can go back to it', async () => {
+	it('gives the same pages before and after the three indexes are added to a version 1 database', async () => {
 		const names = async () =>
 			(
 				await db
@@ -243,22 +242,14 @@ describe('listWrittenRecords', () => {
 		expect(added).toHaveLength(3);
 		const before = await allPages(FILM, 5);
 
-		// The previous version: without the new indexes, version key '1'.
+		// As the version 1 Worker leaves it; `index-rollout.test.ts` covers the rollout.
 		for (const name of added) await db.prepare(`DROP INDEX ${name}`).run();
-		await db
-			.prepare(`UPDATE _contrail_meta SET value = '1' WHERE key = ?`)
-			.bind(INDEX_META_KEY)
-			.run();
+		await db.prepare('DELETE FROM _contrail_meta WHERE key = ?').bind(INDEX_META_KEY).run();
 		expect(await allPages(FILM, 5)).toEqual(before);
 
 		await applyWatchIndexes(db);
 		expect(await names()).toEqual(all);
 		expect(all).toHaveLength(watchIndexStatements(db).length);
-		const version = await db
-			.prepare('SELECT value FROM _contrail_meta WHERE key = ?')
-			.bind(INDEX_META_KEY)
-			.first<{ value: string }>();
-		expect(version?.value).toBe(INDEX_VERSION);
 		expect(await allPages(FILM, 5)).toEqual(before);
 	});
 });

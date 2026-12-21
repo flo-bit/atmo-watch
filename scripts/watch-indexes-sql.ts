@@ -19,6 +19,6 @@ for (const statement of module.watchIndexStatements(db)) {
 	console.log(`${statement.replace(/\s+/g, ' ').replace('( ', '(')};`);
 }
 console.log('PRAGMA optimize;');
-// The version key is left alone on purpose. A Worker of another index version
-// that found the new key would drop the indexes it does not know; the new
-// Worker finds every index present and records its version itself.
+// No version key is written. The version 1 Worker must keep reading its own
+// `watch_indexes_version = 1` (anything else makes it drop these indexes), and
+// the current Worker checks the indexes themselves. See DEVELOPMENT.md.
