@@ -2,11 +2,15 @@
 import { Contrail } from '@atmo-dev/contrail';
 import { createHandler } from '@atmo-dev/contrail/server';
 import { config } from '../../src/lib/contrail.config';
-import { applyWatchIndexes, dropWatchIndexes } from '../../src/lib/server/contrail/indexes';
+import {
+	applyWatchIndexes,
+	dropWatchIndexes,
+	watchIndexStatements
+} from '../../src/lib/server/contrail/indexes';
 import type { Database } from '@atmo-dev/contrail';
 import { lexicons } from '../../lexicons/generated';
 
-export { config };
+export { config, watchIndexStatements };
 
 export function createLocalContrail(db: D1Database) {
 	const contrail = new Contrail({ ...config, lexicons });

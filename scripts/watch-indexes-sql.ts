@@ -19,6 +19,6 @@ for (const statement of module.watchIndexStatements(db)) {
 	console.log(`${statement.replace(/\s+/g, ' ').replace('( ', '(')};`);
 }
 console.log('PRAGMA optimize;');
-console.log(
-	`INSERT OR REPLACE INTO _contrail_meta (key, value) VALUES ('${module.INDEX_META_KEY}', '${module.INDEX_VERSION}');`
-);
+// The version key is left alone on purpose. A Worker of another index version
+// that found the new key would drop the indexes it does not know; the new
+// Worker finds every index present and records its version itself.

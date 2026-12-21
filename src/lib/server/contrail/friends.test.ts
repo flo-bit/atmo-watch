@@ -34,7 +34,7 @@ beforeEach(() => {
 	for (const collection of ['review', 'list', 'listItem']) {
 		sqlite.exec(`CREATE TABLE ${recordsTableName(collection)} (
 			uri TEXT PRIMARY KEY, did TEXT NOT NULL, rkey TEXT, cid TEXT, record TEXT,
-			time_us INTEGER, indexed_at INTEGER)`);
+			time_us INTEGER, indexed_at INTEGER, count_like INTEGER NOT NULL DEFAULT 0)`);
 		sqlite.exec(`CREATE INDEX idx_${collection}_did ON ${recordsTableName(collection)}(did)`);
 	}
 	for (const statement of watchIndexStatements(db)) sqlite.exec(statement);

@@ -178,7 +178,7 @@ pnpm deploy
 
 1. Independently review the dependency patch, client boundary, moderation history and D1 limits. Verify there is no unfinished legacy bootstrap, changed moderation trust, active legacy override or delayed action requiring a rebuild. Back up the entire database and rehearse recovery, including the Letterboxd import ledger and OG budgets. Record the prior Worker, bindings, service, epoch, cursor, health, counts and pending retries.
 2. Prefer an isolated candidate copy during a controlled write/cron pause. Keep the exact service and epoch for a continuous copy; verify cursor retention before and after the pause. For a fresh generation use a new epoch, authoritative backfill and verified snapshot-to-live continuity instead. Preserve app-owned state separately: repository backfill cannot restore `letterboxd_import_keys` or OG budgets; `watch_follows` is a cache.
-3. Initialize the candidate privately before admitting traffic. Verify all eight `idx_watch_*` indexes and the pending index, unchanged source position on a copy, fresh checkpoints after ingestion, bounded retries, owner-only hydration, hidden records, Social paging and a guarded write/notify. Check `/status`, `/health/ingestion` and scheduled failure logs: a recent checkpoint can still look healthy immediately after a failed tick. Switch only after review, with one active scheduler.
+3. Initialize the candidate privately before admitting traffic. Verify all eleven `idx_watch_*` indexes and the pending index, unchanged source position on a copy, fresh checkpoints after ingestion, bounded retries, owner-only hydration, hidden records, Social paging and a guarded write/notify. Check `/status`, `/health/ingestion` and scheduled failure logs: a recent checkpoint can still look healthy immediately after a failed tick. Switch only after review, with one active scheduler.
 4. Stop the new scheduler before rollback. Restore the prior Worker **and** untouched prior database or a pre-upgrade restore, replay from its own valid cursor, and reconcile intervening writes and app-owned data. Never point 0.28 at the upgraded schema or reset a cursor to bypass a continuity failure.
 
 ### Historical cutover from the standalone API
@@ -206,7 +206,11 @@ pnpm exec wrangler d1 execute DB --remote --command "SELECT name FROM sqlite_mas
 # then merge (or `pnpm deploy`)
 ```
 
-The file ends by recording the index version, so the deployed Worker skips its own index step. No backfill or data change is needed. The indexes cost roughly 0.45 KB per review or list item (≈37 MB on the 80,000-record benchmark). To undo, drop the `idx_watch_*` indexes and delete the `watch_indexes_version` key; a deployed Worker recreates them on its next cold start.
+The file does not record the index version: the running Worker keeps its own version and leaves the new indexes alone, and the new Worker finds them present, runs `PRAGMA optimize` and records its version on its first request. No backfill or data change is needed. The indexes cost roughly 0.45 KB per review or list item (≈37 MB on the 80,000-record benchmark), plus about 0.3 KB per written review for the three `idx_watch_review_written_*` indexes.
+
+To undo, deploy the previous version: on its first cold start it drops the `idx_watch_*` indexes it does not know and records its own version. While two versions serve traffic during a deploy, each cold start of the other version repeats that step, so pre-create the indexes and keep the overlap short. To remove every index by hand, drop the `idx_watch_*` indexes and delete the `watch_indexes_version` key; a deployed Worker recreates them on its next cold start.
+
+Index version 2 adds the three `idx_watch_review_written_*` indexes for `listWrittenRecords` without an actor (the home feed, a title's reviews and its most liked). `node scripts/bench/written.ts` measures rows read per query shape, and `--costs` the build and write costs.
 
 ### Fresh databases and ingestion recovery
 

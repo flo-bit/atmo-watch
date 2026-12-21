@@ -8,6 +8,7 @@
  *   node scripts/bench/written.ts --burst 20000   # first add an import burst
  *   node scripts/bench/written.ts --plans         # plus EXPLAIN QUERY PLAN
  *   node scripts/bench/written.ts --json out.json
+ *   node scripts/bench/written.ts --costs         # index build and write costs only
  *
  * `--burst N` adds N reviews without text from one synthetic account, newer
  * than everything else: what a Letterboxd import looks like to the feeds.
@@ -23,7 +24,8 @@ const { values: args } = parseArgs({
 		plans: { type: 'boolean', default: false },
 		burst: { type: 'string' },
 		runs: { type: 'string', default: '5' },
-		json: { type: 'string' }
+		json: { type: 'string' },
+		costs: { type: 'boolean', default: false }
 	}
 });
 const RUNS = Number(args.runs);
@@ -188,9 +190,78 @@ async function addBurst(db: D1Database, count: number) {
 	);
 }
 
+/**
+ * What the indexes cost: building each one on the seeded table, and the rows
+ * written per ingested review and per like-count change. The probe rows are
+ * removed again.
+ */
+async function measureCosts(db: D1Database, statements: string[]) {
+	console.log('\n| index | build ms | rows read | rows written | database MB after |');
+	console.log('| --- | ---: | ---: | ---: | ---: |');
+	for (const statement of statements) {
+		const name = /INDEX IF NOT EXISTS (\w+)/.exec(statement)![1];
+		if (!name.includes('review')) continue;
+		await db.prepare(`DROP INDEX IF EXISTS ${name}`).run();
+		const start = performance.now();
+		const { meta } = await db.prepare(statement).run();
+		console.log(
+			`| ${name} | ${(performance.now() - start).toFixed(0)} | ${meta.rows_read} | ${meta.rows_written} | ${(meta.size_after / 1e6).toFixed(1)} |`
+		);
+	}
+	const did = `${BENCH_PREFIX}probe0000`;
+	const COUNT = 1_000;
+	const probe = async (text: string, tag: string) => {
+		const chunk = Array.from({ length: COUNT }, (_, n) => ({
+			rkey: `${tag}${n}`,
+			record: JSON.stringify({
+				$type: 'social.popfeed.feed.review',
+				identifiers: { tmdbId: String(1 + n) },
+				creativeWorkType: 'movie',
+				rating: 7,
+				createdAt: '2026-12-08T12:00:00.000Z',
+				text
+			})
+		}));
+		const start = performance.now();
+		const { meta } = await db
+			.prepare(
+				`INSERT INTO records_review (uri, did, rkey, cid, record, time_us, indexed_at)
+				 SELECT 'at://' || ?1 || '/social.popfeed.feed.review/' || json_extract(value, '$.rkey'), ?1,
+				        json_extract(value, '$.rkey'), 'bafyreibench', json_extract(value, '$.record'), 1, 1
+				   FROM json_each(?2)`
+			)
+			.bind(did, JSON.stringify(chunk))
+			.run();
+		return { ms: performance.now() - start, written: meta.rows_written / COUNT };
+	};
+	const plain = await probe('', 'plain');
+	const text = await probe('Thoughts on this film.', 'text');
+	const likeStart = performance.now();
+	const like = await db
+		.prepare(
+			`UPDATE records_review SET count_like = count_like + 1 WHERE did = ? AND rkey LIKE 'text%'`
+		)
+		.bind(did)
+		.run();
+	const likeMs = performance.now() - likeStart;
+	await db.prepare('DELETE FROM records_review WHERE did = ?').bind(did).run();
+	console.log('\n| write (1,000 rows in one statement) | rows written each | ms |');
+	console.log('| --- | ---: | ---: |');
+	console.log(`| ingest a review without text | ${plain.written} | ${plain.ms.toFixed(0)} |`);
+	console.log(`| ingest a written review | ${text.written} | ${text.ms.toFixed(0)} |`);
+	console.log(
+		`| like count change on a written review | ${like.meta.rows_written / COUNT} | ${likeMs.toFixed(0)} |`
+	);
+}
+
 async function main() {
 	const local = await openLocal();
 	try {
+		if (args.costs) {
+			const { watchIndexStatements } = local.module;
+			await measureCosts(local.db, watchIndexStatements(local.db as never));
+			return;
+		}
 		if (args.burst) await addBurst(local.db, Number(args.burst));
 		const counts = await local.db
 			.prepare(

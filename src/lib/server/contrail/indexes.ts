@@ -21,7 +21,7 @@ import {
  * Query expressions must match these index expressions exactly
  * (`reviewWatchedDay`, `itemWatchedDay`), or SQLite cannot use them.
  */
-export const INDEX_VERSION = '1';
+export const INDEX_VERSION = '2';
 export const INDEX_META_KEY = 'watch_indexes_version';
 
 /** `julianday` of a review's watched time (`createdAt`). */
@@ -77,6 +77,17 @@ export function watchIndexStatements(db: Database) {
 		// `listWrittenRecords` / `listWrittenByActors`: written reviews only.
 		`CREATE INDEX IF NOT EXISTS ${WRITTEN_REVIEWS_INDEX} ON ${review}
 		   (did, time_us DESC, uri) WHERE ${hasTextSql(field('text'))}`,
+		// `listWrittenRecords` without an actor: the newest written reviews of
+		// everyone, of one title, and one title's most liked, each read in order
+		// without passing the logs that have no text (most of an import).
+		// `count_like` is Contrail's count column of the `likes` relation.
+		`CREATE INDEX IF NOT EXISTS ${INDEX_PREFIX}review_written_time ON ${review}
+		   (time_us DESC, uri) WHERE ${hasTextSql(field('text'))}`,
+		`CREATE INDEX IF NOT EXISTS ${INDEX_PREFIX}review_written_media ON ${review}
+		   (${field('creativeWorkType')}, ${field('identifiers.tmdbId')}, time_us DESC, uri) WHERE ${hasTextSql(field('text'))}`,
+		`CREATE INDEX IF NOT EXISTS ${INDEX_PREFIX}review_written_liked ON ${review}
+		   (${field('creativeWorkType')}, ${field('identifiers.tmdbId')}, count_like DESC, time_us DESC, uri)
+		   WHERE ${hasTextSql(field('text'))}`,
 		// Diary and friends' activity: one person's logs by watched day.
 		`CREATE INDEX IF NOT EXISTS ${REVIEW_DAY_INDEX} ON ${review}
 		   (did, ${reviewWatchedDay(db)}, uri)`,
