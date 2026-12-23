@@ -31,7 +31,7 @@
 		"videos:upload": "node --env-file-if-exists=.env scripts/upload-videos.ts",
 		"test:unit": "vitest",
 		"test": "pnpm test:kit-dev && pnpm test:favicons && pnpm test:unit --run && pnpm test:e2e",
-		"test:e2e": "playwright install && playwright test"
+		"test:e2e": "playwright install chromium && playwright test"
 	},
 	"devDependencies": {
 		"@atcute/lex-cli": "^3.2.1",
