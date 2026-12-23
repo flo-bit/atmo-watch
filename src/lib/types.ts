@@ -87,12 +87,8 @@ export type TvSeasonSummary = {
 	poster: MediaImage | null;
 };
 
-export type MediaCredit = MediaSummary & {
-	order: number;
-	episodeCount: number | null;
-	popularity: number;
-	voteCount: number;
-};
+/** A title in a person's filmography, already ranked. */
+export type MediaCredit = MediaSummary;
 
 export type ReviewFeedPage = {
 	reviews: ReviewCardModel[];

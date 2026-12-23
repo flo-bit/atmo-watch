@@ -156,6 +156,143 @@ function validSeries(source: TVSeriesDetails) {
 	);
 }
 
+/** Unvalidated provider values can be any JSON: a non-object has none of the keys. */
+function pick<T extends object, K extends keyof T>(source: T, keys: readonly K[]): Pick<T, K> {
+	const picked = {} as Pick<T, K>;
+	if (source === null || typeof source !== 'object') return picked;
+	for (const key of keys) if (key in source) picked[key] = source[key];
+	return picked;
+}
+
+/** Trims the rows of a list. Anything else is kept as it came, for readers to treat as before. */
+function pickRows<T extends object, K extends keyof T>(
+	value: T[] | undefined,
+	keys: readonly K[],
+	limit = Infinity
+) {
+	if (!Array.isArray(value)) return value;
+	return value.slice(0, limit).map((row) => pick(row, keys));
+}
+
+function compactEpisode<T extends TVEpisodeItem | null | undefined>(episode: T): T {
+	if (!episode) return episode;
+	return pick(episode as TVEpisodeItem, [
+		'id',
+		'name',
+		'overview',
+		'season_number',
+		'episode_number',
+		'episode_type',
+		'air_date',
+		'runtime',
+		'still_path'
+	]) as T;
+}
+
+/**
+ * The cached title keeps TMDB's shape but only the fields this module reads.
+ * A full response is several hundred KB (all crew, every region's rent and buy
+ * offers, posters, image metadata), and almost every request parses it again
+ * from the data-center cache in a cold isolate. Entries written before this
+ * were full responses and stay valid: the kept fields are a subset.
+ *
+ * When reading a new field from a cached title, add it here first.
+ */
+function compactMediaSource(details: MediaDetailsSource): MediaDetailsSource {
+	// Readers tell films from series by `release_date`, the page source by
+	// `first_air_date`. Keep whichever the response carries, even both.
+	const series = details as Partial<TVSeriesDetails>;
+	const film = details as Partial<MovieDetails>;
+	const core = {
+		...pick(details, ['id', 'adult', 'poster_path', 'backdrop_path', 'overview']),
+		...pick(details, ['vote_average', 'vote_count']),
+		...('first_air_date' in details
+			? {
+					...pick(series, [
+						'name',
+						'first_air_date',
+						'episode_run_time',
+						'number_of_seasons',
+						'number_of_episodes',
+						'status'
+					]),
+					last_episode_to_air: compactEpisode(series.last_episode_to_air),
+					next_episode_to_air: compactEpisode(series.next_episode_to_air),
+					seasons: pickRows(series.seasons, [
+						'id',
+						'name',
+						'overview',
+						'season_number',
+						'episode_count',
+						'air_date',
+						'poster_path'
+					]),
+					created_by: pickRows(series.created_by, ['id', 'name']),
+					networks: pickRows(series.networks, ['id', 'name'])
+				}
+			: {}),
+		...('release_date' in details
+			? {
+					...pick(film, ['title', 'release_date', 'runtime']),
+					production_companies: pickRows(film.production_companies, ['id', 'name'], 1)
+				}
+			: {})
+	};
+	const providers = details['watch/providers'].results as Partial<
+		Record<string, TmdbWatchAvailability>
+	>;
+	return {
+		...core,
+		genres: details.genres.map((genre) => pick(genre, ['id', 'name'])),
+		credits: {
+			cast: details.credits.cast.map((person) =>
+				pick(person, ['adult', 'id', 'credit_id', 'name', 'character', 'profile_path'])
+			),
+			// Only directors are read (see toMainCrew and getReviewRecordMetadata).
+			crew: details.credits.crew
+				.filter((credit) => credit.job === 'Director')
+				.map((credit) => pick(credit, ['adult', 'id', 'name', 'job']))
+		},
+		recommendations: {
+			results: details.recommendations.results.map((item) =>
+				pick(item as MovieResultItem & TVSeriesResultItem, [
+					'adult',
+					'id',
+					'title',
+					'name',
+					'poster_path',
+					'vote_count'
+				])
+			)
+		},
+		external_ids: pick(details.external_ids, ['imdb_id']),
+		videos: {
+			results: details.videos.results.map((video) =>
+				pick(video, ['id', 'key', 'name', 'site', 'type', 'official', 'published_at'])
+			)
+		},
+		'watch/providers': {
+			results: Object.fromEntries(
+				Object.entries(providers).map(([region, offers]) => [
+					region,
+					{
+						link: offers?.link,
+						flatrate: (offers?.flatrate ?? []).map((provider) =>
+							pick(provider, ['provider_id', 'provider_name', 'logo_path', 'display_priority'])
+						)
+					}
+				])
+			)
+		},
+		images: {
+			backdrops: details.images.backdrops.map((image) => pick(image, ['file_path'])),
+			logos: details.images.logos.map((image) =>
+				pick(image, ['iso_639_1', 'file_path', 'width', 'height'])
+			)
+		}
+	} as unknown as MediaDetailsSource;
+}
+
 function getMediaSource(
 	tmdbId: number,
 	creativeWorkType: SupportedCreativeWorkType,
@@ -194,7 +331,7 @@ function getMediaSource(
 					: !('first_air_date' in details) || !validSeries(details))
 			)
 				invalidResponse();
-			return { ...details, fetchedAt: Date.now() };
+			return { ...compactMediaSource(details), fetchedAt: Date.now() };
 		},
 		{ signal }
 	);
@@ -283,7 +420,7 @@ function toMediaDetails(
 	};
 }
 
-function toMediaCredit(source: PersonCombinedCastCredit | PersonCombinedCrewCredit): MediaCredit {
+function toMediaCredit(source: PersonCombinedCastCredit | PersonCombinedCrewCredit): RankedCredit {
 	return {
 		...toMediaSummary(source, fromTmdbMediaType(source.media_type)),
 		order: source.media_type === 'movie' && 'order' in source ? source.order : 0,
@@ -412,6 +549,14 @@ function resolveMediaArtwork(
 		logos
 	};
 }
+
+/** A filmography credit with the inputs of its ranking. */
+type RankedCredit = MediaSummary & {
+	order: number;
+	episodeCount: number | null;
+	popularity: number;
+	voteCount: number;
+};
 
 const regionNames = new Intl.DisplayNames(['en'], { type: 'region' });
 
@@ -1034,7 +1179,16 @@ export async function getTvSeasonPage(tmdbId: number, seasonNumber: number) {
 				!rows(season.videos?.results)
 			)
 				invalidResponse();
-			return season;
+			// Guest stars and crew of every episode are never shown.
+			return {
+				...pick(season, ['id', 'name', 'overview', 'season_number', 'air_date', 'poster_path']),
+				episodes: season.episodes.map((episode) => compactEpisode(episode)),
+				videos: {
+					results: season.videos.results.map((video) =>
+						pick(video, ['id', 'key', 'name', 'site', 'type', 'official', 'published_at'])
+					)
+				}
+			} as unknown as typeof season;
 		}),
 		getMediaArtworkOverride('tv_show', tmdbId)
 	]);
@@ -1162,7 +1316,7 @@ export async function getMixSources(picks: readonly MediaIdentity[]) {
 	return { sources, unavailable };
 }
 
-function creditRelevanceScore(credit: MediaCredit) {
+function creditRelevanceScore(credit: RankedCredit) {
 	// Weight votes by billing or episode count, not current popularity.
 	const weight =
 		credit.creativeWorkType === 'tv_show'
@@ -1171,7 +1325,7 @@ function creditRelevanceScore(credit: MediaCredit) {
 	return credit.voteCount * weight;
 }
 
-function compareCredits(left: MediaCredit, right: MediaCredit) {
+function compareCredits(left: RankedCredit, right: RankedCredit) {
 	return (
 		creditRelevanceScore(right) - creditRelevanceScore(left) ||
 		right.voteCount - left.voteCount ||
@@ -1215,6 +1369,13 @@ export function getPersonPage(personId: number) {
 					seen.add(key);
 					return true;
 				})
+				// Ranking inputs are not shown: keep them out of every page's serialized data.
+				.map(({ tmdbId, creativeWorkType, title, poster }): MediaCredit => ({
+					tmdbId,
+					creativeWorkType,
+					title,
+					poster
+				}))
 		};
 	});
 }
