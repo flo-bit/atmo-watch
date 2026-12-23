@@ -207,7 +207,7 @@ describe('listWrittenRecords', () => {
 		}
 	}, 60_000);
 
-	it('reads the feed, a title and its most liked in order from the written indexes', async () => {
+	it('reads the feed in order from the written index and leaves a title on its own index', async () => {
 		const first = await written({ limit: '5' });
 		expect(await pagePlan({ limit: '5' })).toMatch(
 			/SCAN r USING INDEX idx_watch_review_written_time/
@@ -216,19 +216,21 @@ describe('listWrittenRecords', () => {
 		expect(feed).toMatch(/SEARCH r USING INDEX idx_watch_review_written_time \(time_us<\?\)/);
 
 		const title = await pagePlan({ ...FILM, limit: '5' });
-		expect(title).toMatch(
-			/SEARCH r USING INDEX idx_watch_review_written_media \(<expr>=\? AND <expr>=\?\)/
-		);
+		// The feed index must not pull a title's listing away from the title index.
+		const TITLE_INDEX = /SEARCH r USING INDEX idx_review_identifiers_tmdbId_time_uri \(<expr>=\?/;
+		expect(title).toMatch(TITLE_INDEX);
 		const liked = await pagePlan({ ...FILM, limit: '5', sort: 'likesCount', likesCountMin: '1' });
-		expect(liked).toMatch(
-			/SEARCH r USING INDEX idx_watch_review_written_liked \(<expr>=\? AND <expr>=\? AND count_like>\?\)/
-		);
+		// Most liked goes through one of Contrail's indexes, as before this index
+		// existed: its like-count index on this small table, the title index on
+		// the seeded benchmark.
+		expect(liked).toMatch(/SEARCH r USING INDEX idx_review_/);
 		const person = await pagePlan({ actor: DIDS[0], limit: '5' });
 		expect(person).toMatch(/SEARCH r USING INDEX idx_watch_review_did_written \(did=\?\)/);
-		for (const plan of [feed, title, liked, person]) expect(plan).not.toMatch(/TEMP B-TREE/);
+		for (const plan of [title, liked, person]) expect(plan).not.toMatch(/written_time/);
+		for (const plan of [feed, title, person]) expect(plan).not.toMatch(/TEMP B-TREE/);
 	});
 
-	it('gives the same pages before and after the three indexes are added to a version 1 database', async () => {
+	it('gives the same pages before and after the feed index is added to a version 1 database', async () => {
 		const names = async () =>
 			(
 				await db
@@ -239,7 +241,7 @@ describe('listWrittenRecords', () => {
 			).results.map((row) => row.name);
 		const all = await names();
 		const added = all.filter((name) => name.startsWith('idx_watch_review_written_'));
-		expect(added).toHaveLength(3);
+		expect(added).toEqual(['idx_watch_review_written_time']);
 		const before = await allPages(FILM, 5);
 
 		// As the version 1 Worker leaves it; `index-rollout.test.ts` covers the rollout.

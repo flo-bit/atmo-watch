@@ -88,17 +88,13 @@ export function watchIndexStatements(db: Database) {
 		// `listWrittenRecords` / `listWrittenByActors`: written reviews only.
 		`CREATE INDEX IF NOT EXISTS ${WRITTEN_REVIEWS_INDEX} ON ${review}
 		   (did, time_us DESC, uri) WHERE ${hasTextSql(field('text'))}`,
-		// `listWrittenRecords` without an actor: the newest written reviews of
-		// everyone, of one title, and one title's most liked, each read in order
-		// without passing the logs that have no text (most of an import).
-		// `count_like` is Contrail's count column of the `likes` relation.
+		// `listWrittenRecords` without an actor or title (the home feed): the
+		// newest written reviews of everyone, read in order without passing the
+		// logs that have no text (most of an import). A title's reviews stay on
+		// Contrail's own title index: per-title indexes would cost more in
+		// writes than those small reads cost (measured, see DEVELOPMENT.md).
 		`CREATE INDEX IF NOT EXISTS ${INDEX_PREFIX}review_written_time ON ${review}
 		   (time_us DESC, uri) WHERE ${hasTextSql(field('text'))}`,
-		`CREATE INDEX IF NOT EXISTS ${INDEX_PREFIX}review_written_media ON ${review}
-		   (${field('creativeWorkType')}, ${field('identifiers.tmdbId')}, time_us DESC, uri) WHERE ${hasTextSql(field('text'))}`,
-		`CREATE INDEX IF NOT EXISTS ${INDEX_PREFIX}review_written_liked ON ${review}
-		   (${field('creativeWorkType')}, ${field('identifiers.tmdbId')}, count_like DESC, time_us DESC, uri)
-		   WHERE ${hasTextSql(field('text'))}`,
 		// Diary and friends' activity: one person's logs by watched day.
 		`CREATE INDEX IF NOT EXISTS ${REVIEW_DAY_INDEX} ON ${review}
 		   (did, ${reviewWatchedDay(db)}, uri)`,

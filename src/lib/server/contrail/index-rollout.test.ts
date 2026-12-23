@@ -21,7 +21,7 @@ import {
  * or a rollback is in progress, in any order of cold starts.
  */
 const LEGACY_KEY = LEGACY_INDEX_META_KEY;
-const ADDED = /^idx_watch_review_written_(time|media|liked)$/;
+const ADDED = /^idx_watch_review_written_time$/;
 const indexName = (statement: string) => /INDEX IF NOT EXISTS (\w+)/.exec(statement)![1];
 /** What the version 1 Worker creates and its queries name. */
 const LEGACY_INDEXES = [
@@ -187,7 +187,7 @@ describe('index rollout next to the version 1 Worker', () => {
 					b.then(() => 'done' as const)
 				]);
 				if (state === 'paused') {
-					// The old Worker cold starts; with the key missing it drops the new three.
+					// The old Worker cold starts; with the key missing it drops the new index.
 					if (!pinned) {
 						await db.prepare('DELETE FROM _contrail_meta WHERE key = ?').bind(LEGACY_KEY).run();
 					}
@@ -282,8 +282,7 @@ describe('index rollout next to the version 1 Worker', () => {
 	});
 
 	it.each([
-		['the second new index', /^CREATE INDEX IF NOT EXISTS idx_watch_review_written_media/],
-		['the last new index', /^CREATE INDEX IF NOT EXISTS idx_watch_review_written_liked/],
+		['the new index', /^CREATE INDEX IF NOT EXISTS idx_watch_review_written_time/],
 		['PRAGMA optimize', /^PRAGMA optimize/],
 		['recording the result', /^INSERT INTO _contrail_meta/],
 		['the first read', /^SELECT/]
