@@ -62,11 +62,11 @@
 		"typescript": "^6.0.3",
 		"typescript-eslint": "^8.60.1",
 		"unwasm": "0.6.3",
-		"vite": "^8.0.16",
+		"vite": "^8.4.5",
 		"vitest": "^4.1.8",
 		"vitest-browser-svelte": "^2.1.1",
 		"wrangler": "^4.123.0",
-		"ws": "8.21.3"
+		"ws": "8.23.4"
 	},
 	"dependencies": {
 		"@atcute/atproto": "^4.0.0",
