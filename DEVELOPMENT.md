@@ -44,7 +44,7 @@ corepack pnpm kit:registry
 
 Restart the dev server after switching. A frozen install also restores published dependencies; rerun `kit:local` after installing if needed. Local mode is rejected in CI. `kit:local` only selects the UI package; it does not change storage or Contrail.
 
-Run `corepack pnpm test:kit-dev` for offline dependency-switching tests and `corepack pnpm exec vitest run --project client` for browser regressions covering avatar/poster sizing, view selection, filled half-star ratings, navigation, backdrops, the footer, and portaled dark-theme/focus behavior.
+Run `corepack pnpm test:kit-dev` for offline dependency-switching tests and `corepack pnpm exec vitest run --project client` for browser regressions covering avatar/poster sizing, view selection, filled half-star ratings, navigation, backdrops, the footer, and portaled dark-theme/focus behavior. `corepack pnpm test:e2e` builds the app and runs the Playwright smoke tests in `src/**/*.e2e.ts` against `vite preview` with local Worker bindings and a test-only cookie secret.
 
 ### Bluesky movie reviews
 

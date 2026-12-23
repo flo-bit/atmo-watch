@@ -7,6 +7,8 @@ allowBuilds:
 # Keep OAuth's ambient actor.profile declaration compatible with Watch's pulled Lexicon.
 overrides:
   '@svelte-atproto/oauth@0.5.0>@atcute/bluesky': 4.0.23
+  # GHSA-37g9-w4hg-h9qr: Wrangler 4.123's Miniflare pins ws 8.21.0. Remove with the next Wrangler bump.
+  'miniflare>ws': 8.23.4
 
 patchedDependencies:
   '@atmo-dev/contrail@0.41.0': patches/@atmo-dev__contrail@0.41.0.patch
