@@ -19,6 +19,6 @@ for (const statement of module.watchIndexStatements(db)) {
 	console.log(`${statement.replace(/\s+/g, ' ').replace('( ', '(')};`);
 }
 console.log('PRAGMA optimize;');
-console.log(
-	`INSERT OR REPLACE INTO _contrail_meta (key, value) VALUES ('${module.INDEX_META_KEY}', '${module.INDEX_VERSION}');`
-);
+// No version key is written. The version 1 Worker must keep reading its own
+// `watch_indexes_version = 1` (anything else makes it drop these indexes), and
+// the current Worker checks the indexes themselves. See DEVELOPMENT.md.
