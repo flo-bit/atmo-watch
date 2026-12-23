@@ -1,3 +1,4 @@
+import { pruneD1Sessions } from '@svelte-atproto/oauth/server/stores/cloudflare';
 import { publisher } from '$lib/server/mentions';
 import { runIngestion } from '$lib/server/contrail/cron';
 import type { RequestHandler } from './$types';
@@ -8,6 +9,17 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		return new Response('Unauthorized', { status: 401 });
 	}
 	if (!platform?.env.DB) return new Response('Database unavailable', { status: 503 });
+	// One bounded pass daily, separate from ingestion. Never log D1 errors or session data.
+	const now = new Date();
+	if (now.getUTCHours() === 3 && now.getUTCMinutes() === 17) {
+		platform.context.waitUntil(
+			pruneD1Sessions(platform.env.OAUTH_DB)
+				.then((count) => {
+					if (count === 1000) console.warn('[cron] OAuth pruning reached its daily limit.');
+				})
+				.catch(() => console.warn('[cron] OAuth pruning failed.'))
+		);
+	}
 	try {
 		await runIngestion(platform.env.DB);
 	} catch {

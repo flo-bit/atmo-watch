@@ -4,6 +4,7 @@
 	import { preferredClient } from '$lib/atproto/preferred-client.svelte';
 	import { spoilerWarning } from '$lib/bluesky';
 	import SpoilerCover from './SpoilerCover.svelte';
+	import ReportMenu from '$lib/reporting/ReportMenu.svelte';
 	let { replies }: { replies: PostData[] } = $props();
 	const revealed = new SvelteMap<string, string | PostData>();
 	type Reply = PostData & { reveal?: () => void; replies: Reply[] };
@@ -35,5 +36,5 @@
 			/></SpoilerCover
 		>
 	{/snippet}
-	{#snippet actions()}{/snippet}
+	{#snippet actions(reply)}<ReportMenu content={reply} />{/snippet}
 </NestedComments>

@@ -1,4 +1,10 @@
-import { getDialect, recordsTableName, type ContrailConfig } from '@atmo-dev/contrail';
+import {
+	getDialect,
+	recordsTableName,
+	visibleRecordSql,
+	type ContrailConfig
+} from '@atmo-dev/contrail';
+import { atmo } from '@atmo-dev/reporting';
 import { communityPresenceResponse } from './server/contrail/community-presence';
 import { diaryResponse } from './server/contrail/diary';
 import { viewerLikesResponse } from './server/contrail/likes';
@@ -26,6 +32,8 @@ type RandomVideoRow = {
 
 export const config: ContrailConfig = {
 	namespace: 'watch.atmo',
+	// Trust only the team's public actions. Never expose an inbox or report RPC on this AppView.
+	moderation: { moderators: [atmo.group], reports: false },
 	profiles: [
 		{ collection: 'app.bsky.actor.profile', shortName: 'profile' },
 		{ collection: 'social.popfeed.actor.profile', shortName: 'popfeedProfile' }
@@ -65,8 +73,8 @@ export const config: ContrailConfig = {
 					const result = await db
 						.prepare(
 							`SELECT uri, did, rkey, cid, record, time_us
-							 FROM ${recordsTableName('video')}
-							 WHERE cid IS NOT NULL
+							 FROM ${recordsTableName('video')} v
+							 WHERE ${visibleRecordSql('v')} AND cid IS NOT NULL
 							   AND record IS NOT NULL
 							   AND json_extract(record, '$.videoType') = 'scene'
 							 ORDER BY RANDOM()

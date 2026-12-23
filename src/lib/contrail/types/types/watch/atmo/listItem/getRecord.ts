@@ -1,7 +1,7 @@
 import type {} from '@atcute/lexicons';
 import * as v from '@atcute/lexicons/validations';
 import type {} from '@atcute/lexicons/ambient';
-import * as AppBskyActorProfile from "../../../app/bsky/actor/profile.js";
+import * as AppBskyActorProfile from "@atcute/bluesky/types/app/actor/profile";
 import * as ComAtprotoLabelDefs from "../../../com/atproto/label/defs.js";
 import * as SocialPopfeedActorProfile from "../../../social/popfeed/actor/profile.js";
 import * as SocialPopfeedFeedList from "../../../social/popfeed/feed/list.js";

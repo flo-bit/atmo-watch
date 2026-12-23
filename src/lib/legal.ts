@@ -38,7 +38,8 @@ export const legalDocuments: Record<'terms' | 'privacy' | 'imprint', LegalDocume
 				id: 'reporting',
 				title: 'Reports and restrictions',
 				paragraphs: [
-					'To report content or a problem, email the relevant link and explain your concern. You do not need an account to report by email. Do not attach or redistribute illegal imagery.',
+					'Use the menu on a review, comment or list to report it to @moderation.atmo.foundation, the shared Atmo moderation team. Report Bluesky posts on Bluesky. You can also email us a link and your concern without signing in. Do not attach or redistribute illegal imagery.',
+					'Reports alone do not restrict access. The team can hide specific content or an account. An account takedown also disables signed-in access to Watch and can affect other Atmo apps. Email us to appeal.',
 					'We may restrict access to this app or remove content from its display to address abuse or legal obligations. This does not delete records from their account provider or other apps. Contact us if you believe a restriction is mistaken.'
 				],
 				links: contact
@@ -110,8 +111,10 @@ export const legalDocuments: Record<'terms' | 'privacy' | 'imprint', LegalDocume
 			},
 			{
 				id: 'reports',
-				title: 'Email reports',
+				title: 'Reports',
 				paragraphs: [
+					'With your permission, Watch submits your report to a private Space through your account provider. The shared team at @moderation.atmo.foundation can see your account, the exact content reference, reason and details. This is not anonymous or end-to-end encrypted. Providers and authorized services can process it. Public moderation actions identify the affected account or content, not the reporter or report text.',
+					'To return from a permission request, this tab temporarily stores a fingerprint and time, not your report text.',
 					'If you email us, your email address, message, and any content links you provide are used to handle your request. Do not include information that is unnecessary for the report. Contact us at the same address about the handling or deletion of correspondence.'
 				],
 				links: contact

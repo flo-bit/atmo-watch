@@ -51,6 +51,7 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 	return {
 		review: {
 			...review,
+			cid: reviewResponse.data.cid,
 			author: {
 				...review.author,
 				displayName: profile.displayName,

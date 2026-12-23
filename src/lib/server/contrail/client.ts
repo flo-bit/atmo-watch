@@ -24,9 +24,7 @@ const collections = [
 	)
 ] as Nsid[];
 
-// OAuth and lex-cli still use Atcute 5 + lexicons 2. Contrail 0.41 uses
-// Atcute 6 + lexicons 3, a distinct ambient registry. Only expose their common
-// string-NSID wire methods; schema-based call() is NOT interchangeable.
+// Expose only the string-NSID methods used by Watch.
 type WireClient = Pick<Client, 'get' | 'post'>;
 type EmbeddedClient = WireClient & {
 	readonly scope: string | null;
@@ -48,5 +46,5 @@ export function createEmbeddedClient(getDb: () => D1Database) {
 			if (method === 'notifyOfUpdate') markViewerWrote();
 			return timed(`db.${method}`, () => handleContrailRequest(request, getDb()));
 		}
-	}) as unknown as EmbeddedClient;
+	}) satisfies EmbeddedClient;
 }

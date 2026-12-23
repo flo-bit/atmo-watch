@@ -4,6 +4,7 @@
 	import { loginDialog } from '$lib/login.svelte';
 	import type { ReviewCommentModel } from '$lib/types';
 	import Avatar from './Avatar.svelte';
+	import ReportMenu from '$lib/reporting/ReportMenu.svelte';
 	import CommentComposer from './CommentComposer.svelte';
 
 	type ThreadEntry = {
@@ -162,6 +163,7 @@
 								<time datetime={comment.createdAt} class="text-xs text-base-500">
 									{formatDate(comment.createdAt)}
 								</time>
+								<ReportMenu content={comment} />
 							</header>
 
 							{#if parent && entry.depth > 1}

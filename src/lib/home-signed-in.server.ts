@@ -247,7 +247,7 @@ export async function getFriendReviewsPage(
 		const author = getReviewAuthor(record.did, profiles);
 		const review = reviewFromRecord(record, author);
 		if (!review?.text.trim()) return [];
-		return [{ ...review, viewerLikeUri: null }];
+		return [{ ...review, cid: record.cid, viewerLikeUri: null }];
 	});
 	const [withLikes] = await Promise.all([
 		withViewerLikes(reviews, viewer),
