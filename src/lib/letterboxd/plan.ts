@@ -455,6 +455,12 @@ export function planImport(
 		if (present.has(rkey) && !imported.has(rkey)) known.add(rkey);
 	}
 
+	function uncertain(rkey: string, source: string, title: string) {
+		if (!pendingKeys.has(rkey) && !pendingSources.has(source)) return false;
+		leaveOut(title);
+		return true;
+	}
+
 	/**
 	 * Whether an earlier import already wrote this record: if it is gone, the
 	 * person removed it and it stays removed; if it is there (perhaps edited),
@@ -465,10 +471,6 @@ export function planImport(
 		match: FilmMatch
 	) {
 		const rkey = importRkey(key);
-		if (pendingKeys.has(rkey) || (key.source && pendingSources.has(key.source))) {
-			leaveOut(match.title);
-			return true;
-		}
 		if (key.source && removedSources.has(key.source)) {
 			counts.removed++;
 			return true;
@@ -540,14 +542,17 @@ export function planImport(
 		expected: string[]
 	): ImportReplaced | 'changed' | undefined {
 		const prior = source && priorSources.has(source) ? 'changed' : undefined;
-		if (!match.seen || importedRecords.size === 0) return prior;
+		if (!match.seen || imported.size === 0) return prior;
 		const others = (occupants.get(place) ?? []).filter((other) => other.key !== filmKey(film));
 		const now = wanted.get(place) ?? new Set<string>();
 		const hits: ImportedRecord[] = [];
 		for (const id of match.seen) {
 			if (id === mediaId(match) || now.has(id)) continue;
-			const record = importedRecords.get(keyOf(mediaFromId(id)));
-			if (record && record.slot === slot && storedMediaId(record) === id) hits.push(record);
+			const rkey = keyOf(mediaFromId(id));
+			if (!imported.has(rkey)) continue;
+			const record = importedRecords.get(rkey);
+			if (!record || record.slot !== slot || storedMediaId(record) !== id) return 'changed';
+			hits.push(record);
 		}
 		if (!hits.length) return prior;
 		if (hits.length !== 1 || match.doubtful || match.manual) return 'changed';
@@ -608,8 +613,9 @@ export function planImport(
 		const place = `review|${item.date}`;
 		want(place, item);
 		const key = reviewKey(mediaId(item), item.date);
+		const rkey = importRkey(item);
+		if (uncertain(rkey, item.source, item.title)) return false;
 		if (reviews.has(key)) {
-			const rkey = importRkey(item);
 			const stored = importedRecords.get(rkey);
 			const wrote = expectedReview(item, diaryRating);
 			const outdated = stored && stored.rating !== item.rating && item.rating > 0;
@@ -685,6 +691,7 @@ export function planImport(
 		item.source = sourceKey('watchedDate' in film ? `review:${item.date}` : item.kind, film);
 		const place = `${item.kind}|${item.date}`;
 		want(place, item);
+		if (uncertain(importRkey(item), item.source, item.title)) return;
 		const seen = seenIn[item.kind];
 		const id = mediaId(item);
 		if (seen.has(id)) {
@@ -868,6 +875,10 @@ export function planImport(
 			const have = current?.items[id];
 			const source = sourceKey(favorites ? 'favorite' : `list:${listKey}`, film);
 			const key = { kind: 'listItem' as const, list, ...media, source };
+			if (uncertain(importRkey(key), source, match.title)) {
+				ids.delete(id);
+				continue;
+			}
 			if (have) {
 				order.push(have);
 				noteKnown(importRkey(key));

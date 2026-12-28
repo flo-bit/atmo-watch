@@ -306,6 +306,17 @@ describe('correcting earlier matches', () => {
 		expect(plan.items.find((item) => item.kind === 'listItem')).toBeUndefined();
 	});
 
+	it('flags an uncertain entry for review even if the same key is now present', () => {
+		const input = exportOf({ watchlist: data.watchlist });
+		const state = afterImport(planImport(input, right).items);
+		state.pending = state.rkeys;
+		state.imported = [];
+		const plan = planImport(input, right, state);
+		expect(plan.leftOut).toEqual(['Jazz']);
+		expect(plan.items).toEqual([]);
+		expect(plan.known).toEqual([]);
+	});
+
 	it('keeps possible legacy removals out of an automatic rematch', () => {
 		const input = exportOf({ watchlist: data.watchlist });
 		const state: ExistingState = {
