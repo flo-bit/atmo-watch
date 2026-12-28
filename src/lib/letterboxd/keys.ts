@@ -1,5 +1,4 @@
 import type { ImportListRef } from './plan';
-import { filmKey, type LetterboxdFilm } from './export';
 
 /** A date without a time is stored as 12:00 UTC on that day. */
 export function watchedAt(date: string) {
@@ -55,7 +54,7 @@ export function importedList(list: ImportListRef): ImportListRef | undefined {
  */
 export function importRkey(
 	item:
-		| { kind: string; tmdbId: number; date: string; creativeWorkType?: string }
+		| { kind: string; tmdbId: number; date: string; creativeWorkType?: string; occurrence?: number }
 		| { kind: 'list'; list: ImportListRef }
 		| { kind: 'listItem'; list: ImportListRef; tmdbId: number; creativeWorkType?: string }
 ) {
@@ -72,6 +71,7 @@ export function importRkey(
 		date = ref.date;
 	} else {
 		key = `${item.kind}|${item.tmdbId}|${item.kind === 'review' ? item.date : ''}`;
+		if (item.occurrence) key += `|${item.occurrence}`;
 		date = item.date;
 	}
 	if ('creativeWorkType' in item && item.creativeWorkType === 'tv_show') key += '|tv_show';
@@ -83,48 +83,4 @@ export function importRkey(
 		value >>= 5n;
 	}
 	return tid;
-}
-
-/** What a review holds that the person can change, as a short hash. */
-export function reviewFingerprint(value: {
-	rating?: unknown;
-	text?: unknown;
-	createdAt?: unknown;
-	isRevisit?: unknown;
-	containsSpoilers?: unknown;
-	tags?: unknown;
-}) {
-	return fingerprint([
-		typeof value.rating === 'number' ? value.rating : null,
-		typeof value.text === 'string' ? value.text : '',
-		typeof value.createdAt === 'string' ? value.createdAt : '',
-		value.isRevisit === true,
-		value.containsSpoilers === true,
-		Array.isArray(value.tags) ? value.tags.filter((tag) => typeof tag === 'string') : []
-	]);
-}
-
-/** What a list item holds that the person can change, as a short hash. */
-export function itemFingerprint(value: {
-	description?: unknown;
-	addedAt?: unknown;
-	completedAt?: unknown;
-}) {
-	return fingerprint([
-		typeof value.description === 'string' ? value.description : '',
-		typeof value.addedAt === 'string' ? value.addedAt : '',
-		typeof value.completedAt === 'string' ? value.completedAt : ''
-	]);
-}
-
-/** Independent of a TMDB match. A name/year fallback can suppress duplicates,
- * but only a real Letterboxd entry ID may authorize replacing a record. */
-export function sourceKey(slot: string, film: LetterboxdFilm) {
-	const id = /^https:\/\/boxd\.it\/([a-zA-Z0-9]{1,80})\/?$/.exec(film.uri ?? '')?.[1];
-	return `${slot}:${id ?? `~${fingerprint([filmKey(film)])}`}`;
-}
-
-function fingerprint(parts: unknown[]) {
-	const text = JSON.stringify(parts);
-	return `${hash(text, 3).toString(36)}${hash(text, 4).toString(36)}`;
 }

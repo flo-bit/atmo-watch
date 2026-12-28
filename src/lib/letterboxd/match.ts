@@ -39,13 +39,6 @@ export type TitleMatch = {
 	year: number | null;
 	/** Same title, and a release in (or close to) that year. Anything else is a best guess. */
 	exact: boolean;
-	/**
-	 * What an earlier import could have picked for this title (`tv_show:<id>`
-	 * for shows): every result with the same title, and the top result of each
-	 * search (a best guess, or the first one offered when picking by hand). A
-	 * re-run looks for its earlier records among these.
-	 */
-	seen?: string[];
 };
 
 /** Years a Letterboxd year may be off from TMDB's and still be the same film. */
@@ -123,28 +116,16 @@ function sameShowTitle(match: TitleMatch, query: string) {
 	return normalizeTitle(match.title) === normalizeTitle(query);
 }
 
-function noteSeen(seen: Set<string>, kind: TitleKind, results: TitleResult[], wanted: string) {
-	results.forEach((result, index) => {
-		if (index === 0 || sameTitle(result, wanted)) {
-			seen.add(kind === 'tv_show' ? `tv_show:${result.id}` : String(result.id));
-		}
-	});
-}
-
 async function findKind(
 	api: TitleSearch,
 	kind: TitleKind,
 	title: string,
-	year: number | null,
-	seen: Set<string>
+	year: number | null
 ): Promise<{ match: TitleMatch | null; guess?: TitleResult; released?: TitleResult }> {
 	const wanted = normalizeTitle(title);
 	const same = (results: TitleResult[]) => results.find((result) => sameTitle(result, wanted));
-	const search = async (query: string, inYear?: number, anyRelease?: boolean) => {
-		const results = await api.search(kind, query, inYear, anyRelease);
-		noteSeen(seen, kind, results, wanted);
-		return results;
-	};
+	const search = (query: string, inYear?: number, anyRelease?: boolean) =>
+		api.search(kind, query, inYear, anyRelease);
 
 	// First released that year: TMDB's most relevant one with the title.
 	const inYear = year ? await search(title, year) : [];
@@ -205,23 +186,16 @@ export async function findTitle(
 ): Promise<TitleMatch | null> {
 	const query = title.trim();
 	if (!query) return null;
-	const seen = new Set<string>();
-	const withSeen = (match: TitleMatch) => ({ ...match, seen: [...seen] });
-	const movie = await findKind(api, 'movie', query, year, seen);
-	if (movie.match) {
-		// What a title search without the year finds too: earlier imports picked from it.
-		if (year) noteSeen(seen, 'movie', await api.search('movie', query), normalizeTitle(query));
-		return withSeen(movie.match);
-	}
-	const tv = await findKind(api, 'tv_show', query, year, seen);
+	const movie = await findKind(api, 'movie', query, year);
+	if (movie.match) return movie.match;
+	const tv = await findKind(api, 'tv_show', query, year);
 	// A show only known here by its original title loses to a film released that year.
 	if (
 		tv.match &&
 		!(movie.released && tv.match.title !== query && !sameShowTitle(tv.match, query))
 	) {
-		return withSeen(tv.match);
+		return tv.match;
 	}
-	if (movie.released) return withSeen(toMatch('movie', movie.released, true));
-	if (tv.match) return withSeen(tv.match);
-	return movie.guess ? withSeen(toMatch('movie', movie.guess, false)) : null;
+	if (movie.released) return toMatch('movie', movie.released, true);
+	return movie.guess ? toMatch('movie', movie.guess, false) : null;
 }

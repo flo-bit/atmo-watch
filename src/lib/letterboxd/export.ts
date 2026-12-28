@@ -2,7 +2,7 @@ import { parseCsv, parseCsvRecords } from './csv';
 import { readZipTextFiles } from './zip';
 
 /** A film as Letterboxd names it: title plus release year. */
-export type LetterboxdFilm = { name: string; year: number | null; uri?: string };
+export type LetterboxdFilm = { name: string; year: number | null };
 
 export type LetterboxdLog = LetterboxdFilm & {
 	/** Watched date, YYYY-MM-DD. */
@@ -100,7 +100,7 @@ function parseTags(value: string | undefined) {
 
 function film(row: Record<string, string>): LetterboxdFilm | null {
 	const name = row['Name']?.trim();
-	return name ? { name, year: parseYear(row['Year']), uri: filmUri(row) } : null;
+	return name ? { name, year: parseYear(row['Year']) } : null;
 }
 
 function dated(rows: Record<string, string>[]) {
@@ -256,7 +256,7 @@ export function parseLetterboxdFiles(files: Map<string, string>): LetterboxdExpo
 		if (!list) continue;
 		for (const entry of list.films) {
 			if (entry.uri && !byFilmUri.has(entry.uri)) {
-				byFilmUri.set(entry.uri, { name: entry.name, year: entry.year, uri: entry.uri });
+				byFilmUri.set(entry.uri, { name: entry.name, year: entry.year });
 			}
 		}
 		lists.push(list);
