@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { handleLabel, slugify, toMediaRouteKind } from '@atmo-dev/kit/watch-data';
+	import { invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import Avatar from '$lib/components/Avatar.svelte';
@@ -26,12 +27,8 @@
 	let viewerLikeUri = $derived(data.did ? data.viewerLikeUri : null);
 	let liked = $derived(Boolean(viewerLikeUri));
 	let likeCount = $derived(data.likeCount);
-	let threadCommentCount = $derived(data.comments.length);
-	let commentCount = $derived(
-		data.commentCount === null
-			? null
-			: data.commentCount + Math.max(0, threadCommentCount - data.comments.length)
-	);
+	// A refreshed total includes newly posted comments even if they land on another page.
+	let commentCount = $derived(data.commentCount);
 	let spoilerRevealed = $state(false);
 
 	let releaseYear = $derived(data.mediaHeader?.item.releaseDate?.slice(0, 4) || null);
@@ -322,10 +319,10 @@
 
 			{#if data.commentsIncomplete}
 				<p role="status" class="mt-3 text-sm text-base-400">
-					Some comments could not be loaded. <a
+					Some comments could not be loaded. <button
+						type="button"
 						class="underline"
-						data-sveltekit-reload
-						href={commentHref(data.commentPage, data.replyPage)}>Retry</a
+						onclick={() => invalidateAll()}>Retry</button
 					>
 				</p>
 			{/if}
@@ -336,7 +333,9 @@
 					incomplete={data.commentsIncomplete}
 					viewerDid={data.did}
 					viewerAvatarUrl={data.avatarUrl}
-					onCountChange={(count) => (threadCommentCount = count)}
+					onCreated={() => {
+						if (commentCount !== null) commentCount++;
+					}}
 				/>
 			{/key}
 			{#if data.replyPage > 1 || data.moreReplies}

@@ -18,14 +18,14 @@
 		incomplete = false,
 		viewerDid,
 		viewerAvatarUrl,
-		onCountChange
+		onCreated
 	}: {
 		reviewUri: string;
 		comments: ReviewCommentModel[];
 		incomplete?: boolean;
 		viewerDid: string | null;
 		viewerAvatarUrl?: string;
-		onCountChange?: (count: number) => void;
+		onCreated?: () => void;
 	} = $props();
 
 	let createdComments = $state<ReviewCommentModel[]>([]);
@@ -41,10 +41,6 @@
 		dateStyle: 'medium',
 		timeStyle: 'short',
 		timeZone: 'UTC'
-	});
-
-	$effect(() => {
-		onCountChange?.(allComments.length);
 	});
 
 	function timestamp(comment: ReviewCommentModel) {
@@ -112,6 +108,7 @@
 
 	function addComment(comment: ReviewCommentModel) {
 		createdComments = [...createdComments, comment];
+		onCreated?.();
 		replyingTo = null;
 	}
 </script>
