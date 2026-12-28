@@ -82,8 +82,9 @@
 			: `${reviewerHandle}'s review of ${data.review.media.title}`
 	);
 
-	function commentHref(number: number) {
-		return resolve(`/profile/[actor]/review/[rkey]?comments=${number}#comments-heading`, {
+	function commentHref(number: number, replyPage = 1) {
+		const replies = replyPage > 1 ? `&replies=${replyPage}` : '';
+		return resolve(`/profile/[actor]/review/[rkey]?comments=${number}${replies}#comments-heading`, {
 			actor: page.params.actor!,
 			rkey: page.params.rkey!
 		});
@@ -321,11 +322,11 @@
 					Some comments could not be loaded. <a
 						class="underline"
 						data-sveltekit-reload
-						href={commentHref(data.commentPage)}>Retry</a
+						href={commentHref(data.commentPage, data.replyPage)}>Retry</a
 					>
 				</p>
 			{/if}
-			{#key `${data.review.uri}:${data.commentPage}`}
+			{#key `${data.review.uri}:${data.commentPage}:${data.replyPage}`}
 				<CommentThread
 					reviewUri={data.review.uri}
 					comments={data.comments}
@@ -335,6 +336,23 @@
 					onCountChange={(count) => (threadCommentCount = count)}
 				/>
 			{/key}
+			{#if data.replyPage > 1 || data.moreReplies}
+				<nav
+					aria-label="Replies on this page"
+					class="mt-6 flex justify-center gap-5 text-sm text-base-400"
+				>
+					{#if data.replyPage > 1}
+						<a class="hover:text-white" href={commentHref(data.commentPage, data.replyPage - 1)}
+							>Earlier replies</a
+						>
+					{/if}
+					{#if data.moreReplies}
+						<a class="hover:text-white" href={commentHref(data.commentPage, data.replyPage + 1)}
+							>More replies</a
+						>
+					{/if}
+				</nav>
+			{/if}
 			{#if data.commentPages > 1}
 				<nav
 					aria-label="Comment pages"

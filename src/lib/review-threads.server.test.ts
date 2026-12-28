@@ -85,6 +85,13 @@ beforeAll(async () => {
 			),
 			...Array.from({ length: 100 }, (_, i) => comment(`solo${i}`, `${review}2`, i)),
 			comment('hidden', review, 110),
+			comment('orphan', commentUri('hidden'), 210, review),
+			comment('orphan-child', commentUri('orphan'), 211, commentUri('orphan')),
+			comment('disconnected', commentUri('solo1'), 212, review),
+			comment('overflow', `${review}3`, 1),
+			...Array.from({ length: 251 }, (_, i) =>
+				comment(`overflow${i}`, commentUri('overflow'), 10 + i, commentUri('overflow'))
+			),
 			comment('native', direct(100), 200, direct(100)),
 			comment('other', direct(100), 201, review),
 			comment('nested', commentUri('other'), 202, review),
@@ -123,12 +130,28 @@ describe('review comments', () => {
 		const sql = calls.find((call) => call.includes('WITH RECURSIVE'))!;
 		const plan = await db
 			.prepare(`EXPLAIN QUERY PLAN ${sql}`)
-			.bind(JSON.stringify([direct(100)]), review, 1, review, review, review)
+			.bind(
+				JSON.stringify([direct(100)]),
+				1,
+				review,
+				review,
+				review,
+				review,
+				JSON.stringify([direct(100)]),
+				251,
+				0
+			)
 			.all<{ detail: string }>();
 		const details = plan.results.map((row) => row.detail).join('\n');
 		expect(details).not.toMatch(/SCAN c\b/);
 		expect(details).toContain('idx_comment_subjectUri');
 		expect(details).toContain('idx_comment_rootUri');
+		const count = calls.find((call) => call.includes('AS total FROM thread'))!;
+		const countPlan = await db
+			.prepare(`EXPLAIN QUERY PLAN ${count}`)
+			.bind(review, 1, review, review, review, review)
+			.all<{ detail: string }>();
+		expect(countPlan.results.map((row) => row.detail).join('\n')).not.toMatch(/SCAN c\b/);
 	});
 	it('pages direct comments by creation time, batches both conventions and counts visible records once', async () => {
 		const first = await getReviewInteractions(review, bob, 3);
@@ -136,11 +159,13 @@ describe('review comments', () => {
 		expect(first).toMatchObject({
 			likeCount: 3,
 			viewerLikeUri: likeUri,
-			commentCount: 318,
+			commentCount: 320,
 			commentPage: 1,
 			commentPages: 4
 		});
 		expect(first.comments.map((c) => c.text)).toEqual([
+			'orphan-child',
+			'orphan',
 			'deleted-parent',
 			'mixed',
 			'nested',
@@ -155,6 +180,15 @@ describe('review comments', () => {
 			expect.arrayContaining(['later', 'later-child', 'long210', 'long0'])
 		);
 		expect(next.comments.some((c) => first.comments.some((a) => a.uri === c.uri))).toBe(false);
+	});
+	it('bounds a single large thread without losing replies or changing the total', async () => {
+		const first = await getReviewInteractions(`${review}3`, null, 0);
+		expect(first).toMatchObject({ commentCount: 252, moreReplies: true, replyPage: 1 });
+		expect(first.comments).toHaveLength(251);
+		const next = await getReviewInteractions(`${review}3`, null, 0, 1, 2);
+		expect(next).toMatchObject({ commentCount: 252, moreReplies: false, replyPage: 2 });
+		expect(next.comments).toHaveLength(2);
+		expect(new Set([...first.comments, ...next.comments].map((c) => c.uri)).size).toBe(252);
 	});
 	it('keeps likes and direct comments on reply failure and reports a partial page', async () => {
 		fail = 'WITH RECURSIVE';
@@ -173,16 +207,16 @@ describe('review comments', () => {
 		});
 	});
 	it('does not present a page length as the total when counting fails', async () => {
-		fail = 'WITH roots(uri)';
+		fail = 'AS total FROM thread';
 		const result = await getReviewInteractions(review, null, 3);
 		expect(result.commentCount).toBeNull();
-		expect(result.comments).toHaveLength(30);
+		expect(result.comments).toHaveLength(32);
 		expect(result.commentPages).toBe(4);
 	});
 	it('keeps comments when the viewer lookup fails', async () => {
 		fail = 'getViewerLikes';
 		const result = await getReviewInteractions(review, bob, 3);
-		expect(result.comments).toHaveLength(30);
+		expect(result.comments).toHaveLength(32);
 		expect(result.viewerLikeUri).toBeNull();
 	});
 });

@@ -30,6 +30,7 @@ it('keeps the total, likes and navigation when replies fail', async () => {
 			commentCount: 103,
 			commentPage: 2,
 			commentPages: 4,
+			replyPage: 2,
 			commentsIncomplete: true,
 			comments: [
 				{
@@ -44,7 +45,15 @@ it('keeps the total, likes and navigation when replies fail', async () => {
 	});
 	await expect.element(page.getByText('Still here')).toBeVisible();
 	await expect.element(page.getByRole('heading', { name: 'Comments 103' })).toBeVisible();
-	await expect.element(page.getByRole('link', { name: 'Retry' })).toBeVisible();
+	await expect
+		.element(page.getByRole('link', { name: 'Retry' }))
+		.toHaveAttribute(
+			'href',
+			'/profile/alice.test/review/entry?comments=2&replies=2#comments-heading'
+		);
+	await expect
+		.element(page.getByRole('link', { name: 'Earlier replies' }))
+		.toHaveAttribute('href', '/profile/alice.test/review/entry?comments=2#comments-heading');
 	await expect.element(page.getByRole('button', { name: /7 likes/ })).toBeVisible();
 	const nav = page.getByRole('navigation', { name: 'Comment pages' });
 	for (const [name, number] of [

@@ -27,13 +27,17 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 	const review = reviewFromRecord(reviewResponse.data, { handle: profile.handle });
 	if (!review) error(404, 'Review not found');
 
-	const page = Number(url.searchParams.get('comments'));
+	function pageNumber(key: string) {
+		const page = Number(url.searchParams.get(key));
+		return Number.isSafeInteger(page) && page > 0 && page <= 2147483647 ? page : 1;
+	}
 	const [interactions, mediaHeader] = await Promise.all([
 		getReviewInteractions(
 			reviewUri,
 			locals.did,
 			reviewResponse.data.likesCount ?? 0,
-			Number.isSafeInteger(page) && page > 0 && page <= 2147483647 ? page : 1
+			pageNumber('comments'),
+			pageNumber('replies')
 		),
 		getMediaHeader(review.media.tmdbId, review.media.creativeWorkType).catch((cause) => {
 			console.error('Could not load media header from TMDB', cause);

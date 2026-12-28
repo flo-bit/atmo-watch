@@ -11,7 +11,7 @@ import { getAtprotoCdnImageUrl } from '$lib/atproto/images';
 import { cachePublicData, getPublicDataCache } from '$lib/cache.server';
 import { resolveProfiles } from '@atmo-dev/contrail';
 import { contrail, getProjection } from '$lib/contrail-client.server';
-import { directComments, replyTotal, threadReplies } from '$lib/server/contrail/review-threads';
+import { commentTotal, directComments, threadReplies } from '$lib/server/contrail/review-threads';
 import { timed } from '$lib/server/timing';
 import { fillMissingPosters } from '$lib/tmdb-posters.server';
 import type * as CommentListRecords from '$lib/contrail/types/types/watch/atmo/comment/listRecords';
@@ -70,19 +70,28 @@ function unavailable(part: string) {
 	};
 }
 
-async function getCommentPage(review: string, page: number) {
+async function getCommentPage(review: string, page: number, replyPage: number) {
 	const { db, config } = await getProjection();
 	const direct = await directComments(db, review, page);
-	const [replies, replyCount] = await Promise.all([
+	if (direct.page !== page) replyPage = 1;
+	const [replies, total] = await Promise.all([
 		threadReplies(
 			db,
 			review,
 			direct.results.map((row) => row.uri),
-			direct.page === 1
+			direct.page === 1,
+			replyPage
 		).catch(unavailable('replies')),
-		direct.pages > 1 ? replyTotal(db, review).catch(unavailable('comment count')) : null
+		direct.pages > 1 ? commentTotal(db, review).catch(unavailable('comment count')) : null
 	]);
-	const rows = [...direct.results, ...(replies ?? [])];
+	const rows = [...direct.results, ...(replies?.rows ?? [])];
+	let commentCount = total;
+	if (direct.pages === 1 && replies) {
+		commentCount =
+			replies.more || replies.page > 1
+				? await commentTotal(db, review).catch(unavailable('comment count'))
+				: rows.length;
+	}
 	const dids = [...new Set(rows.map((row) => row.did))];
 	const profiles = await resolveProfiles(db, config, dids).catch(unavailable('comment authors'));
 	const authors = new Map<string, CommentListRecords.ProfileEntry>();
@@ -108,13 +117,10 @@ async function getCommentPage(review: string, page: number) {
 		comments,
 		commentPage: direct.page,
 		commentPages: direct.pages,
+		replyPage: replies?.page ?? replyPage,
+		moreReplies: replies?.more ?? false,
 		commentsIncomplete: replies === null,
-		commentCount:
-			replyCount !== null
-				? direct.total + replyCount
-				: direct.pages === 1 && replies !== null
-					? comments.length
-					: null
+		commentCount
 	};
 }
 
@@ -134,10 +140,11 @@ export async function getReviewInteractions(
 	reviewUri: string,
 	viewerDid: Did | null,
 	likeCount: number,
-	page = 1
+	page = 1,
+	replyPage = 1
 ) {
 	const [thread, viewerLikeUri] = await Promise.all([
-		timed('db.reviewComments', () => getCommentPage(reviewUri, page)).catch(
+		timed('db.reviewComments', () => getCommentPage(reviewUri, page, replyPage)).catch(
 			unavailable('comments')
 		),
 		getViewerLikeUri(reviewUri, viewerDid).catch(unavailable('viewer like'))
@@ -147,8 +154,10 @@ export async function getReviewInteractions(
 		viewerLikeUri,
 		...(thread ?? {
 			comments: [],
-			commentPage: 1,
+			commentPage: page,
 			commentPages: 1,
+			replyPage,
+			moreReplies: false,
 			commentsIncomplete: true,
 			commentCount: null
 		})
