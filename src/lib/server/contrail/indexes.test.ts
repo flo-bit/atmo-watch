@@ -75,7 +75,7 @@ beforeAll(async () => {
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 describe('Watch indexes', () => {
-	it('creates every index once, and recreates them after the version changes', async () => {
+	it('creates every index once, and recreates them after they are removed', async () => {
 		const names = async () =>
 			(
 				await db
