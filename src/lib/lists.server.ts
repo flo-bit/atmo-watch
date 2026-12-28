@@ -1,3 +1,4 @@
+import { backfillUser, isAccountHidden } from '@atmo-dev/contrail';
 import { contrail, getProjection } from '$lib/contrail-client.server';
 import { mediaListPage } from '$lib/server/contrail/media-list-page';
 import { timed } from '$lib/server/timing';
@@ -156,7 +157,15 @@ export async function getMediaListPage({
 	page: number;
 	pageSize?: number;
 }) {
-	const { db } = await getProjection();
+	const { db, config } = await getProjection();
+	const owner = uriOwner(uri);
+	if (!owner || (await isAccountHidden(db, owner))) return null;
+	// Keep the actor-scoped listItem endpoint's opportunistic cold backfill.
+	// On an indexed repo this only checks completion, never reads the full list.
+	await backfillUser(db, owner, 'social.popfeed.feed.listItem', Date.now() + 3000, config, {
+		maxRetries: 0,
+		requestTimeout: 3000
+	});
 	const result = await timed('db.mediaListPage', () => mediaListPage(db, uri, page, pageSize));
 	if (!result) return null;
 

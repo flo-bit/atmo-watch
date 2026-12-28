@@ -53,12 +53,15 @@ let dir: string;
 let db: Database;
 let time = 0;
 const requests: string[] = [];
+let backfillChecks = 0;
 const reads: { sql: string; bindings: unknown[]; rows: number }[] = [];
 function measured() {
 	return {
 		...db,
 		prepare(sql: string) {
+			if (sql.includes('FROM backfills')) backfillChecks++;
 			const statement = db.prepare(sql);
+			if (!sql.includes('records_listItem')) return statement;
 			return {
 				...statement,
 				bind(...bindings: unknown[]) {
@@ -232,6 +235,23 @@ it('pages at the source, preserving all owner counts, media order and previews e
 	expect(plan.results.map((row) => row.detail).join('\n')).toMatch(
 		/SEARCH li USING (COVERING )?INDEX idx_watch_listItem_did_media/
 	);
+});
+
+it('checks owner backfill before paging, but never for hidden accounts', async () => {
+	backfillChecks = 0;
+	const params = { uri: BEST as ResourceUri, author, page: 1 };
+	expect((await getMediaListPage(params))?.items).toHaveLength(3);
+	expect(backfillChecks).toBe(1);
+	await db
+		.prepare(`INSERT INTO moderation_hidden (subject, kind, cid) VALUES (?, 'action', '')`)
+		.bind(ALICE)
+		.run();
+	try {
+		expect(await getMediaListPage(params)).toBeNull();
+		expect(backfillChecks).toBe(1);
+	} finally {
+		await db.prepare('DELETE FROM moderation_hidden WHERE subject = ?').bind(ALICE).run();
+	}
 });
 
 it('can skip preview hydration when only list counts and favorites are needed', async () => {
