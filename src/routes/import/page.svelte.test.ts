@@ -161,6 +161,44 @@ it('offers to continue an import that stopped', async () => {
 	await expect.element(page.getByText('Done. 20 entries imported.')).toBeVisible();
 });
 
+it('makes room for the checkpoint without dropping manual choices and reports unconfirmed titles', async () => {
+	const cache = `atmo-watch:letterboxd-matches-v2:${data.did}`;
+	const manual = { tmdbId: 7, title: 'Mine', manual: true };
+	localStorage.setItem(cache, JSON.stringify({ custom: manual }));
+	render(ImportPage, { data });
+	await pickFixture();
+	const start = page.getByRole('button', { name: 'Import 18 entries' });
+	await expect.element(start).toBeVisible();
+	const set = Storage.prototype.setItem;
+	const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+		this: Storage,
+		key,
+		value
+	) {
+		if (
+			key.includes('letterboxd-import:') &&
+			Object.keys(JSON.parse(localStorage.getItem(cache)!)).length > 1
+		)
+			throw new DOMException('full', 'QuotaExceededError');
+		set.call(this, key, value);
+	});
+	try {
+		mocks.batch.mockResolvedValueOnce({
+			ok: true,
+			written: 17,
+			skipped: 1,
+			failed: 0,
+			leftOut: ['Uncertain film']
+		});
+		await start.click();
+		await expect.element(page.getByText('1 entry skipped during import.')).toBeVisible();
+		await expect.element(page.getByText(/Check your library.*Uncertain film/)).toBeVisible();
+		expect(JSON.parse(localStorage.getItem(cache)!)).toEqual({ custom: manual });
+	} finally {
+		spy.mockRestore();
+	}
+});
+
 it('lets a film be matched by hand or skipped', async () => {
 	const written: ImportItem[] = [];
 	mocks.batch.mockImplementation(async ({ items }: WriteBatch) => {
@@ -283,4 +321,6 @@ it('says how many earlier matches a re-run corrects and which changed ones it le
 	await expect
 		.element(page.getByText('1 edited or unverified entry left unchanged.'))
 		.toBeVisible();
+	await page.getByText('Review skipped titles').click();
+	await expect.element(page.getByText('Seven Samurai', { exact: true })).toBeVisible();
 });

@@ -529,25 +529,49 @@ export async function writeImportBatch(
 	}
 	// A stale browser checkpoint must not recreate a removed record. Read
 	// history before even creating a supporting list. Legacy keys are skip-only.
-	const keys = items.flatMap((item) =>
-		item.kind === 'rating'
-			? [item.rkey]
-			: [importRkey(item), ...('replaces' in item && item.replaces ? [item.replaces.rkey] : [])]
-	);
+	// At most two keys per item plus one source, within D1's binding limit.
+	const keys = items.flatMap((item) => {
+		if (item.kind === 'rating') return [item.rkey];
+		const key = importRkey(item);
+		if ('replaces' in item && item.replaces) return [key, item.replaces.rkey];
+		if (item.kind === 'listItem' && !item.list.uri)
+			return [key, importRkey({ kind: 'list', list: item.list })];
+		return [key];
+	});
 	const sources = items.flatMap((item) => (item.source ? [item.source] : []));
 	const history = await ledger.load(did, keys, sources);
+	const pendingSources = new Set(
+		[...history.values()].filter((row) => row.pendingId).map((row) => row.source)
+	);
 	const sourceOwners = new Map(
 		[...history.values()].flatMap((row) => (row.source ? [[row.source, row.rkey] as const] : []))
 	);
 	const originalCount = items.length;
+	const leftOut: string[] = [];
+	const seenSources = new Set<string>();
+	const seenKeys = new Set<string>();
 	items = items.filter((item) => {
+		const rkey = item.kind === 'rating' ? item.rkey : importRkey(item);
+		// Pending means unknown, even at the original repo head. A late response
+		// may still arrive. Never take over, release or submit it again.
+		if (
+			history.get(rkey)?.pendingId ||
+			(item.kind === 'listItem' &&
+				!item.list.uri &&
+				history.get(importRkey({ kind: 'list', list: item.list }))?.pendingId) ||
+			(item.source && (pendingSources.has(item.source) || seenSources.has(item.source))) ||
+			seenKeys.has(rkey)
+		) {
+			leftOut.push(item.kind === 'list' ? item.list.name : item.title);
+			return false;
+		}
+		seenKeys.add(rkey);
+		if (item.source) seenSources.add(item.source);
 		if (item.kind === 'rating' || (item.kind === 'list' && item.list.uri)) return true;
-		const rkey = importRkey(item);
 		const owner = item.source && sourceOwners.get(item.source);
 		if (owner && owner !== rkey && (!('replaces' in item) || item.replaces?.rkey !== owner))
 			return false;
-		const receipt = history.get(rkey);
-		return !receipt || receipt.pendingHead !== null;
+		return !history.has(rkey);
 	});
 	let skipped = originalCount - items.length;
 	const hasFavorites = items.some(
@@ -684,9 +708,6 @@ export async function writeImportBatch(
 		}[] = [];
 		for (const write of writes) {
 			if (existing.has(key(write))) continue;
-			const receipt = history.get(write.rkey);
-			if (receipt?.pendingId)
-				throw new ImportError('Cannot confirm an earlier import. Review your library.', 409);
 			const old = replacements.get(write);
 			if (old) {
 				const source = sourceOf.get(write);
@@ -764,15 +785,16 @@ export async function writeImportBatch(
 				input: { repo: did, swapCommit: head, writes: changes }
 			});
 			if (!response.ok) {
-				if (
-					response.status === 429 ||
-					(response.status === 400 && response.data.error === 'InvalidSwap')
-				)
-					await ledger.release(did, attempt);
+				// Explicit request, authentication, size or rate refusals. A timeout,
+				// transport failure or 5xx can follow a commit and stays pending.
+				if ([400, 401, 403, 413, 429].includes(response.status)) await ledger.release(did, attempt);
 				throw new RateLimitedOr(response.status, response.headers, 'Could not save this batch');
 			}
 			const { results, commit } = response.data;
-			if (!isCid(commit?.cid) || commit.cid === head || results?.length !== changes.length)
+			if (
+				(commit && (!isCid(commit.cid) || commit.cid === head)) ||
+				results?.length !== changes.length
+			)
 				throw new ImportError('Unconfirmed import');
 			const saved = changes.flatMap((write, index) => {
 				const result = results[index];
@@ -804,5 +826,5 @@ export async function writeImportBatch(
 		}
 	}
 	for (const item of orderUpdates) await updateListOrder(client, did, item);
-	return { written, updated, skipped, failed: failed.length };
+	return { written, updated, skipped, failed: failed.length, leftOut };
 }

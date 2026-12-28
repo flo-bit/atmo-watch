@@ -10,7 +10,10 @@ const mocks = vi.hoisted(() => ({
 vi.mock('$app/server', () => ({
 	command: (schema: object, run?: object) =>
 		Object.assign(run ?? schema, { __: { type: 'command' } }),
-	getRequestEvent: () => ({ locals: mocks.locals, platform: { env: { DB: {} } } })
+	getRequestEvent: () => ({
+		locals: mocks.locals,
+		platform: { env: { DB: {}, LETTERBOXD_IMPORTS_ENABLED: 'true' } }
+	})
 }));
 vi.mock('./ledger.server', () => ({ d1Ledger: () => ({ add: mocks.add }) }));
 vi.mock('./import.server', () => ({

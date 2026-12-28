@@ -25,6 +25,7 @@
 		IMPORT_BATCH_SIZE,
 		MATCH_BATCH_SIZE,
 		MAX_LIST_ITEMS,
+		mediaId,
 		planImport,
 		REMEMBER_BATCH_SIZE,
 		type ExistingState,
@@ -38,7 +39,14 @@
 
 	let { data }: { data: PageData } = $props();
 
-	type Totals = { written: number; updated?: number; failed: number; lists: number };
+	type Totals = {
+		written: number;
+		updated?: number;
+		failed: number;
+		lists: number;
+		skipped?: number;
+		leftOut?: string[];
+	};
 	type Job = Totals & { id: string; did: string; items: ImportItem[]; done: number };
 	type Loaded = {
 		parsed: LetterboxdExport;
@@ -225,7 +233,9 @@
 	}
 
 	function pickMatch(key: string, item: MediaSummary) {
+		const previous = picked[key] ?? loaded?.matches[key];
 		const chosen: FilmMatch = {
+			...(previous ? { seen: [...new Set([...(previous.seen ?? []), mediaId(previous)])] } : {}),
 			tmdbId: item.tmdbId,
 			title: item.title,
 			...(item.creativeWorkType === 'tv_show' ? { creativeWorkType: 'tv_show' as const } : {}),
@@ -309,7 +319,21 @@
 		while (job.done < job.items.length) {
 			if (!active()) return;
 			if (!ownsCheckpoint()) return changedJob();
-			if (!writeJson(JOB_KEY, job)) {
+			let saved = writeJson(JOB_KEY, job);
+			if (!saved) {
+				// Make room for a large checkpoint before refusing to start. Only
+				// automatic matches are disposable, never manual choices or skips.
+				const cache = readJson<Record<string, FilmMatch | null>>(MATCH_KEY);
+				if (cache) {
+					writeJson(
+						MATCH_KEY,
+						Object.fromEntries(Object.entries(cache).filter(([, hit]) => hit?.manual))
+					);
+					if (!ownsCheckpoint()) return changedJob();
+					saved = writeJson(JOB_KEY, job);
+				}
+			}
+			if (!saved) {
 				pending = fresh ? null : readJson<Job>(JOB_KEY);
 				step = { name: 'pick' };
 				problem = {
@@ -357,6 +381,8 @@
 			job.written += result.written;
 			job.updated = (job.updated ?? 0) + result.updated;
 			job.failed += result.failed;
+			job.skipped = (job.skipped ?? 0) + (result.skipped ?? 0);
+			if (result.leftOut?.length) (job.leftOut ??= []).push(...result.leftOut);
 			job.done += batch.length;
 		}
 
@@ -368,6 +394,8 @@
 				written: job.written,
 				updated: job.updated,
 				failed: job.failed,
+				skipped: job.skipped,
+				leftOut: job.leftOut,
 				lists: job.lists
 			}
 		};
@@ -649,6 +677,9 @@
 						<li>
 							{plural(counts.changed, 'edited or unverified entry', 'edited or unverified entries')} left
 							unchanged.
+							<details>
+								<summary>Review skipped titles</summary><span>{plan.leftOut.join(', ')}</span>
+							</details>
 						</li>
 					{/if}
 					{#if counts.existing}
@@ -770,6 +801,18 @@
 					? `, ${plural(step.totals.updated, 'rating')} updated`
 					: ''}.
 			</p>
+			{#if step.totals.skipped}
+				<p class="mt-2 text-sm text-base-400">
+					{plural(step.totals.skipped, 'entry', 'entries')} skipped during import.
+				</p>
+				{#if step.totals.leftOut?.length}
+					<p class="mt-2 text-sm text-base-400">
+						Check your library for duplicate or unconfirmed entries: {step.totals.leftOut.join(
+							', '
+						)}.
+					</p>
+				{/if}
+			{/if}
 			{#if step.totals.failed}
 				<p class="mt-2 text-sm text-base-400">
 					{plural(step.totals.failed, 'film')} could not be loaded and {step.totals.failed === 1

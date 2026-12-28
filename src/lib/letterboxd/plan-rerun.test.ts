@@ -133,6 +133,14 @@ describe('current ratings', () => {
 		]);
 	});
 
+	it('keeps only one write per fallback source across watched and rated diary rows', () => {
+		const entry = { ...log('45 Years', 2015, '2018-03-28', 4), uri: '' };
+		const plan = planImport(exportOf({ logs: [entry, { ...entry, rating: null }] }), matches);
+		expect(plan.items.map((item) => item.kind)).toEqual(['review']);
+		expect(plan.counts).toMatchObject({ diary: 1, watched: 0, changed: 1 });
+		expect(plan.leftOut).toEqual(['45 Years']);
+	});
+
 	it('updates the rating an earlier import wrote, once', () => {
 		const plan = planImport(data, matches, afterImport(earlier()));
 		expect(plan.items).toEqual([
@@ -194,13 +202,13 @@ describe('current ratings', () => {
 				replaces: expect.objectContaining({ collection: 'listItem', rkey: importRkey(marker) })
 			})
 		]);
-		// Changed by hand: a review is added, the watched entry stays.
+		// Changed by hand: keep the watched entry without adding a review.
 		const edited = planImport(
 			unrated,
 			phoenix,
 			afterImport([marker], { Phoenix: { completedAt: '2018-07-06T12:00:00.000Z' } })
 		);
-		expect(edited.items).toEqual([expect.not.objectContaining({ replaces: expect.anything() })]);
+		expect(edited.items).toEqual([]);
 		expect(edited.counts.changed).toBe(1);
 	});
 });
@@ -295,7 +303,7 @@ describe('correcting earlier matches', () => {
 		const movie = state.importedRecords!.find((item) => item.tmdbId === '690')!;
 		movie.source = 'list:different-remake';
 		const plan = planImport(data, right, state);
-		expect(plan.items.find((item) => item.kind === 'listItem')).not.toHaveProperty('replaces');
+		expect(plan.items.find((item) => item.kind === 'listItem')).toBeUndefined();
 	});
 
 	it('keeps possible legacy removals out of an automatic rematch', () => {
@@ -369,7 +377,27 @@ describe('correcting earlier matches', () => {
 		for (const record of state.importedRecords!) record.verified = false;
 		const plan = planImport(data, right, state);
 		expect(plan.counts).toMatchObject({ corrected: 0, changed: 3 });
-		expect(plan.items.some((item) => 'replaces' in item && item.replaces)).toBe(false);
+		expect(plan.items).toEqual([]);
+		expect(plan.leftOut).toEqual(["The Queen's Gambit", 'Jazz', 'Pickpocket']);
+		expect(plan.counts).toMatchObject({ diary: 0, reviews: 0, watchlist: 0 });
+		expect(plan.lists).toEqual([]);
+		expect(plan.previews.diary).toEqual([]);
+	});
+
+	it('omits a legacy rematch from a mixed list and its new order', () => {
+		const { state, itemUri } = firstRun();
+		for (const record of state.importedRecords!) {
+			record.verified = false;
+			delete record.source;
+		}
+		const extra = { ...jazz, position: 3, note: '' };
+		const list = data.lists[0];
+		const input = exportOf({ lists: [{ ...list, films: [...list.films, extra] }] });
+		const plan = planImport(input, right, state);
+		expect(plan.items.map((item) => item.kind)).toEqual(['listItem', 'list']);
+		expect(plan.items[1]).toMatchObject({ itemOrder: [itemUri(25538), 'tv_show:20861'] });
+		expect(plan.lists[0].added).toBe(1);
+		expect(plan.leftOut).toEqual(['Pickpocket']);
 	});
 
 	it('leaves records the person changed since', () => {
@@ -378,8 +406,7 @@ describe('correcting earlier matches', () => {
 			Pickpocket: { description: 'mine' }
 		});
 		const plan = planImport(data, right, state, undefined, '2026-12-09');
-		expect(plan.items.find((item) => item.kind === 'review')).not.toHaveProperty('replaces');
-		expect(plan.items.find((item) => item.kind === 'listItem')).not.toHaveProperty('replaces');
+		expect(plan.items.map((item) => item.kind)).toEqual(['watchlist']);
 		expect(plan.counts).toMatchObject({ corrected: 1, changed: 2 });
 	});
 
@@ -391,14 +418,15 @@ describe('correcting earlier matches', () => {
 		};
 		expect(
 			planImport(data, guess, state).items.find((item) => item.kind === 'watchlist')
-		).not.toHaveProperty('replaces');
+		).toBeUndefined();
 		const picked = {
 			...right,
 			[filmKey(jazz)]: { tmdbId: 20861, title: 'Jazz', manual: true as const }
 		};
 		expect(
 			planImport(data, picked, state).items.find((item) => item.kind === 'watchlist')
-		).not.toHaveProperty('replaces');
+		).toBeUndefined();
+		expect(planImport(data, picked, state).leftOut).toContain('Jazz');
 		const theirs = { ...state, imported: [], importedRecords: [] };
 		expect(planImport(data, right, theirs).counts.corrected).toBe(0);
 	});
@@ -431,7 +459,7 @@ describe('correcting earlier matches', () => {
 		});
 		expect(
 			planImport(crowded, right, state).items.find((item) => item.kind === 'watchlist')
-		).not.toHaveProperty('replaces');
+		).toBeUndefined();
 	});
 
 	it('does not take a renamed imported list for another list with its new name', () => {

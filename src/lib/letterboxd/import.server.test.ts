@@ -401,7 +401,7 @@ describe('writeImportBatch', () => {
 		});
 
 		const result = await writeImportBatch(client, did, [review, watched]);
-		expect(result).toEqual({ written: 2, updated: 0, skipped: 0, failed: 0 });
+		expect(result).toEqual({ written: 2, updated: 0, skipped: 0, failed: 0, leftOut: [] });
 		expect(mocks.authenticatedPost).not.toHaveBeenCalled(); // list reused
 		const write = calls.find((call) => call.method === 'com.atproto.repo.applyWrites')!;
 		const writes = write.input!.writes as unknown as {
@@ -755,6 +755,7 @@ describe('writeImportBatch', () => {
 			written: 0,
 			updated: 0,
 			skipped: 0,
+			leftOut: [],
 			failed: 1
 		});
 	});

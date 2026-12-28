@@ -259,6 +259,7 @@ export type ImportPlan = {
 	/** Lists that get new films. */
 	lists: ListSummary[];
 	unmatched: LetterboxdFilm[];
+	leftOut: string[];
 	/**
 	 * Record keys of things already here that an earlier import wrote (before
 	 * imports were remembered), so they can be remembered now.
@@ -429,6 +430,12 @@ export function planImport(
 			...(film.posterUrl ? { posterUrl: film.posterUrl } : {})
 		});
 	}
+	const leftOut: string[] = [];
+	function leaveOut(title: string) {
+		counts.changed++;
+		leftOut.push(title);
+	}
+	const plannedSources = new Set<string>();
 	const imported = new Set(existing.imported ?? []);
 	const present = new Set(existing.rkeys ?? []);
 	const removedSources = new Set(existing.removedSources);
@@ -439,6 +446,7 @@ export function planImport(
 			.filter((record) => imported.has(record.rkey))
 			.map((record) => [record.rkey, record])
 	);
+	const priorSources = new Set([...importedRecords.values()].map((record) => record.source));
 	/** Earlier records already being replaced. */
 	const claimed = new Set<string>();
 	const known = new Set<string>();
@@ -458,13 +466,18 @@ export function planImport(
 	) {
 		const rkey = importRkey(key);
 		if (pendingKeys.has(rkey) || (key.source && pendingSources.has(key.source))) {
-			counts.changed++;
+			leaveOut(match.title);
 			return true;
 		}
 		if (key.source && removedSources.has(key.source)) {
 			counts.removed++;
 			return true;
 		}
+		if (key.source && plannedSources.has(key.source)) {
+			leaveOut(match.title);
+			return true;
+		}
+		if (key.source) plannedSources.add(key.source);
 		if (!imported.has(rkey)) {
 			// Legacy tombstones have no source. A missing candidate on the same
 			// date/list might be this entry. Do not silently restore it under a new ID.
@@ -481,7 +494,7 @@ export function planImport(
 					return imported.has(alternate) && !present.has(alternate);
 				})
 			) {
-				counts.changed++;
+				leaveOut(match.title);
 				return true;
 			}
 			return false;
@@ -526,9 +539,9 @@ export function planImport(
 		keyOf: (media: MediaRef) => string,
 		expected: string[]
 	): ImportReplaced | 'changed' | undefined {
-		if (match.doubtful || !match.seen || importedRecords.size === 0) return undefined;
+		const prior = source && priorSources.has(source) ? 'changed' : undefined;
+		if (!match.seen || importedRecords.size === 0) return prior;
 		const others = (occupants.get(place) ?? []).filter((other) => other.key !== filmKey(film));
-		if (others.some((other) => !other.match?.seen)) return undefined;
 		const now = wanted.get(place) ?? new Set<string>();
 		const hits: ImportedRecord[] = [];
 		for (const id of match.seen) {
@@ -536,13 +549,19 @@ export function planImport(
 			const record = importedRecords.get(keyOf(mediaFromId(id)));
 			if (record && record.slot === slot && storedMediaId(record) === id) hits.push(record);
 		}
-		if (hits.length !== 1) return undefined;
+		if (!hits.length) return prior;
+		if (hits.length !== 1 || match.doubtful || match.manual) return 'changed';
 		const [hit] = hits;
 		const id = storedMediaId(hit);
-		if (others.some((other) => other.match!.seen!.includes(id) || mediaId(other.match!) === id)) {
-			return undefined;
+		if (
+			others.some(
+				(other) =>
+					!other.match?.seen || other.match.seen.includes(id) || mediaId(other.match) === id
+			)
+		) {
+			return 'changed';
 		}
-		if (claimed.has(hit.rkey)) return undefined;
+		if (claimed.has(hit.rkey)) return 'changed';
 		if (
 			!hit.verified ||
 			!source ||
@@ -602,8 +621,7 @@ export function planImport(
 					stored.fingerprint !== wrote)
 			) {
 				// They changed it since: their version stays.
-				counts.changed++;
-				counts.existing++;
+				leaveOut(item.title);
 			} else if (outdated) {
 				// Still the diary rating an earlier import gave it: now the current one.
 				items.push({
@@ -641,7 +659,8 @@ export function planImport(
 					item.source.includes('~') ||
 					marker.fingerprint !== wrote)
 			) {
-				counts.changed++;
+				leaveOut(item.title);
+				return false;
 			} else if (marker && marker.slot === 'watched' && !claimed.has(marker.rkey)) {
 				claimed.add(marker.rkey);
 				items.push({ ...item, replaces: replaced(marker) });
@@ -658,9 +677,7 @@ export function planImport(
 			counted,
 			expected: [expectedReview(item, item.rating), expectedReview(item, diaryRating)]
 		});
-		if (item.text) counts.reviews++;
-		counts[counted]++;
-		preview(counted, item);
+
 		return true;
 	}
 
@@ -686,8 +703,6 @@ export function planImport(
 			counted: item.kind,
 			expected: [expectedListItem(item)]
 		});
-		counts[item.kind]++;
-		preview(item.kind, item);
 	}
 
 	// The latest diary row of each film carries its current rating (ratings.csv).
@@ -777,7 +792,8 @@ export function planImport(
 		addListItem({ kind: 'liked', ...mediaOf(match), date: entry.date }, entry, match);
 	}
 
-	// Entries whose earlier record holds another film: replace it.
+	const excluded = new Set<ImportItem>();
+	// Count new entries only after resolving corrections and unverified matches.
 	for (const { item, film, match, place, counted, expected } of pending) {
 		const found = findReplaced(
 			film,
@@ -794,14 +810,17 @@ export function planImport(
 				}),
 			expected
 		);
-		if (found === 'changed') counts.changed++;
-		if (!found || found === 'changed') continue;
-		item.replaces = found;
-		// Counted as a correction, not as something new.
-		counts.corrected++;
-		counts[counted]--;
-		previews[counted] = previews[counted].filter((other) => mediaId(other) !== mediaId(item));
-		if (item.kind === 'review' && item.text) counts.reviews--;
+		if (found === 'changed') {
+			leaveOut(item.title);
+			excluded.add(item);
+		} else if (found) {
+			item.replaces = found;
+			counts.corrected++;
+		} else {
+			counts[counted]++;
+			preview(counted, item);
+			if (item.kind === 'review' && item.text) counts.reviews++;
+		}
 	}
 
 	/**
@@ -833,7 +852,7 @@ export function planImport(
 						return date && importRkey({ kind: 'list', list: { ...list, date } }) === rkey;
 					})));
 		if (!current && (pendingKeys.has(listKey) || (favorites && pendingSources.has('favorites')))) {
-			counts.changed++;
+			leaveOut(list.name);
 			return { entries, added: 0 };
 		}
 		if (current) noteKnown(importRkey({ kind: 'list', list: ref }));
@@ -894,23 +913,31 @@ export function planImport(
 				(media) => importRkey({ kind: 'listItem', list, ...media }),
 				[expectedListEntry(entry)]
 			);
-			if (found === 'changed') counts.changed++;
-			if (!found || found === 'changed') continue;
+			if (found === 'changed') {
+				leaveOut(entry.title);
+				excluded.add(entry);
+				continue;
+			}
+			if (!found) continue;
 			entry.replaces = found;
 			(record.replaced ??= []).push({ uri: stored(found.rkey), entry: orderEntry(entry) });
 			counts.corrected++;
 		}
+		const kept = entries.filter((entry) => !excluded.has(entry));
+		if (!kept.length) return { entries: kept, added: 0 };
+		const omitted = new Set(entries.filter((entry) => excluded.has(entry)).map(orderEntry));
+		record.itemOrder = order.filter((entry) => !omitted.has(entry));
 		if (!current) {
-			items.push(record, ...entries);
+			items.push(record, ...kept);
 		} else if (current.itemOrder?.length || Object.keys(current.items).length === 0) {
 			// After its films: the import reads the list's order again then and
 			// adds the films that were saved.
-			items.push(...entries, record);
+			items.push(...kept, record);
 		} else {
 			// An existing list without an order keeps having none.
-			items.push(...entries);
+			items.push(...kept);
 		}
-		return { entries, added: entries.filter((entry) => !entry.replaces).length };
+		return { entries: kept, added: kept.filter((entry) => !entry.replaces).length };
 	}
 
 	function stored(rkey: string) {
@@ -938,16 +965,12 @@ export function planImport(
 			// They have favourites of their own: keep them.
 			favorites.skipped = true;
 		} else {
-			favorites.added = addList({ ...FAVORITES_LIST, date: today }, data.favorites, current, {
+			const result = addList({ ...FAVORITES_LIST, date: today }, data.favorites, current, {
 				description: '',
 				tags: []
-			}).added;
-		}
-		if (favorites.added > 0) {
-			for (const film of data.favorites) {
-				const match = matches[filmKey(film)];
-				if (match && !skip.has(filmKey(film))) preview('favorites', mediaOf(match));
-			}
+			});
+			favorites.added = result.added;
+			for (const entry of result.entries) if (!entry.replaces) preview('favorites', entry);
 		}
 	}
 
@@ -1012,7 +1035,8 @@ export function planImport(
 	}
 
 	return {
-		items,
+		items: items.filter((item) => !excluded.has(item)),
+		leftOut,
 		counts,
 		favorites,
 		previews,
