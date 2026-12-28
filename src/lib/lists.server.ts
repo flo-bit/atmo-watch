@@ -17,7 +17,7 @@ import { fillMissingPosters } from '$lib/tmdb-posters.server';
 import type { ActorIdentifier, ResourceUri } from '@atcute/lexicons';
 
 type ListItemRecord = Pick<ListItemRecords.Record, 'uri' | 'did' | 'value'>;
-type ListRecord = Pick<ListRecords.Record, 'uri' | 'rkey' | 'value'>;
+type ListRecord = Pick<ListRecords.Record, 'uri' | 'rkey' | 'value'> & { cid?: string };
 
 export function listItemToMedia(record: ListItemRecord): MediaSummary | undefined {
 	const creativeWorkType = record.value.creativeWorkType;
@@ -64,9 +64,10 @@ function buildList(
 	author: WatchActor,
 	itemCount: number,
 	previewItems: MediaSummary[]
-): MediaListModel {
+): MediaListModel & { cid?: string } {
 	return {
 		uri: record.uri,
+		cid: record.cid,
 		rkey: record.rkey,
 		author,
 		name: record.value.name,

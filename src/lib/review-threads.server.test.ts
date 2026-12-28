@@ -5,6 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { Contrail, createIngestEvent, ingestRecords, type Database } from '@atmo-dev/contrail';
 import { createHandler } from '@atmo-dev/contrail/server';
 import { createSqliteDatabase } from '@atmo-dev/contrail/sqlite';
+import { atmo } from '@atmo-dev/reporting';
 import { config } from '$lib/contrail.config';
 import { lexicons } from '../../lexicons/generated';
 import { getReviewInteractions } from './reviews.server';
@@ -18,6 +19,7 @@ const likeUri = `at://${bob}/social.popfeed.feed.like/like`;
 let dir: string;
 let db: Database;
 let handler: ReturnType<typeof createHandler>;
+const contrail = new Contrail({ ...config, lexicons });
 const calls: string[] = [];
 let fail = '';
 
@@ -70,7 +72,6 @@ beforeAll(async () => {
 	vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
 	dir = mkdtempSync(path.join(tmpdir(), 'watch-threads-'));
 	db = createSqliteDatabase(path.join(dir, 'db.sqlite'));
-	const contrail = new Contrail({ ...config, lexicons });
 	await contrail.init(db);
 	handler = createHandler(contrail, { lexicons });
 	await ingestRecords(
@@ -174,12 +175,41 @@ describe('review comments', () => {
 			...Array.from({ length: 25 }, (_, i) => `r${100 - i}`)
 		]);
 		expect(first.comments.every((c) => c.author.displayName === 'Alice')).toBe(true);
+		expect(first.comments.every((c) => c.cid === `bafy${c.text}`)).toBe(true);
 		const next = await getReviewInteractions(review, null, 3, 2);
 		expect(next.comments).toHaveLength(238);
 		expect(next.comments.map((c) => c.text)).toEqual(
 			expect.arrayContaining(['later', 'later-child', 'long210', 'long0'])
 		);
 		expect(next.comments.some((c) => first.comments.some((a) => a.uri === c.uri))).toBe(false);
+	});
+	it('honors trusted moderation on both direct comments and replies', async () => {
+		const target = `${review}4`;
+		const runtime = contrail.config;
+		await ingestRecords(
+			db,
+			[
+				comment('keep', target, 1),
+				comment('remove', target, 2),
+				comment('remove-reply', commentUri('keep'), 3, commentUri('keep'))
+			],
+			runtime
+		);
+		expect((await getReviewInteractions(target, null, 0)).commentCount).toBe(3);
+		await ingestRecords(
+			db,
+			['remove', 'remove-reply'].map((key, index) =>
+				event(atmo.group, 'tools.atmo.moderation.action', `3maaaaaaaaaa${index + 2}`, {
+					subject: commentUri(key),
+					action: '!takedown',
+					createdAt: '2026-01-01T00:00:00.000Z'
+				})
+			),
+			runtime
+		);
+		const result = await getReviewInteractions(target, null, 0);
+		expect(result.commentCount).toBe(1);
+		expect(result.comments.map((comment) => comment.text)).toEqual(['keep']);
 	});
 	it('bounds a single large thread without losing replies or changing the total', async () => {
 		const first = await getReviewInteractions(`${review}3`, null, 0);

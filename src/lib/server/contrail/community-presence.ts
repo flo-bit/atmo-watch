@@ -1,4 +1,4 @@
-import { getDialect, recordsTableName, type Database } from '@atmo-dev/contrail';
+import { getDialect, recordsTableName, visibleRecordSql, type Database } from '@atmo-dev/contrail';
 
 /** Existence probes use Contrail's existing queryable-field expression indexes. */
 export async function communityPresenceResponse(db: Database, params: URLSearchParams) {
@@ -20,7 +20,7 @@ export async function communityPresenceResponse(db: Database, params: URLSearchP
 	const dialect = getDialect(db);
 	const exists = (collection: string, conditions: string) =>
 		`EXISTS (SELECT 1 FROM ${recordsTableName(collection)} r
-		 WHERE r.cid IS NOT NULL AND r.record IS NOT NULL AND ${conditions})`;
+		 WHERE r.cid IS NOT NULL AND r.record IS NOT NULL AND ${visibleRecordSql('r')} AND ${conditions})`;
 	const exact = `${dialect.jsonExtract('r.record', 'identifiers.tmdbId')} = ?
 		AND ${dialect.jsonExtract('r.record', 'creativeWorkType')} = ?`;
 	const descendants = `${dialect.jsonExtract('r.record', 'identifiers.tmdbTvSeriesId')} = ?`;

@@ -3,7 +3,7 @@ import { getDialect, recordsTableName, visibleRecordSql, type Database } from '@
 const table = recordsTableName('comment');
 const pageSize = 25;
 const replySize = 250;
-type Row = { uri: string; did: string; record: string };
+type Row = { uri: string; cid: string; did: string; record: string };
 
 function directWhere(db: Database) {
 	return `${getDialect(db).jsonExtract('c.record', 'subjectUri')} = ? AND ${visibleRecordSql('c')}`;
@@ -17,7 +17,7 @@ export async function directComments(
 ): Promise<{ results: Row[]; page: number; pages: number; total: number }> {
 	const created = getDialect(db).jsonExtract('c.record', 'createdAt');
 	const query = db.prepare(
-		`SELECT c.uri, c.did, c.record, COUNT(*) OVER () AS total
+		`SELECT c.uri, c.cid, c.did, c.record, COUNT(*) OVER () AS total
 		   FROM ${table} c WHERE ${directWhere(db)}
 		  ORDER BY julianday(${created}) DESC, c.time_us DESC, c.uri
 		  LIMIT ? OFFSET ?`
@@ -35,6 +35,9 @@ export async function directComments(
  * review-rooted replies by subjectUri. UNION visits each URI once. Visible
  * review-rooted orphans start on page one. Use the same reachability rules for
  * the total, so a disconnected reply cannot inflate a multi-page count.
+ * A visible parent behind a hidden native root is unreachable, not missing:
+ * its review-rooted descendants are excluded too. Paging bounds the returned
+ * payload, not traversal: each page walks all matching keys for exact counts.
  * CROSS JOIN keeps the small URI set outermost. +t.uri strips TEXT affinity
  * to match the JSON expression indexes even when seeded from a TEXT column.
  * +root keeps SQLite on the subject index rather than scanning the review per child.
@@ -68,7 +71,7 @@ export async function threadReplies(
 	const { results } = await db
 		.prepare(
 			`${threads(db, 'SELECT value FROM json_each(?)')}
-		 SELECT c.uri, c.did, c.record FROM thread t CROSS JOIN ${table} c ON c.uri = t.uri
+		 SELECT c.uri, c.cid, c.did, c.record FROM thread t CROSS JOIN ${table} c ON c.uri = t.uri
 		  WHERE c.uri NOT IN (SELECT value FROM json_each(?))
 		  ORDER BY c.time_us, c.uri LIMIT ? OFFSET ?`
 		)

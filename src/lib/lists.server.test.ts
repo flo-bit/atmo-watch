@@ -223,7 +223,7 @@ it('pages at the source, preserving all owner counts, media order and previews e
 		expect(result).toMatchObject({
 			currentPage,
 			totalPages: 8,
-			list: { itemCount: 426, previewItems: expected.slice(0, 10) }
+			list: { cid: 'bafybig', itemCount: 426, previewItems: expected.slice(0, 10) }
 		});
 		expect(result?.items).toEqual(expected.slice((currentPage - 1) * 60, currentPage * 60));
 	}

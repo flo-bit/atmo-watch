@@ -5,7 +5,7 @@
 	import Container from '$lib/components/Container.svelte';
 	import MediaCollection from '$lib/components/MediaCollection.svelte';
 	import HomePosts from '../sky/HomePosts.svelte';
-	import { ReviewCard } from '@atmo-dev/kit/watch';
+	import ReviewCard from '$lib/components/ReviewCard.svelte';
 	import { links, likes } from '$lib/watch-cards';
 	import PosterActions from '$lib/components/PosterActions.svelte';
 	import { loginDialog } from '$lib/login.svelte';

@@ -6,6 +6,7 @@ import { uriOwner } from './list-owner';
 
 type PageRow = {
 	rkey: string;
+	cid: string;
 	metadata: string;
 	total: number;
 	pages: number;
@@ -30,7 +31,7 @@ export async function mediaListPage(db: Database, uri: ResourceUri, page: number
 	const { results } = await db
 		.prepare(
 			`WITH target AS MATERIALIZED (
-		   SELECT l.rkey, json_remove(l.record, '$.itemOrder') AS metadata,
+		   SELECT l.rkey, l.cid, json_remove(l.record, '$.itemOrder') AS metadata,
 		          json_extract(l.record, '$.itemOrder') AS ordering
 		     FROM ${recordsTableName('list')} l
 		    WHERE l.uri = ? AND l.did = ? AND ${visibleRecordSql('l')}
@@ -56,7 +57,7 @@ export async function mediaListPage(db: Database, uri: ResourceUri, page: number
 		   ) AS n
 		   FROM own LEFT JOIN explicit ON explicit.uri = own.uri WHERE own.media
 		 )
-		 SELECT target.rkey, target.metadata, bounds.*, ranked.n, i.uri, i.record
+		 SELECT target.rkey, target.cid, target.metadata, bounds.*, ranked.n, i.uri, i.record
 		   FROM target CROSS JOIN bounds
 		   LEFT JOIN ranked ON ranked.n <= 10 OR ranked.n BETWEEN start + 1 AND start + ?
 		   LEFT JOIN ${items} i ON i.uri = ranked.uri
@@ -68,7 +69,7 @@ export async function mediaListPage(db: Database, uri: ResourceUri, page: number
 	if (!first) return null;
 	const value: ListRecords.Record['value'] = JSON.parse(first.metadata);
 	return {
-		record: { uri, rkey: first.rkey, value },
+		record: { uri, cid: first.cid, rkey: first.rkey, value },
 		itemCount: first.total,
 		currentPage: first.start / size + 1,
 		totalPages: first.pages,

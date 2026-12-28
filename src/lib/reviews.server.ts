@@ -105,6 +105,7 @@ async function getCommentPage(review: string, page: number, replyPage: number) {
 		const value: CommentListRecords.Record['value'] = JSON.parse(row.record);
 		return {
 			uri: row.uri,
+			cid: row.cid,
 			author: getCommentAuthor(row.did, authors),
 			text: value.text,
 			createdAt: value.createdAt,
@@ -181,7 +182,7 @@ export async function getRecentReviewsPage({
 		? await load()
 		: await cachePublicData(
 				getPublicDataCache(PUBLIC_REVIEW_TTL),
-				`contrail:recent-reviews:v1:${JSON.stringify([cursor ?? null, limit])}`,
+				`contrail:recent-reviews:v2:${JSON.stringify([cursor ?? null, limit])}`,
 				load
 			);
 	return { ...page, reviews: await withViewerLikes(page.reviews, viewerDid) };
@@ -202,7 +203,7 @@ async function loadRecentReviewsPage(cursor: string | undefined, limit: number) 
 		const review = reviewFromRecord(record, author);
 		if (!review?.text.trim()) return [];
 
-		return [{ ...review, viewerLikeUri: null }];
+		return [{ ...review, cid: record.cid, viewerLikeUri: null }];
 	});
 
 	await fillMissingPosters(reviews.map((review) => review.media));
@@ -344,7 +345,7 @@ export async function getProfileReviewsPage({
 	const reviews = response.data.records.flatMap((record) => {
 		const author = getReviewAuthor(record.did, profiles);
 		const review = reviewFromRecord(record, author);
-		return review ? [{ ...review, viewerLikeUri: null }] : [];
+		return review ? [{ ...review, cid: record.cid, viewerLikeUri: null }] : [];
 	});
 
 	const [withLikes] = await Promise.all([
@@ -369,7 +370,7 @@ export async function getMediaReviewsPage(query: MediaReviewsQuery): Promise<Rev
 		? await loadMediaReviewsPage(query)
 		: await cachePublicData(
 				getPublicDataCache(PUBLIC_REVIEW_TTL),
-				`contrail:media-reviews:v2:${JSON.stringify([
+				`contrail:media-reviews:v3:${JSON.stringify([
 					query.creativeWorkType,
 					query.tmdbId,
 					query.cursor ?? null,
@@ -400,7 +401,7 @@ function toMediaReviews(
 			return [];
 		}
 
-		return [{ ...review, viewerLikeUri: null }];
+		return [{ ...review, cid: record.cid, viewerLikeUri: null }];
 	});
 }
 

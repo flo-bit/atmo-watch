@@ -7,7 +7,9 @@
 	import Container from '$lib/components/Container.svelte';
 	import DefaultOpenGraphImage from '$lib/components/DefaultOpenGraphImage.svelte';
 	import FavoriteFilms from '$lib/components/FavoriteFilms.svelte';
-	import { ListCard, PosterCard, Rating, ReviewCard } from '@atmo-dev/kit/watch';
+	import { ListCard, PosterCard, Rating } from '@atmo-dev/kit/watch';
+	import ReviewCard from '$lib/components/ReviewCard.svelte';
+	import ReportMenu from '$lib/reporting/ReportMenu.svelte';
 	import { links, likes } from '$lib/watch-cards';
 	import PosterActions from '$lib/components/PosterActions.svelte';
 	import { loginDialog } from '$lib/login.svelte';
@@ -362,7 +364,10 @@
 				{#if data.lists.length > 0}
 					<div class="mt-6 grid grid-cols-1 gap-x-4 gap-y-7 sm:grid-cols-2">
 						{#each data.lists as list (list.uri)}
-							<ListCard {list} {links} />
+							<div class="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-1">
+								<ListCard {list} {links} />
+								<ReportMenu content={list} />
+							</div>
 						{/each}
 					</div>
 				{:else}
