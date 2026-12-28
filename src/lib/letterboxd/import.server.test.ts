@@ -128,6 +128,60 @@ describe('one-way import from current PDS records', () => {
 		expect((await plan()).items).toEqual([]);
 	});
 
+	it.each([{}, { itemOrder: [] }])(
+		'keeps an existing list with films but no order unchanged: %o',
+		async (fields) => {
+			const { repo, client, plan } = await fixture();
+			const parent = repo.seed(LIST_COLLECTION, {
+				name: 'Comfort films',
+				ordered: true,
+				...fields
+			});
+			repo.seed(LIST_ITEM_COLLECTION, {
+				listUri: parent.uri,
+				creativeWorkType: 'movie',
+				identifiers: { tmdbId: '900' }
+			});
+			const before = structuredClone(parent);
+			const first = await plan();
+			await writeImportBatch(client, did, first.items, first.head);
+			expect(repo.rows.get(parent.uri)).toEqual(before);
+			expect(
+				repo.all(LIST_ITEM_COLLECTION).filter((row) => row.value.listUri === parent.uri).length
+			).toBeGreaterThan(1);
+		}
+	);
+
+	it('orders a new list even when the list alone ends a batch', async () => {
+		const { repo, client, plan } = await fixture();
+		const first = await plan();
+		const split = first.items.findIndex((item) => item.kind === 'list' && !item.list.listType) + 1;
+		const { head } = await writeImportBatch(client, did, first.items.slice(0, split), first.head);
+		const rest = first.items.slice(split);
+		await writeImportBatch(client, did, rest, head);
+		const parent = repo.all(LIST_COLLECTION).find((row) => row.value.name === 'Comfort films')!;
+		expect(parent.value.itemOrder).toEqual(
+			rest.map((item) => `at://${did}/${LIST_ITEM_COLLECTION}/${importRkey(item)}`)
+		);
+	});
+
+	it('restores a missing named list without rewriting its surviving items', async () => {
+		const { repo, client, plan } = await fixture();
+		const first = await plan();
+		await writeImportBatch(client, did, first.items, first.head);
+		const parent = repo.all(LIST_COLLECTION).find((row) => row.value.name === 'Comfort films')!;
+		repo.rows.delete(parent.uri);
+		repo.seed('other', {});
+		const before = structuredClone(repo.all(LIST_ITEM_COLLECTION));
+		const second = await plan();
+		expect(second.items).toMatchObject([{ kind: 'list', list: { name: 'Comfort films' } }]);
+		expect(second.lists).toMatchObject([{ name: 'Comfort films', added: 0 }]);
+		await writeImportBatch(client, did, second.items, second.head);
+		expect(repo.rows.has(parent.uri)).toBe(true);
+		expect(repo.all(LIST_ITEM_COLLECTION)).toEqual(before);
+		expect((await plan()).items).toEqual([]);
+	});
+
 	it('keeps unrated repeat watches as dated diary entries, not a single marker', async () => {
 		const { repo, client, preview } = setup();
 		const log = { kind: 'watched' as const, diary: true as const, tmdbId: 1, title: 'Movie', date };
@@ -221,6 +275,41 @@ describe('one-way import from current PDS records', () => {
 		});
 		await expect(preview()).rejects.toMatchObject({ status: 409 });
 		expect(repo.post).not.toHaveBeenCalled();
+	});
+
+	it('propagates read rate limits during preview and supporting list lookup', async () => {
+		const { repo, client, preview } = setup();
+		for (const run of [
+			preview,
+			() =>
+				writeImportBatch(
+					client,
+					did,
+					[{ kind: 'liked', title: 'Movie', tmdbId: 1, date }],
+					repo.head
+				)
+		]) {
+			repo.get.mockReturnValueOnce({ ok: true, data: { cid: repo.head } }).mockReturnValueOnce({
+				ok: false,
+				status: 429,
+				headers: new Headers({ 'retry-after': '7' })
+			});
+			await expect(run()).rejects.toMatchObject({ status: 429, retryAfter: 7 });
+		}
+		expect(repo.post).not.toHaveBeenCalled();
+	});
+
+	it('accepts explicit RecordNotFound on 404, never an unnamed 404', async () => {
+		const { repo, client } = setup();
+		for (const data of [{}, { error: 'RecordNotFound' }]) {
+			repo.get
+				.mockReturnValueOnce({ ok: true, data: { cid: repo.head } })
+				.mockReturnValueOnce({ ok: false, status: 404, data });
+			const result = writeImportBatch(client, did, [review], repo.head);
+			if (data.error) await expect(result).resolves.toMatchObject({ written: 1 });
+			else await expect(result).rejects.toMatchObject({ status: 404 });
+		}
+		expect(repo.post).toHaveBeenCalledOnce();
 	});
 
 	it('does not overwrite occupied keys or treat a failed lookup as absence', async () => {

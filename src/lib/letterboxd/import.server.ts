@@ -92,7 +92,8 @@ async function listRepoRecords(client: Client, did: Did, collection: Nsid) {
 		const response = await client.get('com.atproto.repo.listRecords', {
 			params: { repo: did, collection, cursor, limit: 100 }
 		});
-		if (!response.ok) throw new ImportError('Could not load your records', response.status);
+		if (!response.ok)
+			throw new RateLimitedOr(response.status, response.headers, 'Could not load your records');
 		records.push(...response.data.records);
 		cursor = response.data.cursor;
 	} while (cursor);
@@ -178,7 +179,11 @@ async function getOwnRecord(client: Client, did: Did, collection: Nsid, rkey: st
 			throw new ImportError('Invalid record response');
 		return response.data.value as Record<string, unknown>;
 	}
-	if (response.status === 400 && response.data.error === 'RecordNotFound') return null;
+	if (
+		(response.status === 400 || response.status === 404) &&
+		response.data?.error === 'RecordNotFound'
+	)
+		return null;
 	throw new RateLimitedOr(response.status, response.headers, 'Could not load a record');
 }
 
@@ -257,7 +262,10 @@ export async function writeImportBatch(
 	});
 
 	const lists = new Map<string, Record<string, unknown>>();
-	const additions = new Map<CanonicalResourceUri, { listType?: string; uris: string[] }>();
+	const additions = new Map<
+		CanonicalResourceUri,
+		{ listType?: string; keepUnordered?: boolean; uris: string[] }
+	>();
 	let failed = 0;
 	let written = 0;
 	for (const item of items) {
@@ -281,7 +289,11 @@ export async function writeImportBatch(
 			const { repo, collection } = parseCanonicalResourceUri(uri);
 			if (repo !== did || collection !== LIST_COLLECTION)
 				throw new ImportError('You can only add to your own lists', 403);
-			const group = additions.get(uri) ?? { listType: item.list.listType, uris: [] };
+			const group = additions.get(uri) ?? {
+				listType: item.list.listType,
+				keepUnordered: item.list.keepUnordered,
+				uris: []
+			};
 			group.uris.push(importListItemUri(did, item));
 			additions.set(uri, group);
 			create(LIST_ITEM_COLLECTION, rkey, buildImportListEntry(item, did, meta));
@@ -291,11 +303,11 @@ export async function writeImportBatch(
 
 	// Append only entries actually written in this batch. Never replace a
 	// person's order, remove existing entries or leave dangling future URIs.
-	for (const [uri, { listType, uris }] of additions) {
+	for (const [uri, { listType, keepUnordered, uris }] of additions) {
 		const { rkey } = parseCanonicalResourceUri(uri);
 		const fresh = lists.get(rkey);
 		if (fresh) {
-			fresh.itemOrder = uris;
+			if (!keepUnordered) fresh.itemOrder = uris;
 			continue;
 		}
 		const value = await getOwnRecord(client, did, LIST_COLLECTION, rkey);
@@ -305,7 +317,12 @@ export async function writeImportBatch(
 			(value.listType || 'default') !== (listType || 'default')
 		)
 			throw libraryChanged();
-		if (value.ordered !== true && !Array.isArray(value.itemOrder)) continue;
+		if (
+			keepUnordered ||
+			value.ordered === false ||
+			(value.ordered !== true && !Array.isArray(value.itemOrder))
+		)
+			continue;
 		if (value.itemOrder !== undefined && !Array.isArray(value.itemOrder)) throw libraryChanged();
 		const order = Array.isArray(value.itemOrder) ? value.itemOrder : [];
 		const itemOrder = [...order, ...uris.filter((uri) => !order.includes(uri))];

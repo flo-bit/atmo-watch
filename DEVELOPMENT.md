@@ -364,7 +364,7 @@ Signed-in viewers do not see titles from their watched lists or titles they have
 
 This is a one-way import, not a sync. A fresh preview reads reviews, lists and items from the signed-in account’s PDS. Existing entries keep their edits. Repeat watches count separately, with same-day repeats distinguished by export order. A new import can restore deleted entries; changing a match can add a different title without removing the old one.
 
-Each batch uses deterministic entry keys and `applyWrites.swapCommit` against the preview revision or the last successful batch. Ordered lists append new items in the same commit. A 429 waits and retries. After interruptions or other repository changes, preview the file again and confirm the missing entries. No import history, migration or saved job is needed.
+Each batch uses deterministic entry keys and `applyWrites.swapCommit` against the preview revision or the last successful batch. Ordered lists append new items in the same commit. Lists with films but no order stay unordered. A missing named list can be recreated at its original key to reconnect surviving items, but a deleted watched list may leave detached items that cannot be reconnected automatically. A 429 waits and retries. After interruptions or other repository changes, preview the file again and confirm the missing entries. No import history, migration or saved job is needed.
 
 Records are built with the same helpers as the log dialog (`src/lib/server/log-records.ts`). Rating 0 means "no rating": rating summaries, top rated and the profile count only 1–10, and a person's rating for a title is their latest rated entry (`src/lib/server/contrail/ratings.ts`).
 

@@ -63,6 +63,29 @@ it('stops after unmount during a rate limit without saving the job', async () =>
 	expect(localStorage.getItem(`atmo-watch:letterboxd-import:${data.did}`)).toBeNull();
 });
 
+it('removes only the obsolete importer checkpoint, not drafts or choices', async () => {
+	const old = 'atmo-watch:letterboxd-import';
+	const keep = [
+		'atmo-watch:review-draft',
+		`atmo-watch:letterboxd-matches-v2:${data.did}`,
+		'atmo-watch:letterboxd-skipped'
+	];
+	localStorage.setItem(old, JSON.stringify({ items: [{ text: 'review' }] }));
+	for (const key of keep) localStorage.setItem(key, '[]');
+	render(ImportPage, { data });
+	await vi.waitFor(() => expect(localStorage.getItem(old)).toBeNull());
+	for (const key of keep) expect(localStorage.getItem(key)).toBe('[]');
+});
+
+it('waits and retries a rate-limited preview without writing', async () => {
+	mocks.state.mockResolvedValueOnce({ retryAfter: 0.1 });
+	render(ImportPage, { data });
+	await pickFixture();
+	await expect.element(page.getByRole('button', { name: 'Import 18 entries' })).toBeVisible();
+	expect(mocks.state).toHaveBeenCalledTimes(2);
+	expect(mocks.batch).not.toHaveBeenCalled();
+});
+
 it('asks signed-out visitors to log in', async () => {
 	render(ImportPage, { data: { did: null, avatarUrl: undefined } });
 	await expect.element(page.getByRole('button', { name: 'Log in' })).toBeVisible();

@@ -132,6 +132,8 @@ export function existingStateFrom(
 		if (id !== undefined && typeof value.createdAt === 'string')
 			state.reviews.push(reviewKey(id, value.createdAt));
 	}
+	const parents = new Set(records.lists.map(({ uri }) => uri));
+	const missingParents = new Set<string>();
 	for (const record of items) {
 		const value = record.value as FilmValue & {
 			listUri?: unknown;
@@ -139,6 +141,11 @@ export function existingStateFrom(
 			completedAt?: unknown;
 		};
 		if (typeof value.listUri !== 'string') continue;
+		if (!parents.has(value.listUri) && isCanonicalResourceUri(value.listUri)) {
+			const { repo, collection, rkey } = parseCanonicalResourceUri(value.listUri);
+			if (collection === LIST_COLLECTION && record.uri.startsWith(`at://${repo}/`))
+				missingParents.add(rkey);
+		}
 		const listed = named.get(value.listUri);
 		const id = filmId(value);
 		if (listed && id === undefined) {
@@ -163,5 +170,6 @@ export function existingStateFrom(
 		if (listed && !listed.items[id]) listed.items[id] = record.uri;
 	}
 	state.lists = [...named.values()];
+	state.missingParents = [...missingParents];
 	return state;
 }

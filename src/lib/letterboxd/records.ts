@@ -101,7 +101,7 @@ export function buildImportList(item: ImportListRecord) {
 		...(item.list.listType ? { listType: item.list.listType } : {}),
 		createdAt: watchedAt(item.list.date),
 		tags: item.tags.map((tag) => truncateBytes(tag, 50)).filter(Boolean),
-		ordered: true,
+		ordered: !item.list.keepUnordered,
 		itemOrder: [] as string[]
 	};
 }

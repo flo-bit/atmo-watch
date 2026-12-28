@@ -74,6 +74,8 @@ export type ImportListRef = {
 	/** Only the favourites list has a type; imported lists have none. */
 	listType?: typeof FAVORITES_LIST.listType;
 	uri?: string;
+	/** Existing items have no order. Do not put new ones ahead of them. */
+	keepUnordered?: true;
 };
 
 /** Creates a list. Its entries follow in export order. */
@@ -125,6 +127,8 @@ export type ExistingState = {
 	lists?: ExistingList[];
 	/** Record keys of the person's reviews, lists and list items now. */
 	rkeys?: string[];
+	/** Missing list keys still referenced by this account's list items. */
+	missingParents?: string[];
 };
 
 export type PreviewFilm = MediaRef & { title: string; posterUrl?: string };
@@ -287,6 +291,7 @@ export function planImport(
 	// Match exact keys first, even if the person later edited the date or title.
 	// Other existing reviews cover one watch each, not every watch that day.
 	const occurrences = new Map<string, number>();
+	const loggedMedia = new Set<string>();
 	type Watch = {
 		item: ImportReview | ImportListItem;
 		key: string;
@@ -294,7 +299,12 @@ export function planImport(
 	};
 	const candidates: Watch[] = [];
 	function addWatch(item: Watch['item'], counted: Watch['counted']) {
-		const key = reviewKey(mediaId(item), item.date);
+		// A second export title can match the same movie. Only diary rows
+		// represent repeat watches; ratings and watched.csv are fallbacks.
+		const id = mediaId(item);
+		if (counted === 'ratings' && loggedMedia.has(id)) return;
+		loggedMedia.add(id);
+		const key = reviewKey(id, item.date);
 		const slot = `${item.kind}|${key}`;
 		const occurrence = occurrences.get(slot) ?? 0;
 		occurrences.set(slot, occurrence + 1);
@@ -389,7 +399,7 @@ export function planImport(
 		const key = filmKey(entry);
 		if (logged.has(key) || rated.has(key)) continue;
 		const match = resolve(entry);
-		if (!match) continue;
+		if (!match || loggedMedia.has(mediaId(match))) continue;
 		addListItem({ kind: 'watched', ...mediaOf(match), date: entry.date });
 	}
 
@@ -412,6 +422,8 @@ export function planImport(
 		meta: { description: string; tags: string[] }
 	) {
 		const list = current ? { ...ref, uri: current.uri } : ref;
+		if (current && !current.itemOrder?.length && Object.keys(current.items).length)
+			list.keepUnordered = true;
 		const entries: ImportListEntry[] = [];
 		const ids = new Set<string>();
 		if (!current && present.has(importRkey({ kind: 'list', list }))) return entries;
@@ -431,7 +443,7 @@ export function planImport(
 			if (current?.items[id] || present.has(importRkey(entry))) counts.existing++;
 			else entries.push(entry);
 		}
-		if (entries.length) {
+		if (entries.length || (!current && list.keepUnordered && ids.size)) {
 			if (!current) items.push({ kind: 'list', list, ...meta });
 			items.push(...entries);
 		}
@@ -469,6 +481,7 @@ export function planImport(
 	}
 
 	const lists: ListSummary[] = [];
+	const missingParents = new Set(existing.missingParents);
 	// Lists an earlier import made are theirs first, so a list renamed to
 	// another one's name isn't taken for that one too.
 	const claimedLists = new Set<string>();
@@ -486,22 +499,31 @@ export function planImport(
 		const name = truncateBytes(list.name.trim(), LIST_NAME_BYTES);
 		// The list an earlier import made (even if renamed since), else one with the same name.
 		const madeRkey = importRkey({ kind: 'list', list: { name, date: list.date } });
-		const current =
-			madeBy.get(madeRkey) ??
-			existing.lists?.find(
-				(candidate) =>
-					!claimedLists.has(candidate.uri) &&
-					isPlainList(candidate) &&
-					!candidate.otherMedia &&
-					normalizeName(candidate.name) === normalizeName(name)
-			);
+		// Recreate the parent at its original key so surviving items reconnect.
+		const restore = missingParents.has(madeRkey);
+		const current = restore
+			? undefined
+			: (madeBy.get(madeRkey) ??
+				existing.lists?.find(
+					(candidate) =>
+						!claimedLists.has(candidate.uri) &&
+						isPlainList(candidate) &&
+						!candidate.otherMedia &&
+						normalizeName(candidate.name) === normalizeName(name)
+				));
 		if (current) claimedLists.add(current.uri);
 		const films = list.films.slice(0, MAX_LIST_ITEMS);
-		const entries = addList({ name, date: list.date }, films, current, {
-			description: truncateBytes(list.description, LIST_DESCRIPTION_BYTES),
-			tags: list.tags
-		});
-		if (entries.length) {
+		const before = items.length;
+		const entries = addList(
+			{ name, date: list.date, ...(restore ? { keepUnordered: true } : {}) },
+			films,
+			current,
+			{
+				description: truncateBytes(list.description, LIST_DESCRIPTION_BYTES),
+				tags: list.tags
+			}
+		);
+		if (items.length > before) {
 			lists.push({
 				name,
 				added: entries.length,

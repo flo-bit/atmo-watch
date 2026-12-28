@@ -42,7 +42,8 @@ const listRefSchema = v.object({
 	name: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(100)),
 	date: dateSchema,
 	listType: v.optional(v.literal('favorites')),
-	uri: v.optional(v.pipe(v.string(), v.maxLength(500)))
+	uri: v.optional(v.pipe(v.string(), v.maxLength(500))),
+	keepUnordered: v.optional(v.literal(true))
 });
 
 const itemSchema = v.variant('kind', [
@@ -88,6 +89,8 @@ export const loadImportState = command(v.object({ expectedDid }), async ({ expec
 	try {
 		return await loadExistingState(client, did);
 	} catch (cause) {
+		if (cause instanceof RateLimitedOr && cause.retryAfter !== undefined)
+			return { retryAfter: cause.retryAfter };
 		if (cause instanceof ImportError) error(cause.status, cause.message);
 		throw cause;
 	}

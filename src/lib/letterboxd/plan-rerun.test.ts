@@ -53,6 +53,26 @@ describe('repeat imports', () => {
 		]);
 	});
 
+	it.each([date, '2024-01-03'])('skips a watched alias of a diary match on %s', (day) => {
+		const alias = { name: 'Alias', year: 2015, date: day };
+		const plan = planImport(
+			{ ...data, logs: [{ ...log, rating: null, review: '' }], ratings: [], watched: [alias] },
+			{ ...matches, [filmKey(alias)]: match }
+		);
+		expect(plan.items).toMatchObject([{ kind: 'watched', diary: true }]);
+	});
+
+	it.each([date, '2024-01-03'])('deduplicates a non-diary rating alias dated %s', (day) => {
+		const rating = { ...film, date, rating: 4 };
+		const alias = { ...rating, name: 'Alias', date: day };
+		const plan = planImport(
+			{ ...data, logs: [], ratings: [rating, alias] },
+			{ ...matches, [filmKey(alias)]: match }
+		);
+		expect(plan.items).toMatchObject([{ kind: 'review', rating: 8 }]);
+		expect(plan.counts.ratings).toBe(1);
+	});
+
 	it('one existing manual review covers only one watch', () => {
 		const plan = planImport(data, matches, existing);
 		expect(plan.counts).toMatchObject({ diary: 2, existing: 1 });

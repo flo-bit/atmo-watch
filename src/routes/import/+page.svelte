@@ -46,7 +46,7 @@
 	type Step =
 		| { name: 'pick' }
 		| { name: 'reading' }
-		| { name: 'matching'; done: number; total: number }
+		| { name: 'matching'; done: number; total: number; waitUntil?: number }
 		| { name: 'review' }
 		| { name: 'importing'; done: number; total: number; current: string; waitUntil?: number }
 		| { name: 'finished'; totals: Totals };
@@ -127,6 +127,13 @@
 
 	onMount(() => {
 		mounted = true;
+		// The obsolete generated checkpoint could include full review text.
+		// Leave manual choices, skips and unrelated browser state alone.
+		try {
+			localStorage.removeItem('atmo-watch:letterboxd-import');
+		} catch {
+			// Storage may be disabled.
+		}
 		skipped = readJson<string[]>(SKIP_KEY) ?? [];
 		const timer = setInterval(() => (now = Date.now()), 1000);
 		return () => {
@@ -200,7 +207,15 @@
 			);
 
 			if (!active()) return;
-			const existing = await loadImportState({ expectedDid });
+			let existing = await loadImportState({ expectedDid });
+			while ('retryAfter' in existing) {
+				if (!active()) return;
+				const delay = existing.retryAfter * 1000;
+				step = { name: 'matching', done, total: films.length, waitUntil: Date.now() + delay };
+				await sleep(delay);
+				if (!active()) return;
+				existing = await loadImportState({ expectedDid });
+			}
 			if (!active()) return;
 			picked = hand;
 			fixing = null;
@@ -438,7 +453,11 @@
 				Finding your films… {number(step.done)} of {number(step.total)}
 			</p>
 			{@render bar(step.done, step.total)}
-			<p class="mt-3 text-sm text-base-400">Big exports take a few minutes.</p>
+			<p class="mt-3 text-sm text-base-400">
+				{#if step.waitUntil && step.waitUntil > now}
+					Your server asked to slow down. Continuing in {Math.ceil((step.waitUntil - now) / 1000)}s.
+				{:else}Big exports take a few minutes.{/if}
+			</p>
 		{:else if step.name === 'review' && plan}
 			{@const { counts, previews, favorites, lists, items, unresolvedFavorites } = plan}
 			{@const rows = [
@@ -501,9 +520,11 @@
 							<p class="min-w-0">
 								<span class="font-medium break-words text-base-100">{list.name}</span>
 								<span class="text-sm text-base-400">
-									{list.existing
-										? `+${plural(list.added, 'film')} to your list`
-										: `list, ${plural(list.added, 'film')}`}
+									{list.added === 0
+										? 'restore list'
+										: list.existing
+											? `+${plural(list.added, 'film')} to your list`
+											: `list, ${plural(list.added, 'film')}`}
 								</span>
 								{#if list.capped}
 									<span class="block text-sm text-base-400">
@@ -612,8 +633,9 @@
 
 			<div class="mt-8 flex flex-wrap gap-3">
 				{#if items.length > 0}
+					{@const entries = items.filter((item) => item.kind !== 'list').length}
 					<Button onclick={() => start(plan)}>
-						Import {plural(items.filter((item) => item.kind !== 'list').length, 'entry', 'entries')}
+						Import {entries ? plural(entries, 'entry', 'entries') : plural(items.length, 'list')}
 					</Button>
 				{/if}
 				<Button variant="ghost" onclick={cancel}>Cancel</Button>
@@ -634,7 +656,9 @@
 			</p>
 		{:else if step.name === 'finished'}
 			<p class="mt-6 text-base-200">
-				Done. {plural(step.totals.written, 'entry', 'entries')} imported.
+				Done. {step.totals.lists && !step.totals.written && !step.totals.failed
+					? plural(step.totals.lists, 'list')
+					: plural(step.totals.written, 'entry', 'entries')} imported.
 			</p>
 			{#if step.totals.failed}
 				<p class="mt-2 text-sm text-base-400">
