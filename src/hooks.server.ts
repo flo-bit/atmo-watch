@@ -6,6 +6,11 @@ import { atproto } from '$lib/atproto';
 import { recordTiming, serverTimingHeader } from '$lib/server/timing';
 
 export const handle: Handle = async ({ event, resolve }) => {
+	// Watch signs in only through oauthLogin, which selects ordinary scopes server-side.
+	// The SDK's generic login endpoint otherwise defaults to the full metadata scope.
+	if (event.url?.pathname === '/oauth/login' && event.request.method === 'POST') {
+		return new Response(null, { status: 404 });
+	}
 	const start = performance.now();
 	let response = await atproto.handle({
 		event,

@@ -194,6 +194,17 @@ it('reveals only the matching viewer’s exact grant, with no lookup for anonymo
 	expect(handler).not.toHaveBeenCalled();
 });
 
+it('does not expose the generic OAuth login that defaults to the metadata maximum', async () => {
+	const url = new URL('/oauth/login', env.ORIGIN);
+	const resolve = vi.fn();
+	const response = await handle({
+		event: { url, request: new Request(url, { method: 'POST' }), locals: {} },
+		resolve
+	} as never);
+	expect(response.status).toBe(404);
+	expect(resolve).not.toHaveBeenCalled();
+});
+
 it.each([true, false])(
 	'keeps signed-in HTML and __data.json private (navigation: %s)',
 	async (isDataRequest) => {
