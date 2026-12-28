@@ -1,0 +1,19 @@
+{
+	"name": "@atmo-dev/reporting",
+	"private": true,
+	"version": "0.0.0",
+	"type": "module",
+	"exports": {
+		".": "./src/index.ts",
+		"./server": "./src/server.ts",
+		"./client": "./src/client.ts"
+	},
+	"dependencies": {
+		"@atcute/cbor": "^2.3.8",
+		"@atcute/cid": "^2.5.0",
+		"@atcute/lexicons": "^3.0.0"
+	},
+	"peerDependencies": {
+		"@svelte-atproto/oauth": "^0.12.0"
+	}
+}

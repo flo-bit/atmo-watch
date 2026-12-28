@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Signs the benchmark viewer in on the LOCAL dev server, without a real PDS:
- * stores a fake OAuth session in the local `OAUTH_SESSIONS` KV, writes the
+ * stores a fake OAuth session in the local `OAUTH_DB` D1, writes the
  * cookie for `navigation.ts --cookie` to `.wrangler/bench-cookie.txt`, and
  * serves the viewer's follows from a mock PDS until stopped. The mock answers like a distant PDS: `--latency`
  * per request, and a DPoP nonce to fetch first.
@@ -13,6 +13,8 @@
  */
 import { writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { registerHooks } from 'node:module';
+import type { StoredSession } from '@atcute/oauth-node-client';
 import { parseArgs } from 'node:util';
 import { getPlatformProxy } from 'wrangler';
 import { VIEWER, viewerFollows } from './accounts.ts';
@@ -34,7 +36,10 @@ const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256
 	'verify'
 ]);
 const { kty, crv, x, y, d } = await crypto.subtle.exportKey('jwk', pair.privateKey);
+const sessionId = crypto.randomUUID();
 const session = {
+	svelteAtprotoSessionId: sessionId,
+	svelteAtproto: { version: 1, requestedScope: SCOPE.split(' ') },
 	dpopKey: { kty, crv, x, y, d, alg: 'ES256' },
 	authMethod: { method: 'none' },
 	tokenSet: {
@@ -49,11 +54,30 @@ const session = {
 	}
 };
 
-const { env, dispose } = await getPlatformProxy<{ OAUTH_SESSIONS: KVNamespace }>({
+// Node has no SvelteKit request. Stub only the adapter's virtual imports while loading
+// it, then use the SDK with the local binding directly, never raw session table writes.
+const hooks = registerHooks({
+	resolve(specifier, context, next) {
+		if (specifier === '$app/env' || specifier === '$app/server') {
+			return {
+				shortCircuit: true,
+				url: 'data:text/javascript,export const dev=true,building=false,getRequestEvent=()=>undefined'
+			};
+		}
+		return next(specifier, context);
+	}
+});
+const { cloudflareD1Sessions, d1SessionSchema } =
+	await import('@svelte-atproto/oauth/server/stores/cloudflare').finally(() => hooks.deregister());
+const { env, dispose } = await getPlatformProxy<{ OAUTH_DB: D1Database }>({
 	remoteBindings: false
 } as Parameters<typeof getPlatformProxy>[0]);
-await env.OAUTH_SESSIONS.put(VIEWER, JSON.stringify(session));
-await dispose();
+try {
+	await env.OAUTH_DB.prepare(d1SessionSchema()).run();
+	await cloudflareD1Sessions(env.OAUTH_DB).set(VIEWER, session as StoredSession);
+} finally {
+	await dispose();
+}
 
 const hmac = await crypto.subtle.importKey(
 	'raw',
@@ -67,7 +91,13 @@ async function signed(value: string) {
 	return encodeURIComponent(`${value}.${Buffer.from(signature).toString('base64url')}`);
 }
 const COOKIE_FILE = '.wrangler/bench-cookie.txt';
-writeFileSync(COOKIE_FILE, `did=${await signed(VIEWER)}; scope=${await signed(SCOPE)}`);
+const identity = JSON.stringify({
+	version: 1,
+	did: VIEWER,
+	sessionId,
+	expiresAt: Date.now() + 3_600_000
+});
+writeFileSync(COOKIE_FILE, `did=${await signed(identity)}`);
 console.error(`Signed in as ${VIEWER}; cookie in ${COOKIE_FILE}`);
 
 const follows = viewerFollows();

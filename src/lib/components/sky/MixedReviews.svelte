@@ -2,7 +2,7 @@
 	import { onMount, type Snippet } from 'svelte';
 	import FriendsRow from '../home/FriendsRow.svelte';
 	import { Button } from '@atmo-dev/kit';
-	import { ReviewCard } from '@atmo-dev/kit/watch';
+	import ReviewCard from '$lib/components/ReviewCard.svelte';
 	import type { ReviewCardModel } from '@atmo-dev/kit/watch-data';
 	import { loginDialog } from '$lib/login.svelte';
 	import { links, likes } from '$lib/watch-cards';

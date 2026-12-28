@@ -2,7 +2,7 @@
  * Anonymous catalog pages on realistic synthetic TMDB payloads, offline.
  *
  * Always: the page data and server-rendered HTML must stay byte-identical
- * (hashes below were recorded on 8e0fa13, before any cost work).
+ * across cache states and match the reviewed baselines below.
  * With CATALOG_BENCH=1: also prints warmed timings and payload sizes.
  *
  *   CATALOG_BENCH=1 corepack pnpm vitest run --project server src/lib/catalog-cost.server.test.ts
@@ -147,16 +147,16 @@ const html: Partial<Record<PageName, (data: Record<string, unknown>) => Promise<
 	cast: castHtml
 };
 
-// Recorded on 8e0fa13 (CATALOG_RECORD=1 prints them): page data as Kit serializes
-// it, and the rendered HTML. Only the cast data changed since, on purpose: the same
-// credits in the same order without their ranking inputs (8e0fa13: fde5d5ee0392ed61).
+// CATALOG_RECORD=1 prints these. Kit-serialized data from 8e0fa13 except cast:
+// same ordered credits without ranking inputs (formerly fde5d5ee0392ed61).
+// Kit 0.56 changed only Avatar span classes in the four HTML fixtures.
 const EXPECTED: Record<PageName, { data: string; html?: string }> = {
-	'movie (popular)': { data: '34b38db7636aeed7', html: '987ec0f571abdc51' },
-	'movie (modest)': { data: 'abe0f37bbea8f976', html: 'a6da1673ce3ed8e6' },
-	tv: { data: '7f373f7ea7f2d50b', html: '915ec2abbbdde21a' },
+	'movie (popular)': { data: '34b38db7636aeed7', html: '0f1464e5b8ed520d' },
+	'movie (modest)': { data: 'abe0f37bbea8f976', html: 'f0123bf598869328' },
+	tv: { data: '7f373f7ea7f2d50b', html: '38a51e241e3d5fd5' },
 	'tv videos': { data: '89c1ec06666acc59' },
 	'tv season': { data: 'c80b0c502fb5d8ff' },
-	cast: { data: 'fa409e22b946ff83', html: '844adff6c0774d93' },
+	cast: { data: 'fa409e22b946ff83', html: 'c43ebc576eb3397b' },
 	'record metadata': { data: 'd407ceafc28819b7' },
 	mix: { data: 'b887a9687cd3694b' },
 	'artwork editor': { data: '53a1512bb6876d47' }

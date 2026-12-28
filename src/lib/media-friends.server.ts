@@ -60,7 +60,7 @@ async function getMediaFriendReviews(actors: Did[], media: Media, viewer: Did) {
 	if (!response.ok) throw new Error(`Could not load friends' reviews (${response.status})`);
 
 	const profiles = response.data.profiles ?? [];
-	const reviews = response.data.records.flatMap((record): ReviewCardModel[] => {
+	const reviews = response.data.records.flatMap((record) => {
 		const author = getReviewAuthor(record.did, profiles);
 		const review = reviewFromRecord(record, author);
 		if (
@@ -70,7 +70,7 @@ async function getMediaFriendReviews(actors: Did[], media: Media, viewer: Did) {
 		) {
 			return [];
 		}
-		return [{ ...review, viewerLikeUri: null }];
+		return [{ ...review, cid: record.cid, viewerLikeUri: null }];
 	});
 	return withViewerLikes(reviews, viewer);
 }

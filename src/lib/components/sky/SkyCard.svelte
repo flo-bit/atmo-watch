@@ -2,7 +2,9 @@
 	import { Avatar, Icon, PostContent } from '@atmo-dev/kit';
 	import { socialClientInfo, socialPostUrl } from '@atmo-dev/kit/social';
 	import { preferredClient } from '$lib/atproto/preferred-client.svelte';
-	import { PosterPlaceholder, ReviewCard } from '@atmo-dev/kit/watch';
+	import { PosterPlaceholder } from '@atmo-dev/kit/watch';
+	import ReviewCard from '$lib/components/ReviewCard.svelte';
+	import ReportMenu from '$lib/reporting/ReportMenu.svelte';
 	import { posterUrl, watchLinks, type ReviewCardModel } from '@atmo-dev/kit/watch-data';
 	import { ExternalLink, Heart, MessageCircle } from '@sketchyicons/svelte';
 	import { resolve } from '$app/paths';
@@ -244,6 +246,7 @@
 						>{formatRelativeDateTime(review.createdAt)}</time
 					>
 					{#if review.critic && !profile}<span class="text-accent-300">Critic</span>{/if}
+					<ReportMenu content={post} />
 				</div>
 			</header>
 			<SpoilerCover {hidden} reveal={() => (revealed = identity)}>

@@ -46,8 +46,8 @@ const mf = new Miniflare(
 		compatibilityFlags: ['nodejs_compat'],
 		cf: false,
 		host: '127.0.0.1',
-		d1Databases: ['DB'],
-		kvNamespaces: ['MEDIA_CACHE', 'OAUTH_SESSIONS', 'OAUTH_STATES'],
+		d1Databases: ['DB', 'OAUTH_DB'],
+		kvNamespaces: ['MEDIA_CACHE', 'OAUTH_STATES'],
 		bindings: {
 			TMDB_ACCESS_TOKEN: 'fixture',
 			OMDB_API_KEY: 'fixture',

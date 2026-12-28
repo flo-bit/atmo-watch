@@ -3,7 +3,7 @@
 	import { Button } from '@atmo-dev/kit';
 	import MixedReviews from '$lib/components/sky/MixedReviews.svelte';
 	import Container from '$lib/components/Container.svelte';
-	import { ReviewCard } from '@atmo-dev/kit/watch';
+	import ReviewCard from '$lib/components/ReviewCard.svelte';
 	import { links, likes } from '$lib/watch-cards';
 	import PosterActions from '$lib/components/PosterActions.svelte';
 	import { loginDialog } from '$lib/login.svelte';

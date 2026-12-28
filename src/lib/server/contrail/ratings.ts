@@ -1,4 +1,4 @@
-import { getDialect, recordsTableName, type Database } from '@atmo-dev/contrail';
+import { getDialect, recordsTableName, visibleRecordSql, type Database } from '@atmo-dev/contrail';
 
 /**
  * A person may log the same title several times (rewatches). Their current
@@ -57,7 +57,7 @@ export async function ratingSummaryResponse(db: Database, params: URLSearchParam
 			          ROW_NUMBER() OVER (PARTITION BY r.did ORDER BY ${latestFirst(createdAt)}) AS rank
 			     FROM ${recordsTableName('review')} r
 			    WHERE r.cid IS NOT NULL
-			      AND r.record IS NOT NULL
+			      AND r.record IS NOT NULL AND ${visibleRecordSql('r')}
 			      AND ${recordTmdbId} = ?
 			      AND ${workType} = ?
 			      AND ${ratedCondition(rating)}
@@ -130,7 +130,7 @@ export async function topRatedResponse(db: Database, now = Date.now()) {
 			          ) AS rank
 			     FROM ${recordsTableName('review')} r
 			    WHERE r.cid IS NOT NULL
-			      AND r.record IS NOT NULL
+			      AND r.record IS NOT NULL AND ${visibleRecordSql('r')}
 			      AND r.time_us >= ?
 			      AND ${workType} IN ${MEDIA_TYPES}
 			      AND TYPEOF(${tmdbId}) IN ('text', 'integer')

@@ -15,6 +15,7 @@ import type { ActorIdentifier, ResourceUri } from '@atcute/lexicons';
 
 type ListItemRecord = Pick<ListItemRecords.Record, 'uri' | 'did' | 'value'>;
 type ListRecord = Pick<ListRecords.Record, 'uri' | 'did' | 'rkey' | 'value'> & {
+	cid?: string;
 	items?: ListItemRecord[];
 	itemsCount?: number;
 };
@@ -64,7 +65,7 @@ function buildList(
 	records: ListItemRecord[],
 	author: WatchActor,
 	itemCount = records.length
-): { list: MediaListModel; items: MediaSummary[] } {
+): { list: MediaListModel & { cid?: string }; items: MediaSummary[] } {
 	const items = orderListItems(records, record.value.itemOrder).flatMap((item) => {
 		const media = listItemToMedia(item);
 		return media ? [media] : [];
@@ -73,6 +74,7 @@ function buildList(
 	return {
 		list: {
 			uri: record.uri,
+			cid: record.cid,
 			rkey: record.rkey,
 			author,
 			name: record.value.name,

@@ -1,4 +1,3 @@
-export * as AppBskyActorProfile from "./types/app/bsky/actor/profile.js";
 export * as ComAtprotoLabelDefs from "./types/com/atproto/label/defs.js";
 export * as ComAtprotoRepoStrongRef from "./types/com/atproto/repo/strongRef.js";
 export * as SocialPopfeedActorProfile from "./types/social/popfeed/actor/profile.js";
@@ -8,6 +7,7 @@ export * as SocialPopfeedFeedList from "./types/social/popfeed/feed/list.js";
 export * as SocialPopfeedFeedListItem from "./types/social/popfeed/feed/listItem.js";
 export * as SocialPopfeedFeedReview from "./types/social/popfeed/feed/review.js";
 export * as SocialPopfeedRichtextFacet from "./types/social/popfeed/richtext/facet.js";
+export * as ToolsAtmoModerationAction from "./types/tools/atmo/moderation/action.js";
 export * as WatchAtmoAlphaVideo from "./types/watch/atmo/alpha/video.js";
 export * as WatchAtmoCommentGetRecord from "./types/watch/atmo/comment/getRecord.js";
 export * as WatchAtmoCommentListRecords from "./types/watch/atmo/comment/listRecords.js";
