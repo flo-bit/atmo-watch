@@ -178,10 +178,7 @@ function fakePds(options: {
 	changeBefore?: { attempt: number; rkey: string; value: Record<string, unknown> };
 }) {
 	const lists = new Map(
-		Object.entries(options.lists).map(([rkey, value], index) => [
-			rkey,
-			{ value, cid: `cid-${index}-0` }
-		])
+		Object.entries(options.lists).map(([rkey, value]) => [rkey, { value, cid: revision }])
 	);
 	const items = options.items ?? new Set<string>();
 	const puts: { rkey: string; swapRecord?: string; record: Record<string, unknown> }[] = [];
@@ -222,7 +219,7 @@ function fakePds(options: {
 			putAttempts++;
 			const change = options.changeBefore;
 			if (change && change.attempt === putAttempts) {
-				lists.set(change.rkey, { value: change.value, cid: `cid-changed-${putAttempts}` });
+				lists.set(change.rkey, { value: change.value, cid: next });
 			}
 			const put = input as (typeof puts)[number];
 			puts.push(put);
@@ -230,7 +227,7 @@ function fakePds(options: {
 			if (put.swapRecord !== list.cid) {
 				return { ok: false, status: 400, data: { error: 'InvalidSwap' } };
 			}
-			lists.set(put.rkey, { value: put.record, cid: `cid-put-${putAttempts}` });
+			lists.set(put.rkey, { value: put.record, cid: head });
 			return { ok: true, data: {} };
 		})
 	};
@@ -510,7 +507,7 @@ describe('writeImportBatch', () => {
 			{ kind: 'listItem', list, tmdbId: 129, title: 'Spirited Away', date: list.date, note: '' }
 		]);
 		expect(puts).toHaveLength(1);
-		expect(puts[0]).toMatchObject({ rkey: '3kcomfort', swapRecord: 'cid-0-0' });
+		expect(puts[0]).toMatchObject({ rkey: '3kcomfort', swapRecord: revision });
 		expect(lists.get('3kcomfort')!.value).toEqual({
 			$type: 'social.popfeed.feed.list',
 			name: 'Comfort films',
@@ -523,6 +520,23 @@ describe('writeImportBatch', () => {
 			]
 		});
 	});
+
+	it.each(['missing revision', 'changed type'])(
+		'refuses stale order writes: %s',
+		async (scenario) => {
+			const list = { name: 'Comfort films', date: '2024-07-01', uri: listUri };
+			const { client, lists, puts } = fakePds({ lists: { '3kwatched': { name: list.name } } });
+			const row = lists.get('3kwatched')!;
+			if (scenario === 'missing revision') row.cid = '';
+			else row.value.listType = 'watched';
+			await expect(
+				writeImportBatch(client, did, [
+					{ kind: 'list', list, description: '', tags: [], itemOrder: [129] }
+				])
+			).rejects.toMatchObject({ status: 409 });
+			expect(puts).toEqual([]);
+		}
+	);
 
 	it('reads the list again when it changed while saving', async () => {
 		const uri = `at://${did}/social.popfeed.feed.list/3kcomfort`;
@@ -539,7 +553,7 @@ describe('writeImportBatch', () => {
 			{ kind: 'list', list, description: '', tags: [], itemOrder: ['at://other/x/a', 129] },
 			{ kind: 'listItem', list, tmdbId: 129, title: 'Spirited Away', date: list.date, note: '' }
 		]);
-		expect(puts.map((put) => put.swapRecord)).toEqual(['cid-0-0', 'cid-changed-1']);
+		expect(puts.map((put) => put.swapRecord)).toEqual([revision, next]);
 		expect(lists.get('3kcomfort')!.value.itemOrder).toEqual([
 			'at://other/x/b',
 			'at://other/x/a',

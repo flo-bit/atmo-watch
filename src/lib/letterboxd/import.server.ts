@@ -340,6 +340,14 @@ async function updateListOrder(client: Client, did: Did, item: ImportListRecord)
 
 	for (let attempt = 0; attempt < MAX_SWAP_ATTEMPTS; attempt++) {
 		const { cid, value } = await loadListRecord(client, did, rkey);
+		// Order updates can run in a later batch without the item parent checks.
+		// A missing swapRecord would turn putRecord into an unconditional write.
+		if (
+			!isCid(cid) ||
+			value.$type !== LIST_COLLECTION ||
+			(value.listType || 'default') !== (item.list.listType || 'default')
+		)
+			throw new ImportError('The destination list changed', 409);
 		const current = Array.isArray(value.itemOrder)
 			? value.itemOrder.filter((entry): entry is string => typeof entry === 'string')
 			: [];

@@ -95,6 +95,19 @@ describe('receipt recovery', () => {
 		expect(repo.post).toHaveBeenCalledTimes(1);
 	});
 
+	it('does not replay a lost response even when the record is absent and the repo advances', async () => {
+		const { repo, run, client, ledger } = setup();
+		repo.post.mockImplementationOnce(() => {
+			throw new Error('lost response');
+		});
+		await expect(run()).rejects.toThrow('lost response');
+		repo.seed('other', {});
+		await expect(run()).rejects.toMatchObject({ status: 409 });
+		expect(await run({ ...review, tmdbId: 7 })).toMatchObject({ skipped: 1 });
+		expect((await loadExistingState(client, did, ledger)).pendingSources).toEqual([review.source]);
+		expect(repo.post).toHaveBeenCalledOnce();
+	});
+
 	it('keeps a removed source suppressed on a stale rematch even with a new key', async () => {
 		const { repo, run, client, ledger } = setup();
 		await run();
