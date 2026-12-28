@@ -15,6 +15,8 @@ const expectedDid = v.pipe(v.string(), v.maxLength(2048));
 
 function requireSession(destination: string) {
 	const { locals, platform } = getRequestEvent();
+	if (platform?.env.LETTERBOXD_IMPORTS_ENABLED !== 'true')
+		error(503, 'Letterboxd imports are paused. Try again later.');
 	if (!locals.client || !locals.did) error(401, 'Log in to import');
 	if (locals.did !== destination) error(409, 'Sign back in to the original account to import.');
 	const db = platform?.env.DB;

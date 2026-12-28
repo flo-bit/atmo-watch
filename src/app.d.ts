@@ -18,6 +18,7 @@ declare global {
 			env: {
 				DB: D1Database;
 				OAUTH_DB: D1Database;
+				LETTERBOXD_IMPORTS_ENABLED?: string;
 				ASSETS?: Fetcher;
 				OG_IMAGES?: R2Bucket;
 				OG_DAILY_GENERATION_LIMIT?: string;
