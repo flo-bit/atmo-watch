@@ -1,5 +1,10 @@
 import type { CanonicalResourceUri } from '@atcute/lexicons';
-import { buildListItemRecord, buildReviewRecord, type LogMetadata } from '$lib/server/log-records';
+import {
+	buildListItemRecord,
+	buildReviewRecord,
+	watchedItemDates,
+	type LogMetadata
+} from '$lib/server/log-records';
 import { LIST_COLLECTION, LIST_ITEM_COLLECTION } from '$lib/server/log-records';
 import type {
 	ImportListEntry,
@@ -55,8 +60,9 @@ export function buildImportListItem(
 		listType: list.listType,
 		media: media(item),
 		metadata,
-		addedAt: at,
-		...(item.kind === 'watched' ? { completedAt: at } : {})
+		...(item.kind === 'watched'
+			? watchedItemDates(at, item.diary ? 'log' : 'marker')
+			: { addedAt: at })
 	});
 }
 
@@ -73,19 +79,6 @@ export function importListItemUri(
 	return `at://${did}/${LIST_ITEM_COLLECTION}/${importRkey({ kind: 'listItem', ...item })}`;
 }
 
-/** An `itemOrder` entry of a planned list: an item URI, or the film of an item this import creates. */
-export function orderedFilm(entry: string | number) {
-	if (typeof entry === 'number') return { tmdbId: entry };
-	const show = /^tv_show:(\d+)$/.exec(entry);
-	return show ? { tmdbId: Number(show[1]), creativeWorkType: 'tv_show' as const } : null;
-}
-
-/** The URI of an `itemOrder` entry. */
-export function orderedUri(did: string, list: ImportListRef, entry: string | number) {
-	const film = orderedFilm(entry);
-	return film ? importListItemUri(did, { list, ...film }) : (entry as string);
-}
-
 /** A film in an imported list, with its note. */
 export function buildImportListEntry(item: ImportListEntry, did: string, metadata: RecordMetadata) {
 	return {
@@ -100,14 +93,7 @@ export function buildImportListEntry(item: ImportListEntry, did: string, metadat
 	};
 }
 
-/** A new list's record; for an existing list, the changed fields only. */
-export function buildImportListFields(item: ImportListRecord, did: string) {
-	const uris = item.itemOrder.map((entry) => orderedUri(did, item.list, entry));
-	// Item URIs are deterministic, so a re-run after a skipped film can name one twice.
-	return { ordered: true, itemOrder: [...new Set(uris)] };
-}
-
-export function buildImportList(item: ImportListRecord, did: string) {
+export function buildImportList(item: ImportListRecord) {
 	return {
 		$type: LIST_COLLECTION,
 		name: truncateBytes(item.list.name, 100),
@@ -115,6 +101,7 @@ export function buildImportList(item: ImportListRecord, did: string) {
 		...(item.list.listType ? { listType: item.list.listType } : {}),
 		createdAt: watchedAt(item.list.date),
 		tags: item.tags.map((tag) => truncateBytes(tag, 50)).filter(Boolean),
-		...buildImportListFields(item, did)
+		ordered: !item.list.keepUnordered,
+		itemOrder: [] as string[]
 	};
 }

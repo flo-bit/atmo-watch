@@ -8,14 +8,15 @@ import {
 	RateLimitedOr,
 	writeImportBatch
 } from './import.server';
-import { d1Ledger } from './ledger.server';
-import { IMPORT_BATCH_SIZE, MATCH_BATCH_SIZE, MAX_LIST_ITEMS, REMEMBER_BATCH_SIZE } from './plan';
+import { IMPORT_BATCH_SIZE, MATCH_BATCH_SIZE } from './plan';
 
-function requireSession() {
-	const { locals, platform } = getRequestEvent();
+const expectedDid = v.pipe(v.string(), v.maxLength(2048));
+
+function requireSession(destination: string) {
+	const { locals } = getRequestEvent();
 	if (!locals.client || !locals.did) error(401, 'Log in to import');
-	const db = platform?.env.DB;
-	return { client: locals.client, did: locals.did, ledger: db ? d1Ledger(db) : undefined };
+	if (locals.did !== destination) error(409, 'Sign back in to the original account to import.');
+	return { client: locals.client, did: locals.did };
 }
 
 const filmSchema = v.object({
@@ -27,18 +28,7 @@ const dateSchema = v.pipe(v.string(), v.regex(/^\d{4}-\d{2}-\d{2}$/));
 const posterUrlSchema = v.optional(
 	v.pipe(v.string(), v.url(), v.startsWith('https://image.tmdb.org/t/p/'), v.maxLength(2048))
 );
-const RKEY = /^[234567abcdefghij][234567abcdefghijklmnopqrstuvwxyz]{12}$/;
 const tmdbIdSchema = v.pipe(v.number(), v.integer(), v.minValue(1));
-
-const replacesSchema = v.optional(
-	v.object({
-		collection: v.picklist(['review', 'listItem']),
-		rkey: v.pipe(v.string(), v.regex(RKEY)),
-		tmdbId: tmdbIdSchema,
-		creativeWorkType: v.pipe(v.string(), v.maxLength(50)),
-		fingerprint: v.pipe(v.string(), v.maxLength(40))
-	})
-);
 
 const mediaEntries = {
 	tmdbId: tmdbIdSchema,
@@ -48,94 +38,74 @@ const mediaEntries = {
 	date: dateSchema
 };
 
-/** An `itemOrder` entry: an item URI, a movie's TMDB id or `tv_show:<id>`. */
-const orderEntrySchema = v.union([
-	tmdbIdSchema,
-	v.pipe(v.string(), v.regex(/^tv_show:\d{1,10}$/)),
-	v.pipe(v.string(), v.startsWith('at://'), v.maxLength(500))
-]);
-
 const listRefSchema = v.object({
 	name: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(100)),
 	date: dateSchema,
 	listType: v.optional(v.literal('favorites')),
-	uri: v.optional(v.pipe(v.string(), v.maxLength(500)))
+	uri: v.optional(v.pipe(v.string(), v.maxLength(500))),
+	keepUnordered: v.optional(v.literal(true))
 });
 
 const itemSchema = v.variant('kind', [
 	v.object({
 		kind: v.literal('review'),
+		occurrence: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1))),
 		...mediaEntries,
 		rating: v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(10)),
 		isRevisit: v.boolean(),
 		text: v.pipe(v.string(), v.maxLength(100_000)),
-		tags: v.pipe(v.array(v.pipe(v.string(), v.maxLength(200))), v.maxLength(100)),
-		replaces: replacesSchema
+		tags: v.pipe(v.array(v.pipe(v.string(), v.maxLength(200))), v.maxLength(100))
 	}),
 	v.object({
 		kind: v.picklist(['watched', 'watchlist', 'liked']),
-		...mediaEntries,
-		replaces: replacesSchema
-	}),
-	v.object({
-		kind: v.literal('rating'),
-		...mediaEntries,
-		rkey: v.pipe(v.string(), v.regex(RKEY)),
-		rating: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(10)),
-		from: v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(10)),
-		fingerprint: v.pipe(v.string(), v.maxLength(40))
+		diary: v.optional(v.literal(true)),
+		occurrence: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1))),
+		...mediaEntries
 	}),
 	v.object({
 		kind: v.literal('list'),
 		list: listRefSchema,
 		description: v.pipe(v.string(), v.maxLength(500)),
-		tags: v.pipe(v.array(v.pipe(v.string(), v.maxLength(50))), v.maxLength(100)),
-		itemOrder: v.pipe(v.array(orderEntrySchema), v.maxLength(MAX_LIST_ITEMS)),
-		replaced: v.optional(
-			v.pipe(
-				v.array(
-					v.object({
-						uri: v.pipe(v.string(), v.startsWith('at://'), v.maxLength(500)),
-						entry: orderEntrySchema
-					})
-				),
-				v.maxLength(MAX_LIST_ITEMS)
-			)
-		)
+		tags: v.pipe(v.array(v.pipe(v.string(), v.maxLength(50))), v.maxLength(100))
 	}),
 	v.object({
 		kind: v.literal('listItem'),
 		...mediaEntries,
 		list: listRefSchema,
-		note: v.pipe(v.string(), v.maxLength(5000)),
-		replaces: replacesSchema
+		note: v.pipe(v.string(), v.maxLength(5000))
 	})
 ]);
 
 export const matchLetterboxdFilms = command(
-	v.pipe(v.array(filmSchema), v.maxLength(MATCH_BATCH_SIZE)),
-	async (films) => {
-		requireSession();
+	v.object({ expectedDid, films: v.pipe(v.array(filmSchema), v.maxLength(MATCH_BATCH_SIZE)) }),
+	async ({ expectedDid, films }) => {
+		requireSession(expectedDid);
 		return matchFilms(films);
 	}
 );
 
-export const loadImportState = command(async () => {
-	const { client, did, ledger } = requireSession();
+export const loadImportState = command(v.object({ expectedDid }), async ({ expectedDid }) => {
+	const { client, did } = requireSession(expectedDid);
 	try {
-		return await loadExistingState(client, did, ledger);
+		return await loadExistingState(client, did);
 	} catch (cause) {
+		if (cause instanceof RateLimitedOr && cause.retryAfter !== undefined)
+			return { retryAfter: cause.retryAfter };
 		if (cause instanceof ImportError) error(cause.status, cause.message);
 		throw cause;
 	}
 });
 
 export const importLetterboxdBatch = command(
-	v.pipe(v.array(itemSchema), v.minLength(1), v.maxLength(IMPORT_BATCH_SIZE)),
-	async (items) => {
-		const { client, did, ledger } = requireSession();
+	v.object({
+		expectedDid,
+		head: v.pipe(v.string(), v.maxLength(128)),
+		items: v.pipe(v.array(itemSchema), v.minLength(1), v.maxLength(IMPORT_BATCH_SIZE))
+	}),
+	async ({ expectedDid, head, items }) => {
+		const { client, did } = requireSession(expectedDid);
 		try {
-			return { ok: true as const, ...(await writeImportBatch(client, did, items, ledger)) };
+			return { ok: true as const, ...(await writeImportBatch(client, did, items, head)) };
 		} catch (cause) {
 			if (cause instanceof RateLimitedOr && cause.retryAfter !== undefined) {
 				return { ok: false as const, retryAfter: cause.retryAfter };
@@ -143,14 +113,5 @@ export const importLetterboxdBatch = command(
 			if (cause instanceof ImportError) error(cause.status, cause.message);
 			throw cause;
 		}
-	}
-);
-
-/** Remembers records an earlier import wrote (see `ImportPlan.known`). */
-export const rememberImported = command(
-	v.pipe(v.array(v.pipe(v.string(), v.regex(RKEY))), v.maxLength(REMEMBER_BATCH_SIZE)),
-	async (keys) => {
-		const { did, ledger } = requireSession();
-		await ledger?.add(did, keys);
 	}
 );

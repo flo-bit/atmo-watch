@@ -8,11 +8,11 @@ import { isCanonicalResourceUri, parseCanonicalResourceUri } from '@atcute/lexic
 import type { Did } from '@atcute/lexicons';
 import { isLikedList } from '$lib/liked';
 import { oldestFirst } from '$lib/server/find-or-create-list';
-import { LIST_COLLECTION } from '$lib/server/log-records';
+import { isWatchedMarker, LIST_COLLECTION } from '$lib/server/log-records';
 import { pickWatchlist, watchlistsFor } from '$lib/server/media-state';
-import type { ExistingList, ExistingState, ImportedRecord } from './plan';
+import type { ExistingList, ExistingState } from './plan';
 import { isPlainList, mediaId, reviewKey } from './plan';
-import { itemFingerprint, reviewFingerprint } from './keys';
+
 import type { ImportList } from './records';
 
 /** What a person has, as the import reads it from their PDS (pure, so scripts can use it too). */
@@ -79,16 +79,9 @@ function filmId(value: FilmValue) {
 	return undefined;
 }
 
-function rkeyOfUri(uri: string) {
-	return uri.slice(uri.lastIndexOf('/') + 1);
-}
-
-/** The plan's view of the person's records (see `loadExistingState`). */
 export function existingStateFrom(
-	did: Did,
 	records: { reviews: RepoRecord[]; lists: RepoRecord[]; items: RepoRecord[] },
-	own: StoredList[],
-	imported: string[]
+	own: StoredList[]
 ): ExistingState {
 	const { reviews, items } = records;
 	// The watched lists and watchlists that hold each kind of title.
@@ -123,50 +116,36 @@ export function existingStateFrom(
 			])
 	);
 
-	const importedKeys = new Set(imported);
-	const importedRecords: ImportedRecord[] = [];
-	function remember(
-		record: RepoRecord,
-		slot: string,
-		value: FilmValue,
-		date: unknown,
-		fingerprint: string,
-		extra = {}
-	) {
-		const rkey = rkeyOfUri(record.uri);
-		if (!importedKeys.has(rkey)) return;
-		const tmdbId = value.identifiers?.tmdbId;
-		importedRecords.push({
-			rkey,
-			uri: record.uri,
-			slot,
-			tmdbId: typeof tmdbId === 'string' ? tmdbId : '',
-			creativeWorkType: String(value.creativeWorkType),
-			title: typeof value.title === 'string' ? value.title : '',
-			date: typeof date === 'string' ? date.slice(0, 10) : '',
-			fingerprint,
-			...extra
-		});
-	}
-
-	const state: ExistingState = { reviews: [], watched: [], watchlist: [], liked: [] };
+	const state: ExistingState = {
+		reviews: [],
+		unrated: [],
+		watched: [],
+		watchlist: [],
+		liked: [],
+		rkeys: [...reviews, ...records.lists, ...items].map(({ uri }) =>
+			uri.slice(uri.lastIndexOf('/') + 1)
+		)
+	};
 	for (const record of reviews) {
-		const value = record.value as FilmValue & Parameters<typeof reviewFingerprint>[0];
+		const value = record.value as FilmValue & { createdAt?: unknown };
 		const id = filmId(value);
-		if (id === undefined || typeof value.createdAt !== 'string') continue;
-		state.reviews.push(reviewKey(id, value.createdAt));
-		remember(record, 'review', value, value.createdAt, reviewFingerprint(value), {
-			...(typeof value.rating === 'number' ? { rating: value.rating } : {})
-		});
+		if (id !== undefined && typeof value.createdAt === 'string')
+			state.reviews.push(reviewKey(id, value.createdAt));
 	}
+	const parents = new Set(records.lists.map(({ uri }) => uri));
+	const missingParents = new Set<string>();
 	for (const record of items) {
 		const value = record.value as FilmValue & {
 			listUri?: unknown;
 			addedAt?: unknown;
 			completedAt?: unknown;
-			description?: unknown;
 		};
 		if (typeof value.listUri !== 'string') continue;
+		if (!parents.has(value.listUri) && isCanonicalResourceUri(value.listUri)) {
+			const { repo, collection, rkey } = parseCanonicalResourceUri(value.listUri);
+			if (collection === LIST_COLLECTION && record.uri.startsWith(`at://${repo}/`))
+				missingParents.add(rkey);
+		}
 		const listed = named.get(value.listUri);
 		const id = filmId(value);
 		if (listed && id === undefined) {
@@ -180,29 +159,17 @@ export function existingStateFrom(
 			] = record.uri;
 		}
 		if (id === undefined) continue;
-		const print = itemFingerprint(value);
 		const forType = listsFor[value.creativeWorkType as SupportedCreativeWorkType];
 		if (forType.watched.has(value.listUri)) {
 			state.watched.push(id);
-			remember(record, 'watched', value, value.completedAt ?? value.addedAt, print);
+			if (typeof value.completedAt === 'string' && !isWatchedMarker(value))
+				state.unrated!.push(reviewKey(id, value.completedAt));
 		}
-		if (forType.watchlist.has(value.listUri)) {
-			state.watchlist.push(id);
-			remember(record, 'watchlist', value, value.addedAt, print);
-		}
-		if (likedUris.has(value.listUri)) {
-			state.liked!.push(id);
-			remember(record, 'liked', value, value.addedAt, print);
-		}
-		const list = named.get(value.listUri);
-		if (list) {
-			if (!list.items[id]) list.items[id] = record.uri;
-			remember(record, `list:${value.listUri}`, value, value.addedAt, print);
-		}
+		if (forType.watchlist.has(value.listUri)) state.watchlist.push(id);
+		if (likedUris.has(value.listUri)) state.liked!.push(id);
+		if (listed && !listed.items[id]) listed.items[id] = record.uri;
 	}
 	state.lists = [...named.values()];
-	state.imported = imported;
-	state.importedRecords = importedRecords;
-	state.rkeys = [...reviews, ...records.lists, ...items].map((record) => rkeyOfUri(record.uri));
+	state.missingParents = [...missingParents];
 	return state;
 }

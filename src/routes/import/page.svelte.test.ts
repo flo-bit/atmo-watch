@@ -3,8 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import fixtureUrl from '$lib/letterboxd/fixtures/letterboxd-export.zip?url';
 import type { ImportItem } from '$lib/letterboxd/plan';
-import { importRkey, itemFingerprint } from '$lib/letterboxd/keys';
-
+import { importRkey } from '$lib/letterboxd/keys';
 const mocks = vi.hoisted(() => ({
 	match: vi.fn(),
 	state: vi.fn(),
@@ -13,20 +12,21 @@ const mocks = vi.hoisted(() => ({
 vi.mock('$lib/letterboxd/import.remote', () => ({
 	matchLetterboxdFilms: mocks.match,
 	loadImportState: mocks.state,
-	importLetterboxdBatch: mocks.batch,
-	rememberImported: vi.fn(async () => {})
+	importLetterboxdBatch: mocks.batch
 }));
 
 import ImportPage from './+page.svelte';
 import '../layout.css';
 
 const data = { did: 'did:plc:viewer' as const, avatarUrl: undefined };
+type MatchBatch = { films: { name: string; year: number | null }[] };
+type WriteBatch = { items: ImportItem[] };
 
 beforeEach(() => {
 	localStorage.clear();
 	vi.clearAllMocks();
 	let id = 100;
-	mocks.match.mockImplementation(async (films: { name: string; year: number | null }[]) =>
+	mocks.match.mockImplementation(async ({ films }: MatchBatch) =>
 		Object.fromEntries(
 			films.map((film) => [
 				`${film.name.toLocaleLowerCase('en-US')}|${film.year ?? ''}`,
@@ -38,7 +38,7 @@ beforeEach(() => {
 			])
 		)
 	);
-	mocks.state.mockResolvedValue({ reviews: [], watched: [], watchlist: [] });
+	mocks.state.mockResolvedValue({ head: 'head', reviews: [], watched: [], watchlist: [] });
 });
 
 async function pickFixture() {
@@ -50,6 +50,42 @@ async function pickFixture() {
 	input.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
+it('stops after unmount during a rate limit without saving the job', async () => {
+	mocks.batch.mockResolvedValueOnce({ ok: false, retryAfter: 0.3 });
+	const view = render(ImportPage, { data });
+	await pickFixture();
+	await page.getByRole('button', { name: 'Import 18 entries' }).click();
+	await vi.waitFor(() => expect(mocks.batch).toHaveBeenCalledOnce());
+	await view.unmount();
+	render(ImportPage, { data: { ...data, did: 'did:plc:other' } });
+	await new Promise((resolve) => setTimeout(resolve, 400));
+	expect(mocks.batch).toHaveBeenCalledOnce();
+	expect(localStorage.getItem(`atmo-watch:letterboxd-import:${data.did}`)).toBeNull();
+});
+
+it('removes only the obsolete importer checkpoint, not drafts or choices', async () => {
+	const old = 'atmo-watch:letterboxd-import';
+	const keep = [
+		'atmo-watch:review-draft',
+		`atmo-watch:letterboxd-matches-v2:${data.did}`,
+		'atmo-watch:letterboxd-skipped'
+	];
+	localStorage.setItem(old, JSON.stringify({ items: [{ text: 'review' }] }));
+	for (const key of keep) localStorage.setItem(key, '[]');
+	render(ImportPage, { data });
+	await vi.waitFor(() => expect(localStorage.getItem(old)).toBeNull());
+	for (const key of keep) expect(localStorage.getItem(key)).toBe('[]');
+});
+
+it('waits and retries a rate-limited preview without writing', async () => {
+	mocks.state.mockResolvedValueOnce({ retryAfter: 0.1 });
+	render(ImportPage, { data });
+	await pickFixture();
+	await expect.element(page.getByRole('button', { name: 'Import 18 entries' })).toBeVisible();
+	expect(mocks.state).toHaveBeenCalledTimes(2);
+	expect(mocks.batch).not.toHaveBeenCalled();
+});
+
 it('asks signed-out visitors to log in', async () => {
 	render(ImportPage, { data: { did: null, avatarUrl: undefined } });
 	await expect.element(page.getByRole('button', { name: 'Log in' })).toBeVisible();
@@ -59,7 +95,7 @@ it('summarizes the export, then imports it in batches', async () => {
 	const written: ImportItem[] = [];
 	mocks.batch
 		.mockResolvedValueOnce({ ok: false, retryAfter: 1 })
-		.mockImplementation(async (items: ImportItem[]) => {
+		.mockImplementation(async ({ items }: WriteBatch) => {
 			written.push(...items);
 			return { ok: true, written: items.length, skipped: 0, failed: 0 };
 		});
@@ -88,29 +124,37 @@ it('summarizes the export, then imports it in batches', async () => {
 	await expect.element(page.getByRole('link', { name: 'Lists' })).toBeVisible();
 	expect(written).toHaveLength(20);
 	expect(mocks.batch).toHaveBeenCalledTimes(2);
-	expect(localStorage.getItem('atmo-watch:letterboxd-import')).toBeNull();
+	expect(localStorage.getItem(`atmo-watch:letterboxd-import:${data.did}`)).toBeNull();
+	expect(mocks.state).toHaveBeenCalledWith({ expectedDid: data.did });
+	expect(mocks.batch.mock.calls[0]).toEqual(mocks.batch.mock.calls[1]);
 });
 
-it('offers to continue an import that stopped', async () => {
+it('reads the library and asks for confirmation again after a lost response', async () => {
 	mocks.batch.mockRejectedValueOnce(new Error('offline'));
 	render(ImportPage, { data });
 	await pickFixture();
 	await page.getByRole('button', { name: 'Import 18 entries' }).click();
-	await expect.element(page.getByText(/An import stopped at 0 of\s+20\./)).toBeVisible();
-
-	mocks.batch.mockImplementation(async (items: ImportItem[]) => ({
-		ok: true,
-		written: items.length,
-		skipped: 0,
-		failed: 0
-	}));
-	await page.getByRole('button', { name: 'Continue' }).click();
-	await expect.element(page.getByText('Done. 20 entries imported.')).toBeVisible();
+	await expect.element(page.getByText(/Import interrupted/)).toBeVisible();
+	mocks.state.mockResolvedValueOnce({
+		head: 'next',
+		reviews: [],
+		watched: [],
+		watchlist: [],
+		rkeys: [importRkey(mocks.batch.mock.calls[0][0].items[0])]
+	});
+	await page.getByRole('button', { name: 'Retry' }).click();
+	const button = page.getByRole('button', { name: 'Import 17 entries' });
+	await expect.element(button).toBeVisible();
+	expect(mocks.batch).toHaveBeenCalledOnce();
+	mocks.batch.mockResolvedValueOnce({ ok: true, written: 17, failed: 0, head: 'done' });
+	await button.click();
+	await expect.element(page.getByText('Done. 17 entries imported.')).toBeVisible();
+	expect(mocks.batch.mock.calls[1][0]).toMatchObject({ head: 'next', expectedDid: data.did });
 });
 
 it('lets a film be matched by hand or skipped', async () => {
 	const written: ImportItem[] = [];
-	mocks.batch.mockImplementation(async (items: ImportItem[]) => {
+	mocks.batch.mockImplementation(async ({ items }: WriteBatch) => {
 		written.push(...items);
 		return { ok: true, written: items.length, skipped: 0, failed: 0 };
 	});
@@ -150,12 +194,14 @@ it('lets a film be matched by hand or skipped', async () => {
 	);
 	expect(written.some((item) => 'title' in item && item.title === 'Hancock Park')).toBe(false);
 	// The choices are kept for the next run.
-	expect(JSON.parse(localStorage.getItem('atmo-watch:letterboxd-matches-v2')!)).toMatchObject({
+	expect(
+		JSON.parse(localStorage.getItem(`atmo-watch:letterboxd-matches-v2:${data.did}`)!)
+	).toMatchObject({
 		'zzyzx unmatchable film|1888': { tmdbId: 1, creativeWorkType: 'tv_show', manual: true }
 	});
 });
 
-it('finds films again after matching improved, keeping matches picked by hand', async () => {
+it('does not adopt unscoped manual choices from a shared browser', async () => {
 	localStorage.setItem(
 		'atmo-watch:letterboxd-matches',
 		JSON.stringify({
@@ -166,63 +212,9 @@ it('finds films again after matching improved, keeping matches picked by hand', 
 	render(ImportPage, { data });
 	await pickFixture();
 	await expect.element(page.getByRole('button', { name: /^Import/ })).toBeVisible();
-	const asked = mocks.match.mock.calls.flatMap(([films]) =>
+	const asked = mocks.match.mock.calls.flatMap(([{ films }]) =>
 		(films as { name: string }[]).map((film) => film.name)
 	);
 	expect(asked).toContain('The Matrix');
-	expect(asked).not.toContain('Zzyzx Unmatchable Film');
-	expect(localStorage.getItem('atmo-watch:letterboxd-matches')).toBeNull();
-});
-
-it('says how many earlier matches a re-run corrects and which changed ones it leaves', async () => {
-	mocks.match.mockImplementation(async (films: { name: string; year: number | null }[]) =>
-		Object.fromEntries(
-			films.map((film) => [
-				`${film.name.toLocaleLowerCase('en-US')}|${film.year ?? ''}`,
-				film.name === 'Spirited Away'
-					? { tmdbId: 129, title: 'Spirited Away', seen: ['129', '999'] }
-					: film.name === 'Seven Samurai'
-						? { tmdbId: 346, title: 'Seven Samurai', seen: ['346', '998'] }
-						: null
-			])
-		)
-	);
-	// The earlier import put film 999 where Spirited Away is (watched, 2022-12-30)
-	// and film 998 on the watchlist where Seven Samurai is; the second was edited since.
-	const watched = importRkey({ kind: 'watched', tmdbId: 999, date: '2022-12-30' });
-	const watchlist = importRkey({ kind: 'watchlist', tmdbId: 998, date: '2024-02-01' });
-	const at = (date: string) => `${date}T12:00:00.000Z`;
-	mocks.state.mockResolvedValue({
-		reviews: [],
-		watched: ['999'],
-		watchlist: ['998'],
-		imported: [watched, watchlist],
-		rkeys: [watched, watchlist],
-		importedRecords: [
-			{
-				rkey: watched,
-				uri: `at://did:plc:viewer/social.popfeed.feed.listItem/${watched}`,
-				slot: 'watched',
-				tmdbId: '999',
-				creativeWorkType: 'movie',
-				title: 'Spirited',
-				date: '2022-12-30',
-				fingerprint: itemFingerprint({ addedAt: at('2022-12-30'), completedAt: at('2022-12-30') })
-			},
-			{
-				rkey: watchlist,
-				uri: `at://did:plc:viewer/social.popfeed.feed.listItem/${watchlist}`,
-				slot: 'watchlist',
-				tmdbId: '998',
-				creativeWorkType: 'movie',
-				title: 'Samurai',
-				date: '2024-02-01',
-				fingerprint: itemFingerprint({ addedAt: at('2024-02-01'), description: 'mine' })
-			}
-		]
-	});
-	render(ImportPage, { data });
-	await pickFixture();
-	await expect.element(page.getByText('1 earlier match corrected.')).toBeVisible();
-	await expect.element(page.getByText('1 entry you changed was left as it is.')).toBeVisible();
+	expect(asked).toContain('Zzyzx Unmatchable Film');
 });

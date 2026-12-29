@@ -7,8 +7,7 @@ import {
 	MAX_LIST_ITEMS,
 	planImport,
 	type ExistingState,
-	type FilmMatch,
-	type ImportListItem
+	type FilmMatch
 } from './plan';
 import { truncateBytes } from './text';
 import {
@@ -130,11 +129,7 @@ describe('import plan', () => {
 			watched: 2, // Aftersun (diary, unrated) and Spirited Away (watched only)
 			watchlist: 2,
 			liked: 2,
-			existing: 0,
-			removed: 0,
-			corrected: 0,
-			updated: 0,
-			changed: 0
+			existing: 0
 		});
 		expect(plan.favorites).toEqual({ added: 3, skipped: false });
 		expect(plan.unresolvedFavorites).toEqual(['https://boxd.it/zzzz']);
@@ -155,6 +150,7 @@ describe('import plan', () => {
 		]);
 		expect(plan.items.find((item) => item.kind === 'watched' && item.tmdbId === 965150)).toEqual({
 			kind: 'watched',
+			diary: true,
 			tmdbId: 965150,
 			title: 'Aftersun',
 			date: '2024-03-19'
@@ -167,6 +163,9 @@ describe('import plan', () => {
 		const existing = {
 			reviews: first.items.flatMap((item) =>
 				item.kind === 'review' ? [`${item.tmdbId}|${item.date}`] : []
+			),
+			unrated: first.items.flatMap((item) =>
+				item.kind === 'watched' && item.diary ? [`${item.tmdbId}|${item.date}`] : []
 			),
 			watched: first.items.flatMap((item) =>
 				item.kind === 'watched' ? [String(item.tmdbId)] : []
@@ -212,15 +211,13 @@ describe('import plan', () => {
 			kind: 'list',
 			list: { name: 'Comfort films', date: '2024-07-01' },
 			description: 'For a slow Sunday.',
-			tags: ['cozy', 'rainy day'],
-			itemOrder: [346648, 129, 8960]
+			tags: ['cozy', 'rainy day']
 		});
 		const favorites = plan.items.find(
 			(item) => item.kind === 'list' && item.list.listType === 'favorites'
 		);
 		expect(favorites).toMatchObject({
-			list: { name: 'Favorites', listType: 'favorites', date: '2026-12-07' },
-			itemOrder: [666277, 693134, 8960]
+			list: { name: 'Favorites', listType: 'favorites', date: '2026-12-07' }
 		});
 		const paddington = plan.items.find(
 			(item) => item.kind === 'listItem' && item.tmdbId === 346648
@@ -249,18 +246,9 @@ describe('import plan', () => {
 		const plan = planImport(data, matches, existing);
 		const entries = plan.items.filter((item) => item.kind === 'listItem' && item.list.uri === uri);
 		expect(entries.map((entry) => (entry as { tmdbId: number }).tmdbId)).toEqual([346648, 8960]);
-		expect(plan.items.find((item) => item.kind === 'list' && item.list.uri === uri)).toMatchObject({
-			// Letterboxd's order; the import adds the new films to the list's own order.
-			itemOrder: [346648, 'at://item/129', 8960]
-		});
 		expect(plan.lists).toMatchObject([
 			{ name: 'Comfort films', added: 2, total: 4, existing: true }
 		]);
-		// The order step comes after the films, so it sees which of them were saved.
-		const kinds = plan.items.flatMap((item) =>
-			'list' in item && item.list.uri === uri ? [item.kind] : []
-		);
-		expect(kinds).toEqual(['listItem', 'listItem', 'list']);
 	});
 
 	it('keeps existing favourites and says so', async () => {
@@ -291,126 +279,6 @@ describe('import plan', () => {
 
 describe('re-runs and lists', () => {
 	const none: ExistingState = { reviews: [], watched: [], watchlist: [] };
-
-	/** What a first import wrote, as record keys, and the state after it. */
-	async function firstRun() {
-		const { data, matches } = await load();
-		const first = planImport(data, matches, none, undefined, '2026-12-07');
-		const keys = first.items.map((item) =>
-			item.kind === 'list'
-				? importRkey({ kind: 'list', list: item.list })
-				: item.kind === 'listItem'
-					? importRkey({ kind: 'listItem', list: item.list, tmdbId: item.tmdbId })
-					: importRkey(item)
-		);
-		return { data, matches, first, keys };
-	}
-
-	it('does not add back films removed by hand after an import', async () => {
-		const { data, matches, first, keys } = await firstRun();
-		const liked = first.items.find((item) => item.kind === 'liked') as ImportListItem;
-		const watchlist = first.items.find((item) => item.kind === 'watchlist') as ImportListItem;
-		const removed = new Set([importRkey(liked), importRkey(watchlist)]);
-		// Everything else is still there.
-		const rest = first.items.filter((item) => item !== liked && item !== watchlist);
-		const existing: ExistingState = {
-			reviews: rest.flatMap((item) =>
-				item.kind === 'review' ? [`${item.tmdbId}|${item.date}`] : []
-			),
-			watched: rest.flatMap((item) => (item.kind === 'watched' ? [String(item.tmdbId)] : [])),
-			watchlist: rest.flatMap((item) => (item.kind === 'watchlist' ? [String(item.tmdbId)] : [])),
-			liked: rest.flatMap((item) => (item.kind === 'liked' ? [String(item.tmdbId)] : [])),
-			imported: keys,
-			rkeys: keys.filter((key) => !removed.has(key)),
-			lists: []
-		};
-		const second = planImport(data, matches, existing, undefined, '2026-12-07');
-		expect(second.items.some((item) => item.kind === 'liked' && item.tmdbId === liked.tmdbId)).toBe(
-			false
-		);
-		expect(
-			second.items.some((item) => item.kind === 'watchlist' && item.tmdbId === watchlist.tmdbId)
-		).toBe(false);
-		expect(second.counts.removed).toBeGreaterThanOrEqual(2);
-	});
-
-	it('does not add back films removed from an imported list, or the list itself', async () => {
-		const { data, matches, first, keys } = await firstRun();
-		const comfort = first.items.find(
-			(item) => item.kind === 'list' && item.list.name === 'Comfort films'
-		)!;
-		const listRef = (comfort as { list: { name: string; date: string } }).list;
-		const uri = `at://did:plc:a/social.popfeed.feed.list/${importRkey({ kind: 'list', list: listRef })}`;
-		const itemUri = (tmdbId: number) =>
-			`at://did:plc:a/social.popfeed.feed.listItem/${importRkey({ kind: 'listItem', list: listRef, tmdbId })}`;
-		// Paddington 2 (346648) was taken out of the list; the list was renamed.
-		const existing: ExistingState = {
-			...none,
-			imported: keys,
-			rkeys: keys.filter(
-				(key) => key !== importRkey({ kind: 'listItem', list: listRef, tmdbId: 346648 })
-			),
-			lists: [
-				{
-					uri,
-					name: 'Cozy',
-					itemOrder: [itemUri(129), itemUri(8960)],
-					items: { '129': itemUri(129), '8960': itemUri(8960) }
-				}
-			]
-		};
-		const second = planImport(data, matches, existing, undefined, '2026-12-07');
-		expect(second.items.filter((item) => 'list' in item && item.list.uri === uri)).toEqual([]);
-		expect(
-			second.items.some((item) => item.kind === 'list' && item.list.name === 'Comfort films')
-		).toBe(false);
-
-		// The whole list deleted: not made again.
-		const gone = planImport(
-			data,
-			matches,
-			{ ...none, imported: keys, rkeys: [], lists: [] },
-			undefined,
-			'2026-12-07'
-		);
-		expect(gone.items.some((item) => 'list' in item && item.list.name === 'Comfort films')).toBe(
-			false
-		);
-		expect(gone.items).toEqual([]);
-	});
-
-	it('adds films that are new in the export after an earlier import', async () => {
-		const { data, matches, keys } = await firstRun();
-		data.liked.push({ name: 'Seven Samurai', year: 1954, date: '2025-01-01' });
-		const second = planImport(
-			data,
-			matches,
-			{ ...none, imported: keys, rkeys: keys, lists: [] },
-			undefined,
-			'2026-12-07'
-		);
-		expect(second.items).toEqual([
-			{ kind: 'liked', tmdbId: 346, title: 'Seven Samurai', date: '2025-01-01' }
-		]);
-	});
-
-	it('remembers what an earlier import wrote before imports were remembered', async () => {
-		const { data, matches, keys } = await firstRun();
-		const plan = planImport(
-			data,
-			matches,
-			{
-				reviews: ['603|2024-02-10'],
-				watched: [],
-				watchlist: [],
-				rkeys: keys,
-				imported: ['something-else']
-			},
-			undefined,
-			'2026-12-07'
-		);
-		expect(plan.known).toEqual([importRkey({ kind: 'review', tmdbId: 603, date: '2024-02-10' })]);
-	});
 
 	it('matches lists by name ignoring case and spaces, including popfeed default lists', async () => {
 		const { data, matches } = await load();
@@ -457,8 +325,7 @@ describe('re-runs and lists', () => {
 			total: MAX_LIST_ITEMS,
 			capped: 5
 		});
-		const list = plan.items.find((item) => item.kind === 'list');
-		expect(list && 'itemOrder' in list && list.itemOrder.length).toBe(MAX_LIST_ITEMS);
+		expect(plan.items.filter((item) => item.kind === 'listItem').length).toBe(MAX_LIST_ITEMS);
 	});
 
 	it('truncates names and descriptions by bytes', async () => {
@@ -468,7 +335,7 @@ describe('re-runs and lists', () => {
 		const plan = planImport(data, matches);
 		const list = plan.items.find((item) => item.kind === 'list' && !item.list.listType)!;
 		const encoder = new TextEncoder();
-		const record = buildImportList(list as Parameters<typeof buildImportList>[0], 'did:plc:a');
+		const record = buildImportList(list as Parameters<typeof buildImportList>[0]);
 		expect(encoder.encode(record.name).length).toBeLessThanOrEqual(100);
 		expect(record.name).toBe('🎬'.repeat(25));
 		expect(encoder.encode(record.description ?? '').length).toBeLessThanOrEqual(500);
@@ -533,10 +400,7 @@ describe('records', () => {
 	it('builds lists and their items with deterministic URIs', () => {
 		const did = 'did:plc:a';
 		const list = { name: 'Comfort films', date: '2024-07-01' };
-		const record = buildImportList(
-			{ kind: 'list', list, description: 'Slow', tags: ['cozy'], itemOrder: [129, 'at://kept'] },
-			did
-		);
+		const record = buildImportList({ kind: 'list', list, description: 'Slow', tags: ['cozy'] });
 		expect(record).toEqual({
 			$type: 'social.popfeed.feed.list',
 			name: 'Comfort films',
@@ -544,7 +408,7 @@ describe('records', () => {
 			createdAt: '2024-07-01T12:00:00.000Z',
 			tags: ['cozy'],
 			ordered: true,
-			itemOrder: [importListItemUri(did, { list, tmdbId: 129 }), 'at://kept']
+			itemOrder: []
 		});
 		const entry = buildImportListEntry(
 			{ kind: 'listItem', list, tmdbId: 129, title: 'Spirited Away', date: list.date, note: 'Hi' },

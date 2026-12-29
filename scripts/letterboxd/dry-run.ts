@@ -4,16 +4,12 @@
  * writing anything: runs the app's parser, matcher (against TMDB) and planner
  * on an export zip and a dump of the account's records.
  *
- *   node scripts/letterboxd/dry-run.ts --export export.zip --repo repo.json [--keys keys.json]
+ *   node scripts/letterboxd/dry-run.ts --export export.zip --repo repo.json
  *     [--cache /tmp/tmdb-cache.json] [--matches /tmp/matches.json] [--did did:plc:…] [--details]
  *
  * repo.json: `{ "<collection>": [{ "uri", "cid", "value" }] }` for the
- * review, list and listItem collections. keys.json: the record keys the
- * import wrote (`letterboxd_import_keys`), as a JSON array or one per line;
- * without it they are recomputed from the records (import keys are derived
- * from what a record holds). Needs TMDB_ACCESS_TOKEN or TMDB_API_KEY in
- * .env. `--details` lists titles of corrected matches and updated ratings
- * (never review text).
+ * review, list and listItem collections. Needs TMDB_ACCESS_TOKEN or TMDB_API_KEY in .env.
+ * `--details` lists titles to add, never review text.
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
@@ -25,7 +21,6 @@ const { values: args } = parseArgs({
 	options: {
 		export: { type: 'string' },
 		repo: { type: 'string' },
-		keys: { type: 'string' },
 		cache: { type: 'string' },
 		did: { type: 'string' },
 		matches: { type: 'string' },
@@ -33,9 +28,7 @@ const { values: args } = parseArgs({
 	}
 });
 if (!args.export || !args.repo) {
-	console.error(
-		'Usage: node scripts/letterboxd/dry-run.ts --export <zip> --repo <json> [--keys <file>]'
-	);
+	console.error('Usage: node scripts/letterboxd/dry-run.ts --export <zip> --repo <json>');
 	process.exit(1);
 }
 
@@ -154,8 +147,7 @@ await Promise.all(
 				title: found.title,
 				...(found.year ? { year: found.year } : {}),
 				...(found.creativeWorkType === 'tv_show' ? { creativeWorkType: 'tv_show' as const } : {}),
-				...(found.exact ? {} : { doubtful: true as const }),
-				...(found.seen?.length ? { seen: found.seen } : {})
+				...(found.exact ? {} : { doubtful: true as const })
 			};
 		}
 	})
@@ -177,141 +169,14 @@ const all = [...reviews, ...lists, ...items];
 const did = (args.did ??
 	all[0]?.uri.split('/')[2] ??
 	'did:plc:unknown') as `did:${string}:${string}`;
-const rkeyOf = (uri: string) => uri.slice(uri.lastIndexOf('/') + 1);
-
-/** The record keys an import would have given these records. */
-function derivedKeys() {
-	const keys: string[] = [];
-	const day = (value: unknown) => (typeof value === 'string' ? value.slice(0, 10) : '');
-	const media = (value: Record<string, unknown>) => ({
-		tmdbId: Number((value.identifiers as { tmdbId?: string } | undefined)?.tmdbId),
-		...(value.creativeWorkType === 'tv_show' ? { creativeWorkType: 'tv_show' } : {})
-	});
-	for (const record of reviews) {
-		const key = lb.importRkey({
-			kind: 'review',
-			...media(record.value),
-			date: day(record.value.createdAt)
-		});
-		if (key === rkeyOf(record.uri)) keys.push(key);
-	}
-	const byUri = new Map(lists.map((list) => [list.uri, list]));
-	for (const list of lists) {
-		const value = list.value as { name?: string; listType?: string };
-		const date = lb.tidDate(rkeyOf(list.uri));
-		if (!date || !value.name) continue;
-		const ref = {
-			name: value.name,
-			date,
-			...(value.listType === 'favorites' ? { listType: 'favorites' as const } : {})
-		};
-		if (lb.importRkey({ kind: 'list', list: ref }) === rkeyOf(list.uri))
-			keys.push(rkeyOf(list.uri));
-	}
-	for (const item of items) {
-		const value = item.value;
-		const rkey = rkeyOf(item.uri);
-		for (const kind of ['watched', 'watchlist', 'liked'] as const) {
-			for (const date of [day(value.completedAt), day(value.addedAt)]) {
-				if (date && lb.importRkey({ kind, ...media(value), date }) === rkey) keys.push(rkey);
-			}
-		}
-		const list = byUri.get(value.listUri as string);
-		const listValue = list?.value as { name?: string; listType?: string } | undefined;
-		if (list && listValue?.name) {
-			const ref = {
-				name: listValue.name,
-				date: lb.tidDate(rkeyOf(list.uri)) ?? '',
-				uri: list.uri,
-				...(listValue.listType === 'favorites' ? { listType: 'favorites' as const } : {})
-			};
-			if (lb.importRkey({ kind: 'listItem', list: ref, ...media(value) }) === rkey) keys.push(rkey);
-		}
-	}
-	return [...new Set(keys)];
-}
-
-const keys = args.keys
-	? readFileSync(args.keys, 'utf8').trim().startsWith('[')
-		? (JSON.parse(readFileSync(args.keys, 'utf8')) as string[])
-		: readFileSync(args.keys, 'utf8').split(/\s+/).filter(Boolean)
-	: derivedKeys();
-
-const own = lb.ownLists(lists, did);
-const existing = lb.existingStateFrom(did, { reviews, lists, items }, own, keys);
+const existing = lb.existingStateFrom({ reviews, lists, items }, lb.ownLists(lists, did));
 const plan = lb.planImport(data, matches, existing);
-
-// What the import would write, by collection.
-const ops = {
-	review: { create: 0, update: 0, delete: 0 },
-	listItem: { create: 0, update: 0, delete: 0 },
-	list: { create: 0, update: 0, delete: 0 }
-};
-const corrected: string[] = [];
-const ratings: string[] = [];
-const added: string[] = [];
-const byRkey = new Map(all.map((record) => [rkeyOf(record.uri), record]));
-for (const item of plan.items) {
-	if (item.kind === 'rating') {
-		ops.review.update++;
-		ratings.push(`${item.title} (${item.date}): ${item.from} → ${item.rating}`);
-		continue;
-	}
-	if (item.kind === 'list') {
-		if (item.list.uri) ops.list.update++;
-		else ops.list.create++;
-		continue;
-	}
-	ops[item.kind === 'review' ? 'review' : 'listItem'].create++;
-	const where = item.kind === 'listItem' ? `list "${item.list.name}"` : item.kind;
-	const type = item.creativeWorkType === 'tv_show' ? ' [show]' : '';
-	if (item.kind === 'review' && item.replaces?.collection === 'listItem') {
-		// An unrated diary row (a watched item) that has a current rating now.
-		ops.listItem.delete++;
-		ratings.push(`${item.title} (${item.date}): watched → ${item.rating}`);
-	} else if ('replaces' in item && item.replaces) {
-		ops[item.replaces.collection].delete++;
-		const old = byRkey.get(item.replaces.rkey)?.value.title;
-		const oldValue = byRkey.get(item.replaces.rkey)?.value as Record<string, unknown> | undefined;
-		corrected.push(
-			`${where}: ${String(old)} (${item.replaces.tmdbId}, ${String(oldValue?.createdAt ?? oldValue?.addedAt).slice(0, 10)}) → ${item.title}${type} (${item.tmdbId}, ${item.date})`
-		);
-	} else {
-		added.push(`${where}: ${item.title}${type} (${item.date})`);
-	}
-}
-
-console.log(
-	`films ${films.length}, matched ${Object.values(matches).filter(Boolean).length}, guesses ${Object.values(matches).filter((match) => match?.doubtful).length}, shows ${Object.values(matches).filter((match) => match?.creativeWorkType === 'tv_show').length}`
-);
-console.log(
-	`import keys: ${keys.length} (${args.keys ? 'from --keys' : 'recomputed from records'})`
-);
-console.log('plan counts', JSON.stringify(plan.counts));
-console.log(
-	'lists',
-	JSON.stringify(plan.lists.map((list) => ({ added: list.added, existing: list.existing })))
-);
-console.log('favourites', JSON.stringify(plan.favorites));
-console.log('unmatched', plan.unmatched.length);
-for (const [collection, counts] of Object.entries(ops)) {
-	console.log(
-		`${collection}: create ${counts.create}, update ${counts.update}, delete ${counts.delete}`
-	);
-}
-if (args.details) {
-	console.log('\ncorrected:');
-	for (const line of corrected) console.log(`  ${line}`);
-	console.log('\nratings:');
-	for (const line of ratings) console.log(`  ${line}`);
-	console.log('\nnew:');
-	for (const line of added) console.log(`  ${line}`);
-	console.log('\nstill unmatched:');
-	for (const film of plan.unmatched) console.log(`  ${film.name} (${film.year ?? '?'})`);
-	console.log('\nguesses:');
-	for (const film of films) {
-		const match = matches[lb.filmKey(film)];
-		if (match?.doubtful)
-			console.log(`  ${film.name} (${film.year}) → ${match.title} (${match.year ?? '?'})`);
-	}
-}
+console.log({
+	counts: plan.counts,
+	favorites: plan.favorites,
+	lists: plan.lists.map(({ name, added }) => ({ name, added })),
+	unmatched: plan.unmatched.length
+});
+if (args.details)
+	for (const item of plan.items)
+		console.log(`${item.kind}: ${item.kind === 'list' ? item.list.name : item.title}`);

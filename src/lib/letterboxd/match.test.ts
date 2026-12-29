@@ -193,13 +193,9 @@ describe('findTitle', () => {
 		expect(await findTitle(api, 'Hamilton', 2020)).toMatchObject({ tmdbId: 556574, exact: true });
 	});
 
-	it('lists the films an earlier import could have picked for the title', async () => {
-		const { api } = fakeTmdb([
-			{ id: 16858, title: 'All That Jazz', date: '1979-12-16' },
-			{ id: 352467, title: 'Jazz War', date: '2001-10-26' },
-			{ id: 20861, title: 'Jazz', date: '2001-01-09', kind: 'tv_show' }
-		]);
-		const match = await findTitle(api, 'Jazz', 2001);
-		expect(match?.seen).toEqual(expect.arrayContaining(['352467', '16858', 'tv_show:20861']));
+	it('does not make a second search for an exact match', async () => {
+		const { api, calls } = fakeTmdb([{ id: 1, title: 'Jazz', date: '2001-01-09' }]);
+		expect(await findTitle(api, 'Jazz', 2001)).toMatchObject({ tmdbId: 1 });
+		expect(calls).toEqual(['movie:Jazz:2001']);
 	});
 });

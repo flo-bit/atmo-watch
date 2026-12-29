@@ -101,8 +101,8 @@ Use `--force` only when intentionally ignoring both the checkpoint and existing-
 
 ## Letterboxd import dry run
 
-`letterboxd/dry-run.ts` shows what re-running the Letterboxd import would do to an account, without writing anything. It runs the app's parser, matcher (against TMDB) and planner on an export zip and a dump of the account's records (`{ "<collection>": [{ uri, cid, value }] }` for the review, list and listItem collections). Pass the account's `letterboxd_import_keys` with `--keys` (JSON array or one per line); without it, the keys are recomputed from the records. It prints counts per collection; `--details` adds titles (never review text). Needs `TMDB_ACCESS_TOKEN` in `.env`.
+`letterboxd/dry-run.ts` shows what re-running the Letterboxd import would do to an account, without writing anything. It runs the app's parser, matcher (against TMDB) and planner on an export zip and a dump of the account's records (`{ "<collection>": [{ uri, cid, value }] }` for the review, list and listItem collections). It prints counts of missing entries and lists based on the supplied records; `--details` adds titles (never review text). Needs `TMDB_ACCESS_TOKEN` in `.env`.
 
 ```sh
-node scripts/letterboxd/dry-run.ts --export export.zip --repo repo.json [--keys keys.json] [--cache /tmp/tmdb.json] [--details]
+node scripts/letterboxd/dry-run.ts --export export.zip --repo repo.json [--cache /tmp/tmdb.json] [--details]
 ```

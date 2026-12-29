@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { Button, Icon } from '@atmo-dev/kit';
 	import { FileArchive, LoaderCircle } from '@sketchyicons/svelte';
@@ -17,8 +17,7 @@
 	import {
 		importLetterboxdBatch,
 		loadImportState,
-		matchLetterboxdFilms,
-		rememberImported
+		matchLetterboxdFilms
 	} from '$lib/letterboxd/import.remote';
 	import {
 		exportFilms,
@@ -26,7 +25,6 @@
 		MATCH_BATCH_SIZE,
 		MAX_LIST_ITEMS,
 		planImport,
-		REMEMBER_BATCH_SIZE,
 		type ExistingState,
 		type FilmMatch,
 		type ImportItem,
@@ -38,33 +36,32 @@
 
 	let { data }: { data: PageData } = $props();
 
-	type Totals = { written: number; updated?: number; failed: number; lists: number };
-	type Job = Totals & { did: string; items: ImportItem[]; done: number };
+	type Totals = { written: number; failed: number; lists: number };
 	type Loaded = {
 		parsed: LetterboxdExport;
 		films: LetterboxdFilm[];
 		matches: Record<string, FilmMatch | null>;
-		existing: ExistingState;
+		existing: ExistingState & { head: string };
 	};
 	type Step =
 		| { name: 'pick' }
 		| { name: 'reading' }
-		| { name: 'matching'; done: number; total: number }
+		| { name: 'matching'; done: number; total: number; waitUntil?: number }
 		| { name: 'review' }
 		| { name: 'importing'; done: number; total: number; current: string; waitUntil?: number }
 		| { name: 'finished'; totals: Totals };
 
-	const JOB_KEY = 'atmo-watch:letterboxd-import';
-	/** Matches from before shows and better matching are found again; picks by hand are kept. */
-	const OLD_MATCH_KEY = 'atmo-watch:letterboxd-matches';
-	const MATCH_KEY = 'atmo-watch:letterboxd-matches-v2';
-	const SKIP_KEY = 'atmo-watch:letterboxd-skipped';
+	// The layout remounts on account changes. Never retarget work already in flight.
+	const expectedDid = untrack(() => data.did);
+	const MATCH_KEY = `atmo-watch:letterboxd-matches-v2:${expectedDid}`;
+	const SKIP_KEY = `atmo-watch:letterboxd-skipped:${expectedDid}`;
+	let mounted = false;
+	const active = () => mounted && expectedDid === data.did;
 	/** Matching batches in flight at once. */
 	const MATCH_PARALLEL = 3;
 
 	let step = $state<Step>({ name: 'pick' });
 	let problem = $state<{ message: string; retry?: () => void } | null>(null);
-	let pending = $state<Job | null>(null);
 	let now = $state(Date.now());
 	let dragging = $state(false);
 	let loaded = $state.raw<Loaded | null>(null);
@@ -124,27 +121,31 @@
 		try {
 			localStorage.setItem(key, JSON.stringify(value));
 		} catch {
-			// Storage is full or blocked: the import still works, it just can't resume.
+			// Cached matches are optional, not part of the import.
 		}
 	}
 
 	onMount(() => {
-		const old = readJson<Record<string, FilmMatch | null>>(OLD_MATCH_KEY);
-		if (old) {
-			const hand = Object.fromEntries(Object.entries(old).filter(([, match]) => match?.manual));
-			writeJson(MATCH_KEY, { ...hand, ...(readJson(MATCH_KEY) ?? {}) });
-			localStorage.removeItem(OLD_MATCH_KEY);
+		mounted = true;
+		// The obsolete generated checkpoint could include full review text.
+		// Leave manual choices, skips and unrelated browser state alone.
+		try {
+			localStorage.removeItem('atmo-watch:letterboxd-import');
+		} catch {
+			// Storage may be disabled.
 		}
-		const job = readJson<Job>(JOB_KEY);
-		if (job && job.did === data.did && job.done < job.items.length) pending = job;
 		skipped = readJson<string[]>(SKIP_KEY) ?? [];
 		const timer = setInterval(() => (now = Date.now()), 1000);
-		return () => clearInterval(timer);
+		return () => {
+			mounted = false;
+			clearInterval(timer);
+		};
 	});
 
 	function failure(cause: unknown, fallback: string) {
 		if (cause instanceof LetterboxdExportError) return cause.message;
 		const status = (cause as { status?: unknown })?.status;
+		if (status === 409) return 'Your account or library changed. Preview the export again.';
 		if (status === 401) return 'Your session ended. Log in again, then retry.';
 		return fallback;
 	}
@@ -170,6 +171,7 @@
 	}
 
 	async function match(parsed: LetterboxdExport) {
+		if (!expectedDid || !active()) return;
 		problem = null;
 		const films = exportFilms(parsed);
 		const cached = readJson<Record<string, FilmMatch | null>>(MATCH_KEY) ?? {};
@@ -193,9 +195,10 @@
 			let next = 0;
 			await Promise.all(
 				Array.from({ length: Math.min(MATCH_PARALLEL, batches.length) }, async () => {
-					while (next < batches.length) {
+					while (active() && next < batches.length) {
 						const batch = batches[next++];
-						Object.assign(matches, await matchLetterboxdFilms(batch));
+						Object.assign(matches, await matchLetterboxdFilms({ expectedDid, films: batch }));
+						if (!active()) return;
 						done += batch.length;
 						step = { name: 'matching', done, total: films.length };
 						writeJson(MATCH_KEY, { ...cached, ...matches });
@@ -203,7 +206,17 @@
 				})
 			);
 
-			const existing = await loadImportState();
+			if (!active()) return;
+			let existing = await loadImportState({ expectedDid });
+			while ('retryAfter' in existing) {
+				if (!active()) return;
+				const delay = existing.retryAfter * 1000;
+				step = { name: 'matching', done, total: films.length, waitUntil: Date.now() + delay };
+				await sleep(delay);
+				if (!active()) return;
+				existing = await loadImportState({ expectedDid });
+			}
+			if (!active()) return;
 			picked = hand;
 			fixing = null;
 			loaded = { parsed, films, matches, existing };
@@ -262,7 +275,6 @@
 
 	const STEP_LABELS: Record<ImportItem['kind'], string> = {
 		review: 'Diary',
-		rating: 'Ratings',
 		watched: 'Watched films',
 		watchlist: 'Watchlist',
 		liked: 'Liked films',
@@ -276,81 +288,44 @@
 		return STEP_LABELS[item.kind];
 	}
 
-	async function run(job: Job) {
-		pending = null;
-		problem = null;
-		writeJson(JOB_KEY, job);
-
-		while (job.done < job.items.length) {
-			const batch = job.items.slice(job.done, job.done + IMPORT_BATCH_SIZE);
-			const progress = {
-				name: 'importing' as const,
-				done: job.done,
-				total: job.items.length,
-				current: currentStep(batch[0])
-			};
-			step = progress;
-			let result: Awaited<ReturnType<typeof importLetterboxdBatch>>;
-			try {
-				result = await importLetterboxdBatch(batch);
-				if (!result) throw new Error('No answer');
-			} catch (cause) {
-				pending = job;
-				step = { name: 'pick' };
-				problem = {
-					message: failure(cause, 'The import stopped. Your progress is saved.'),
-					retry: () => run(job)
-				};
-				return;
-			}
-
-			if (!result.ok) {
-				step = { ...progress, waitUntil: Date.now() + result.retryAfter * 1000 };
-				await sleep(result.retryAfter * 1000);
-				continue;
-			}
-
-			job.written += result.written;
-			job.updated = (job.updated ?? 0) + result.updated;
-			job.failed += result.failed;
-			job.done += batch.length;
-			writeJson(JOB_KEY, job);
-		}
-
-		localStorage.removeItem(JOB_KEY);
-		step = {
-			name: 'finished',
-			totals: {
-				written: job.written,
-				updated: job.updated,
-				failed: job.failed,
-				lists: job.lists
-			}
-		};
-	}
-
 	async function start(current: ImportPlan) {
-		if (!data.did) return;
-		// Things an import wrote before imports were remembered: remember them now.
-		for (let index = 0; index < current.known.length; index += REMEMBER_BATCH_SIZE) {
-			await rememberImported(current.known.slice(index, index + REMEMBER_BATCH_SIZE)).catch(
-				() => {}
-			);
-		}
-		void run({
-			did: data.did,
-			items: current.items,
-			done: 0,
-			written: 0,
-			failed: 0,
-			lists: current.lists.length
-		});
-	}
-
-	function discard() {
-		localStorage.removeItem(JOB_KEY);
-		pending = null;
+		if (!expectedDid || !active() || step.name !== 'review' || !loaded) return;
+		const { items, lists } = current;
+		let head = loaded.existing.head;
+		const totals = { written: 0, failed: 0, lists: lists.length };
 		problem = null;
+		try {
+			for (let done = 0; done < items.length;) {
+				if (!active()) return;
+				const batch = items.slice(done, done + IMPORT_BATCH_SIZE);
+				const progress = {
+					name: 'importing' as const,
+					done,
+					total: items.length,
+					current: currentStep(batch[0])
+				};
+				step = progress;
+				const result: Awaited<ReturnType<typeof importLetterboxdBatch>> =
+					await importLetterboxdBatch({ expectedDid, head, items: batch });
+				if (!active()) return;
+				if (!result.ok) {
+					step = { ...progress, waitUntil: Date.now() + result.retryAfter * 1000 };
+					await sleep(result.retryAfter * 1000);
+					continue;
+				}
+				totals.written += result.written;
+				totals.failed += result.failed;
+				head = result.head;
+				done += batch.length;
+			}
+			step = { name: 'finished', totals };
+		} catch (cause) {
+			if (!active()) return;
+			step = { name: 'pick' };
+			problem = {
+				message: failure(cause, 'Import interrupted. Retry to preview what’s still missing.')
+			};
+		}
 	}
 
 	function cancel() {
@@ -418,70 +393,55 @@
 			<p class="mt-4 text-base-300">Log in with your Atmosphere account to import your films.</p>
 			<Button class="mt-6" onclick={() => loginDialog.show()}>Log in</Button>
 		{:else if step.name === 'pick'}
-			{#if pending}
-				<div class="mt-6">
-					<p class="text-base-300">
-						An import stopped at {number(pending.done)} of {number(pending.items.length)}.
-					</p>
-					{@render bar(pending.done, pending.items.length)}
-					<div class="mt-4 flex gap-3">
-						<Button onclick={() => pending && run(pending)}>Continue</Button>
-						<Button variant="ghost" onclick={discard}>Discard</Button>
-					</div>
-				</div>
-				{#if problem}
-					<p class="mt-4 text-sm text-red-300" role="alert">{problem.message}</p>
-				{/if}
-			{:else}
-				<p class="mt-3 text-base-300">
-					Export your data on
-					<a
-						href="https://letterboxd.com/settings/data/"
-						target="_blank"
-						rel="noopener noreferrer"
-						class="text-accent-300 underline-offset-2 hover:underline">Letterboxd</a
-					>
-					(Settings → Data), then add the .zip here. Nothing is saved until you confirm.
-				</p>
-				<label
-					class={cn(
-						'mt-6 flex cursor-pointer flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed px-6 py-14 text-center transition-colors focus-within:border-accent-400 sm:py-20',
-						dragging
-							? 'border-accent-400 bg-accent-500/5'
-							: 'border-base-700 hover:border-base-500 hover:bg-base-900/50'
-					)}
-					ondragenter={(event) => {
-						event.preventDefault();
-						dragging = true;
-					}}
-					ondragover={(event) => event.preventDefault()}
-					ondragleave={(event) => {
-						if (!event.currentTarget.contains(event.relatedTarget as Node)) dragging = false;
-					}}
-					ondrop={drop}
+			<p class="mt-3 text-base-300">
+				Export your data on
+				<a
+					href="https://letterboxd.com/settings/data/"
+					target="_blank"
+					rel="noopener noreferrer"
+					class="text-accent-300 underline-offset-2 hover:underline">Letterboxd</a
 				>
-					<Icon img={FileArchive} class="size-8 text-base-400" />
-					<span class="font-medium text-base-100">Drop your Letterboxd .zip here</span>
-					<span class="text-sm text-base-400">or click to choose it</span>
-					<input
-						type="file"
-						accept=".zip,application/zip"
-						class="sr-only"
-						onchange={(event) => {
-							const file = event.currentTarget.files?.[0];
-							event.currentTarget.value = '';
-							void open(file);
-						}}
-					/>
-				</label>
-				{#if problem}
-					<div class="mt-4 flex flex-wrap items-center gap-3" role="alert">
-						<p class="text-sm text-red-300">{problem.message}</p>
-						{#if problem.retry || lastFile}
-							<Button size="sm" variant="secondary" onclick={retryFile}>Retry</Button>
-						{/if}
-					</div>
-				{/if}
+				(Settings → Data), then add the .zip here. Existing entries stay unchanged. Importing again can
+				restore deleted entries.
+			</p>
+			<label
+				class={cn(
+					'mt-6 flex cursor-pointer flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed px-6 py-14 text-center transition-colors focus-within:border-accent-400 sm:py-20',
+					dragging
+						? 'border-accent-400 bg-accent-500/5'
+						: 'border-base-700 hover:border-base-500 hover:bg-base-900/50'
+				)}
+				ondragenter={(event) => {
+					event.preventDefault();
+					dragging = true;
+				}}
+				ondragover={(event) => event.preventDefault()}
+				ondragleave={(event) => {
+					if (!event.currentTarget.contains(event.relatedTarget as Node)) dragging = false;
+				}}
+				ondrop={drop}
+			>
+				<Icon img={FileArchive} class="size-8 text-base-400" />
+				<span class="font-medium text-base-100">Drop your Letterboxd .zip here</span>
+				<span class="text-sm text-base-400">or click to choose it</span>
+				<input
+					type="file"
+					accept=".zip,application/zip"
+					class="sr-only"
+					onchange={(event) => {
+						const file = event.currentTarget.files?.[0];
+						event.currentTarget.value = '';
+						void open(file);
+					}}
+				/>
+			</label>
+			{#if problem}
+				<div class="mt-4 flex flex-wrap items-center gap-3" role="alert">
+					<p class="text-sm text-red-300">{problem.message}</p>
+					{#if problem.retry || lastFile}
+						<Button size="sm" variant="secondary" onclick={retryFile}>Retry</Button>
+					{/if}
+				</div>
 			{/if}
 		{:else if step.name === 'reading'}
 			<p class="mt-6 flex items-center gap-2 text-base-300" aria-live="polite">
@@ -493,7 +453,11 @@
 				Finding your films… {number(step.done)} of {number(step.total)}
 			</p>
 			{@render bar(step.done, step.total)}
-			<p class="mt-3 text-sm text-base-400">Big exports take a few minutes.</p>
+			<p class="mt-3 text-sm text-base-400">
+				{#if step.waitUntil && step.waitUntil > now}
+					Your server asked to slow down. Continuing in {Math.ceil((step.waitUntil - now) / 1000)}s.
+				{:else}Big exports take a few minutes.{/if}
+			</p>
 		{:else if step.name === 'review' && plan}
 			{@const { counts, previews, favorites, lists, items, unresolvedFavorites } = plan}
 			{@const rows = [
@@ -556,9 +520,11 @@
 							<p class="min-w-0">
 								<span class="font-medium break-words text-base-100">{list.name}</span>
 								<span class="text-sm text-base-400">
-									{list.existing
-										? `+${plural(list.added, 'film')} to your list`
-										: `list, ${plural(list.added, 'film')}`}
+									{list.added === 0
+										? 'restore list'
+										: list.existing
+											? `+${plural(list.added, 'film')} to your list`
+											: `list, ${plural(list.added, 'film')}`}
 								</span>
 								{#if list.capped}
 									<span class="block text-sm text-base-400">
@@ -575,32 +541,10 @@
 				</ul>
 			{/if}
 
-			{#if counts.existing || counts.removed || counts.corrected || counts.updated || counts.changed || favorites.skipped || unresolvedFavorites.length}
+			{#if counts.existing || favorites.skipped || unresolvedFavorites.length}
 				<ul class="mt-3 space-y-1 text-sm text-base-400">
-					{#if counts.corrected}
-						<li>
-							{plural(counts.corrected, 'earlier match', 'earlier matches')} corrected.
-						</li>
-					{/if}
-					{#if counts.updated}
-						<li>
-							{plural(counts.updated, 'rating')} updated to your current Letterboxd rating.
-						</li>
-					{/if}
-					{#if counts.changed}
-						<li>
-							{plural(counts.changed, 'entry', 'entries')} you changed {counts.changed === 1
-								? 'was'
-								: 'were'} left as {counts.changed === 1 ? 'it is' : 'they are'}.
-						</li>
-					{/if}
 					{#if counts.existing}
 						<li>{plural(counts.existing, 'entry', 'entries')} already here, skipped.</li>
-					{/if}
-					{#if counts.removed}
-						<li>
-							{plural(counts.removed, 'film')} you removed after the last import stay removed.
-						</li>
 					{/if}
 					{#if favorites.skipped}
 						<li>You already have favourites here, so your Letterboxd ones are skipped.</li>
@@ -689,8 +633,9 @@
 
 			<div class="mt-8 flex flex-wrap gap-3">
 				{#if items.length > 0}
+					{@const entries = items.filter((item) => item.kind !== 'list').length}
 					<Button onclick={() => start(plan)}>
-						Import {plural(items.filter((item) => item.kind !== 'list').length, 'entry', 'entries')}
+						Import {entries ? plural(entries, 'entry', 'entries') : plural(items.length, 'list')}
 					</Button>
 				{/if}
 				<Button variant="ghost" onclick={cancel}>Cancel</Button>
@@ -706,12 +651,14 @@
 					Your server asked to slow down. Continuing in {Math.ceil((step.waitUntil - now) / 1000)}s.
 				</p>
 			{/if}
-			<p class="mt-3 text-sm text-base-400">You can leave and continue later.</p>
+			<p class="mt-3 text-sm text-base-400">
+				If interrupted, import the file again. Existing entries are skipped.
+			</p>
 		{:else if step.name === 'finished'}
 			<p class="mt-6 text-base-200">
-				Done. {plural(step.totals.written, 'entry', 'entries')} imported{step.totals.updated
-					? `, ${plural(step.totals.updated, 'rating')} updated`
-					: ''}.
+				Done. {step.totals.lists && !step.totals.written && !step.totals.failed
+					? plural(step.totals.lists, 'list')
+					: plural(step.totals.written, 'entry', 'entries')} imported.
 			</p>
 			{#if step.totals.failed}
 				<p class="mt-2 text-sm text-base-400">
