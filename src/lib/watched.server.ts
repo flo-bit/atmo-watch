@@ -36,7 +36,7 @@ function unique(items: MediaSummary[]) {
 }
 
 async function getListMedia(did: Did) {
-	const lists = await getActorLists(did);
+	const lists = await getActorLists(did, { previews: false });
 	const load = async (selected: typeof lists) =>
 		(await Promise.all(selected.map((list) => getListItems(list.uri)))).flat();
 

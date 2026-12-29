@@ -8,7 +8,7 @@ import { getMediaHeader } from '$lib/tmdb.server';
 import { loadProfileRoute } from '$lib/profile-route.server';
 import type { PageServerLoad } from './$types';
 
-export const load: PageServerLoad = async ({ locals, params }) => {
+export const load: PageServerLoad = async ({ locals, params, url }) => {
 	if (!isRecordKey(params.rkey)) error(404, 'Review not found');
 
 	const profile = await loadProfileRoute(params.actor);
@@ -27,17 +27,17 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 	const review = reviewFromRecord(reviewResponse.data, { handle: profile.handle });
 	if (!review) error(404, 'Review not found');
 
+	function pageNumber(key: string) {
+		const page = Number(url.searchParams.get(key));
+		return Number.isSafeInteger(page) && page > 0 && page <= 2147483647 ? page : 1;
+	}
 	const [interactions, mediaHeader] = await Promise.all([
-		getReviewInteractions(reviewUri, locals.did, reviewResponse.data.likesCount ?? 0).catch(
-			(cause) => {
-				console.error('Could not load review interactions from Contrail', cause);
-				return {
-					likeCount: reviewResponse.data.likesCount ?? 0,
-					commentCount: reviewResponse.data.commentsCount ?? 0,
-					viewerLikeUri: null,
-					comments: []
-				};
-			}
+		getReviewInteractions(
+			reviewUri,
+			locals.did,
+			reviewResponse.data.likesCount ?? 0,
+			pageNumber('comments'),
+			pageNumber('replies')
 		),
 		getMediaHeader(review.media.tmdbId, review.media.creativeWorkType).catch((cause) => {
 			console.error('Could not load media header from TMDB', cause);

@@ -47,7 +47,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 	const page = readPage(url.searchParams.get('page'));
 
 	// Everything starts at once; only the favourites and list cards wait for the lists.
-	const fromLists = getActorLists(did)
+	const fromLists = getActorLists(did, { previews: tab === 'lists' })
 		.catch(logged('lists', []))
 		.then(async (listRecords) => {
 			const favoritesList = pickFavoritesList(listRecords);

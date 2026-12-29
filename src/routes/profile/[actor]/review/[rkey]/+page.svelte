@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { handleLabel, slugify, toMediaRouteKind } from '@atmo-dev/kit/watch-data';
+	import { invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import Avatar from '$lib/components/Avatar.svelte';
@@ -26,9 +27,8 @@
 	let viewerLikeUri = $derived(data.did ? data.viewerLikeUri : null);
 	let liked = $derived(Boolean(viewerLikeUri));
 	let likeCount = $derived(data.likeCount);
-	// svelte-ignore state_referenced_locally
-	let threadCommentCount = $state(data.comments.length);
-	let commentCount = $derived(Math.max(data.commentCount, threadCommentCount));
+	// A refreshed total includes newly posted comments even if they land on another page.
+	let commentCount = $derived(data.commentCount);
 	let spoilerRevealed = $state(false);
 
 	let releaseYear = $derived(data.mediaHeader?.item.releaseDate?.slice(0, 4) || null);
@@ -79,6 +79,14 @@
 			? `${reviewerHandle}'s ${ratingText} rating of ${data.review.media.title}`
 			: `${reviewerHandle}'s review of ${data.review.media.title}`
 	);
+
+	function commentHref(number: number, replyPage = 1) {
+		const replies = replyPage > 1 ? `&replies=${replyPage}` : '';
+		return resolve(`/profile/[actor]/review/[rkey]?comments=${number}${replies}#comments-heading`, {
+			actor: page.params.actor!,
+			rkey: page.params.rkey!
+		});
+	}
 
 	function editEntry() {
 		reviewDialog.show(
@@ -285,11 +293,13 @@
 
 					<a
 						href="#comments-heading"
-						aria-label={`${commentCount} ${commentCount === 1 ? 'comment' : 'comments'}`}
+						aria-label={commentCount === null
+							? 'Comments'
+							: `${commentCount} ${commentCount === 1 ? 'comment' : 'comments'}`}
 						class="inline-flex items-center gap-1.5 text-sm transition-colors hover:text-white focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent-400"
 					>
 						<Icon img={MessageCircle} class="size-5" strokeWidth={1.5} aria-hidden="true" />
-						{#if commentCount > 0}<span>{commentCount}</span>{/if}
+						{#if commentCount}<span>{commentCount}</span>{/if}
 					</a>
 				</div>
 
@@ -302,20 +312,63 @@
 		<section class="mx-auto mt-10 max-w-2xl" aria-labelledby="comments-heading">
 			<h2 id="comments-heading" class="text-lg font-semibold text-white">
 				Comments
-				{#if commentCount > 0}
+				{#if commentCount}
 					<span class="ml-1 text-sm font-normal text-base-500">{commentCount}</span>
 				{/if}
 			</h2>
 
-			{#key data.review.uri}
+			{#if data.commentsIncomplete}
+				<p role="status" class="mt-3 text-sm text-base-400">
+					Some comments could not be loaded. <button
+						type="button"
+						class="underline"
+						onclick={() => invalidateAll()}>Retry</button
+					>
+				</p>
+			{/if}
+			{#key `${data.review.uri}:${data.commentPage}:${data.replyPage}`}
 				<CommentThread
 					reviewUri={data.review.uri}
 					comments={data.comments}
+					incomplete={data.commentsIncomplete}
 					viewerDid={data.did}
 					viewerAvatarUrl={data.avatarUrl}
-					onCountChange={(count) => (threadCommentCount = count)}
+					onCreated={() => {
+						if (commentCount !== null) commentCount++;
+					}}
 				/>
 			{/key}
+			{#if data.replyPage > 1 || data.moreReplies}
+				<nav
+					aria-label="Replies on this page"
+					class="mt-6 flex justify-center gap-5 text-sm text-base-400"
+				>
+					{#if data.replyPage > 1}
+						<a class="hover:text-white" href={commentHref(data.commentPage, data.replyPage - 1)}
+							>Earlier replies</a
+						>
+					{/if}
+					{#if data.moreReplies}
+						<a class="hover:text-white" href={commentHref(data.commentPage, data.replyPage + 1)}
+							>More replies</a
+						>
+					{/if}
+				</nav>
+			{/if}
+			{#if data.commentPages > 1}
+				<nav
+					aria-label="Comment pages"
+					class="mt-8 flex items-center justify-center gap-5 text-sm text-base-400"
+				>
+					{#if data.commentPage > 1}
+						<a class="hover:text-white" href={commentHref(data.commentPage - 1)}>previous</a>
+					{/if}
+					<span>{data.commentPage} / {data.commentPages}</span>
+					{#if data.commentPage < data.commentPages}
+						<a class="hover:text-white" href={commentHref(data.commentPage + 1)}>next</a>
+					{/if}
+				</nav>
+			{/if}
 		</section>
 	</Container>
 </main>
